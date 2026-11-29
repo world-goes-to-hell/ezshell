@@ -1,6 +1,6 @@
 {
   "name": "ezshell",
-  "version": "2.42.2",
+  "version": "2.42.3",
   "description": "Simple SSH Client with Beautiful UI",
   "main": "./out/main/index.js",
   "scripts": {
