@@ -368,7 +368,8 @@ function createQuickCapture({
       let targets = new Map()
       // The projects, the place to choose first and the agent to send to again, given to the picker
       let tabs = []
-      const offer = (error, agentId) => action(`window.chooseCaptureTarget(${JSON.stringify(pickerProjects(projects, tabs))}, ${JSON.stringify(error ?? '')}, ${JSON.stringify(agentId ?? null)}, ${JSON.stringify(recent)}, ${JSON.stringify(captureTargets?.view() ?? 'list')})`)
+      // `force`: the agent's composer holds the user's text; the token sends anyway (erasing it) when the user chooses so
+      const offer = (error, agentId, force = null) => action(`window.chooseCaptureTarget(${JSON.stringify(pickerProjects(projects, tabs))}, ${JSON.stringify(error ?? '')}, ${JSON.stringify(agentId ?? null)}, ${JSON.stringify(recent)}, ${JSON.stringify(captureTargets?.view() ?? 'list')}, ${JSON.stringify(force)})`)
       // The stored files of the images last sent: a retry reuses them unless the marks changed meanwhile
       let stored = null
       while (available()) {
@@ -450,6 +451,9 @@ function createQuickCapture({
         if (!newSession && capture.action !== 'send') return false
         const agent = targets.get(capture.agentId)
         let error = '선택한 에이전트를 찾을 수 없습니다.'
+        let force = null
+        // 강제로 보내기: only the token main issued for this agent's composer (checked again by the wake)
+        const forceToken = !newSession && typeof capture.forceToken === 'string' && capture.forceToken.length === 36 ? capture.forceToken : undefined
         if (agent || newSession) {
           try {
             // Reuse the same files if the user retries. Keep them available to the CLI as long as
@@ -463,7 +467,7 @@ function createQuickCapture({
             const aboutApp = shots.some(aboutAppOf)
             const result = await wait(newSession
               ? sendNewCapture(capture.kind, folder, win, available, capture.comment, attachments, aboutApp)
-              : sendCapture(agent, capture.comment, attachments, available, aboutApp))
+              : sendCapture(agent, capture.comment, attachments, available, aboutApp, forceToken))
             if (!available()) return false
             if (result.ok) {
               const place = newSession ? folder : projects.find(item => item.agents.includes(agent))?.folder
@@ -474,12 +478,13 @@ function createQuickCapture({
               return true
             }
             error = result.cancelled ? '' : result.error
+            if (result.forceToken && agent) force = { agentId: agent.id, token: result.forceToken }
           } catch {
             error = '캡처와 코멘트를 보내지 못했습니다. 다시 시도해 주세요.'
           }
         }
         if (!available()) return false
-        next = offer(error, capture.agentId)
+        next = offer(error, capture.agentId, force)
       }
       return false
     } catch (error) {

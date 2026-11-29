@@ -362,6 +362,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserAgentResume: (request) => ipcRenderer.invoke('browser-agent-resume', request),
   browserAgentStopWork: (request) => ipcRenderer.invoke('browser-agent-stop-work', request),
   browserAgentDirectInput: (request) => ipcRenderer.invoke('browser-agent-direct-input', request),
+  browserAgentHelpRespond: (request) => ipcRenderer.invoke('browser-agent-help-respond', request),
   browserAgentGroupSelect: (request) => ipcRenderer.invoke('browser-agent-group-select', request),
   browserAgentGroupClose: (request) => ipcRenderer.invoke('browser-agent-group-close', request),
   browserAgentGroupThumbnail: (request) => ipcRenderer.invoke('browser-agent-group-thumbnail', request),

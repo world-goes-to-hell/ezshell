@@ -53,7 +53,7 @@ function reviewMessage(request, selection, files = []) {
   ].join('\n\n')
 }
 
-function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, isLocked, getBrowserAgent, interruptBrowserAgent, repoFolders = async () => [], shellFolder = () => null }) {
+function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, isLocked, getBrowserAgent, getWaitingBrowserAgent, deliverBrowserHelp, interruptBrowserAgent, repoFolders = async () => [], shellFolder = () => null, inboxDraftOf = () => false, forceNotifyReview = null }) {
   const { WebContentsView, session, ipcMain, dialog, Menu, nativeImage, clipboard: systemClipboard } = require('electron')
   const tabs = new Map()
   const groups = new Map()
@@ -85,6 +85,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   }
   const agentBrowser = createAgentBrowser({
     directory: userDataPath, isLocked, getAgent: getBrowserAgent, getTab: id => tabs.get(id),
+    getWaitingAgent: getWaitingBrowserAgent, deliverHelp: deliverBrowserHelp,
     createTab: openAgentPage, closeTab: close, announce,
     groupOf: id => {
       const tab = tabs.get(id)
@@ -100,7 +101,15 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   }
 
   function deliverReview(selection, agentId, text, files = []) {
-    sendMessage({ ...reviewRequest(selection, text, files), to: agentId })
+    return sendMessage({ ...reviewRequest(selection, text, files), to: agentId })
+  }
+  // The request is in the agent's inbox, but text the user left in the agent's composer keeps the notice out until
+  // it is cleared (2026-11-29 user request): the panel says so and offers to force it in (Claude only, the chat
+  // view's 강제로 보내기, which erases that text)
+  function draftNotice(agentId, messageId) {
+    const agent = listAgents().find(item => item.id === agentId)
+    if (!agent?.shellId || typeof messageId !== 'string' || !inboxDraftOf(agent.shellId)) return null
+    return { draftBlocked: true, messageId, canForce: agent.kind === 'claude' && Boolean(forceNotifyReview) }
   }
 
   function sessionFor(persistent, workspace = false) {
@@ -550,6 +559,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
           try {
             const selection = ui.selection
             const text = enteredText || '첨부 이미지를 참고해 선택한 요소를 확인해 주세요.'
+            let delivered = null
             const result = await images.send(() => {
               if (newSession) return openAgentRequest({
                 kind: request.kind,
@@ -558,14 +568,21 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
                 current: () => tabIsCurrent() && ui.selection === selection && !ui.picking && !ui.loading,
                 request: () => reviewRequest(selection, text, images.files)
               })
-              deliverReview(selection, request.agentId, text, images.files)
+              delivered = deliverReview(selection, request.agentId, text, images.files)
               return { ok: true }
             })
-            if (result.ok) return success
+            if (result.ok) return { ...success, ...(!newSession && draftNotice(request.agentId, delivered?.id)) }
             return result.cancelled ? { ...fail(''), cancelled: true } : fail(result.error)
           } catch (error) {
             return fail(error.message)
           }
+        }
+        // 강제로 알리기: the composer's text is erased and the fixed line naming this request goes in
+        case 'force-notify': {
+          const agent = listAgents().find(item => item.id === request.agentId)
+          if (!agent?.shellId || typeof request.messageId !== 'string' || !forceNotifyReview) return fail('에이전트를 찾을 수 없습니다.')
+          const result = await forceNotifyReview(agent.shellId, agent.id, request.messageId)
+          return result.ok ? success : fail(result.error)
         }
         default: return fail('지원하지 않는 브라우저 동작입니다.')
       }
@@ -854,6 +871,15 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   ipcMain.handle('browser-agent-permissions', event => allowed(event) ? agentBrowser.access.permissions() : [])
   ipcMain.handle('browser-agent-origins', event => allowed(event) ? agentBrowser.access.origins() : [])
   ipcMain.handle('browser-agent-openings', event => allowed(event) ? agentBrowser.openings() : [])
+  ipcMain.handle('browser-agent-help-respond', (event, request) => {
+    if (!allowed(event)) return fail('메인 창에서 잠금을 해제해 주세요.')
+    if (!tabs.get(request?.tabId)?.published) return fail('브라우저 페이지를 찾을 수 없습니다.')
+    try {
+      return agentBrowser.respondHelp(request) ? success : fail('현재 도움 요청과 에이전트 상태를 확인해 주세요.')
+    } catch {
+      return fail('결과를 받은편지함에 보낼 수 없습니다. 다시 시도해 주세요.')
+    }
+  })
   ipcMain.handle('browser-agent-stop-work', (event, request) => {
     if (!allowed(event) || isLocked()) return fail('메인 창에서 잠금을 해제해 주세요.')
     const actor = getBrowserAgent(request?.agentId)

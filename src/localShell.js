@@ -2293,6 +2293,11 @@ function createLocalShells({
       if (result.ok && entry.codexInput && entry.codexInput.submitted) entry.reportStatus?.(agentStatus(entry));
       return result;
     },
+    /** The agent's composer holds the user's own text now (the inbox notice waits until it is cleared) */
+    inboxHasDraft(id) {
+      const entry = shells.get(id);
+      return Boolean(hasAgent(entry) && entry.agent !== 'antigravity' && entry.inbox?.hasDraft?.());
+    },
     /** Esc in the chat view: clear only the expected text if the CLI put it back into its composer */
     async chatTakeBack(id, texts) {
       const entry = shells.get(id);

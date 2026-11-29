@@ -715,9 +715,9 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   // The windows are measured before the capture overlay opens.
   appWindowRects: () => BrowserWindow.getAllWindows().filter(win => !win.isDestroyed() && win.isVisible() && !win.isMinimized())
     .map(win => win.getBounds()),
-  sendCapture: async (target, comment, attachments, available, aboutApp) => {
+  sendCapture: async (target, comment, attachments, available, aboutApp, forceToken) => {
     if (aboutApp) keepCaptureState();
-    return agentChatIpc.sendCapture(target, comment, attachments, available);
+    return agentChatIpc.sendCapture(target, comment, attachments, available, forceToken);
   },
   sendNewCapture: async (kind, folder, parent, current, comment, attachments, aboutApp) => {
     if (aboutApp) keepCaptureState();
@@ -998,7 +998,24 @@ const browserReview = require('./src/ipc/browserReview.js').registerBrowserRevie
   getMasterPassword: () => isAppLocked ? null : currentMasterPassword,
   isLocked: () => isAppLocked,
   getBrowserAgent: agentMessages.browserAgent,
+  getWaitingBrowserAgent: id => agentMessages.browserAgent(id, { includeSleeping: true }),
+  deliverBrowserHelp: agentMessages.sendBrowserHelpNotice,
   interruptBrowserAgent: shellId => Boolean(shellId && localShells?.interruptAgent(shellId)),
+  // An edit request in the inbox while the agent's composer holds the user's text: the browser says so and can
+  // force the notice in, erasing that text (the chat view's 강제로 보내기, Claude only; 2026-11-29 user request)
+  inboxDraftOf: shellId => Boolean(localShells?.inboxHasDraft(shellId)),
+  forceNotifyReview: async (shellId, agentId, messageId) => {
+    const { messagePrompt } = require('./src/ipc/agentInboxPrompts.js');
+    const { chatSendResult } = require('./src/agentChat/ipc.js');
+    if (isAppLocked || localShells?.chatAgentId(shellId) !== agentId) return { ok: false, error: '에이전트가 종료되었거나 바뀌었습니다.' };
+    // Already read or answered: nothing to announce
+    if (!agentMessages.unhandledFor(shellId).includes(messageId)) return { ok: true };
+    const prompt = messagePrompt(messageId);
+    // The user pressed 강제로 알리기: the offer and its use come in one go, on the same composer
+    const first = await localShells.chatSend(shellId, prompt, undefined, undefined, undefined, { offerForce: true });
+    if (first.ok || !first.forceToken || isAppLocked) return chatSendResult(first);
+    return chatSendResult(await localShells.chatSend(shellId, prompt, undefined, undefined, undefined, { forceToken: first.forceToken }));
+  },
   listAgents: () => agentMessages.snapshot().agents
     .filter(agent => agent.active && (agent.mcpConnected || agent.sleeping) && localShells?.isRunning(agent.shellId))
     .map(({ id, kind, cwd, status }) => ({ id, kind, cwd, status })),

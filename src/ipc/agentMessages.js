@@ -20,6 +20,7 @@ const RECONNECT_AFTER_CLOSE_MS = 5 * 60 * 1000
 const RECONNECT_TOKEN = /^[a-z0-9_-]{43}$/i
 const reconnectDigest = token => createHash('sha256').update(token).digest()
 const USER = 'user'
+const EZSHELL = 'ezShell'
 const { sanitizeUsage, sameUsage } = require('./agentUsage.js')
 const { antigravityStatusFromInput, antigravityStatusSettings } = require('./antigravityStatusReport.js')
 const { CLAUDE_HOOK_EVENTS, validateAgentHookEvent } = require('./agentHookEvent.js')
@@ -488,7 +489,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (urgent) message.urgent = true
     if (from === USER && request.reviewRequest) message.reviewRequest = request.reviewRequest
     // The roles at the time of sending, for the history of a later run (agent ids are numbered again)
-    const fromRole = from === USER ? null : activeRole(from).role
+    const fromRole = from === USER || from === EZSHELL ? null : activeRole(from).role
     const toRole = to === USER ? null : activeRole(to).role
     if (fromRole) message.fromRole = fromRole
     if (toRole) message.toRole = toRole
@@ -594,7 +595,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
         self: from
       }
       case 'inspect-agent': return inspectAgent(request.id).state
-      case 'browser-open': case 'browser-tabs': case 'browser-snapshot': case 'browser-do': case 'browser-screenshot': case 'browser-console': {
+      case 'browser-open': case 'browser-tabs': case 'browser-snapshot': case 'browser-do': case 'browser-screenshot': case 'browser-console':
+      case 'browser-ask-user': {
         const allowed = () => !isLocked() && agentOfToken(request.token) === from && Boolean(browserAgent(from)) && !socket.destroyed
         if (!browserAgentTool || !allowed()) throw new Error('연결된 에이전트만 브라우저 도구를 이용할 수 있습니다.')
         socket.setTimeout(105_000)
@@ -649,8 +651,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     return agent?.active === true && lease != null && !lease.destroyed
   }
 
-  function browserAgent(id) {
-    if (!isConnected(id) || agents.get(id)?.sleeping) return null
+  function browserAgent(id, { includeSleeping = false } = {}) {
+    if (!isConnected(id) || (!includeSleeping && agents.get(id)?.sleeping)) return null
     return { id, role: activeRole(id).role ?? null, shellId: agents.get(id)?.shellId }
   }
 
@@ -1453,6 +1455,10 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     ready, enableExternalBridge, pauseExternalBridge, register, stop, snapshot, unreadFor, unhandledFor,
     exportHandoff, importHandoff, discardHandoff, retireLostShells, awaitingHandoff: () => awaitingHandoff, agentsOfShell, adoptAgent, adopt, adoptShell,
     sendAsUser: request => deliver(USER, request),
+    sendBrowserHelpNotice(request) {
+      if (isLocked()) throw new Error('먼저 앱 잠금을 해제해 주세요.')
+      return deliver(EZSHELL, { to: request.to, text: request.text, requestId: request.requestId })
+    },
     // Main's request launcher has just opened this local shell. Its first request can wait for
     // the MCP lease to connect, including while the CLI is asking the user to trust the folder.
     sendToNewSession(shellId, request) {

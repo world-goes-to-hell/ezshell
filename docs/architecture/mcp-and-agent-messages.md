@@ -17,9 +17,10 @@ Windows 의 ezShell 로컬 PowerShell 에서 `claude` 를 직접 실행하면 �
 ### 브라우저 탭 도구
 
 - `browser_open({ url })`은 별도 앱 탭에 HTTP(S) 페이지를 열고 `{ tabId, groupId, primary, openedBy, snapshot: { tree } }`를 반환한다. 페이지에서 열린 팝업은 같은 앱 탭에 추가한다. `browser_tabs()`는 자신이 맡은 페이지와 묶음 ID를 보여 준다. 도구의 `tabId`는 개별 페이지 ID다.
-- `browser_snapshot({ tabId, interactive?, ref?, selector? })`은 화면 밖 요소도 포함한 접근성 트리를 읽는다. 새 스냅샷이나 페이지 이동 뒤에는 새 요소 참조를 사용한다. iframe은 트리에 표시하며, 내부 읽기와 조작은 주 문서로 제한한다.
+- `browser_snapshot({ tabId, interactive?, ref?, selector? })`은 화면 밖 요소와 일반 입력값을 포함한 접근성 트리를 읽는다. 길이 제한으로 생략된 결과에는 줄 수와 `selector`·`ref` 안내를 표시한다. `selector`는 태그·ID·클래스·구조 결합자를 받는다. 새 스냅샷이나 페이지 이동 뒤에는 새 요소 참조를 사용한다. iframe은 트리에 표시하며, 내부 읽기와 조작은 주 문서로 제한한다.
 - `browser_do({ tabId, steps })`는 `click`, `type`, `fill`, `select`, `press`, `navigate`, `wait`, `snapshot`을 한 번에 최대 24단계까지 처리한다. 요소 입력과 클릭 뒤에는 로딩과 DOM 변화를 기다린다. 첫 실패에서 멈추고 `done`, `failedAt`(0부터), `error`와 가능한 변경분 `diff`를 반환한다. 마지막 단계가 `snapshot`이면 `tree`도 반환한다. `wait`의 기본 대기는 5초, 최대는 30초다.
-- `browser_screenshot({ tabId, annotated? })`은 입력란을 가린 MCP 이미지 데이터를 반환한다. `annotated`는 마지막 스냅샷의 요소 참조를 붙인다. `browser_console({ tabId })`은 승인된 현재 사이트의 최근 경고·오류 등급과 줄 번호, 실패 요청 종류를 표시한다. 콘솔 원문은 로그인 정보가 섞일 수 있어 제외한다.
+- `browser_screenshot({ tabId, annotated? })`은 민감 입력과 내장 프레임을 가린 MCP 이미지 데이터를 반환한다. `annotated`는 마지막 스냅샷의 요소 참조를 붙인다. `browser_console({ tabId })`은 승인된 현재 사이트의 최근 경고·오류 등급과 줄 번호, 실패 요청 종류를 표시한다. 콘솔 원문은 로그인 정보가 섞일 수 있어 제외한다.
+- `browser_ask_user({ tabId, task, blockedAt, request })`는 사용자에게 페이지를 넘기고 즉시 `{ waiting: true, message }`를 반환한다. 브라우저 묶음은 대기 상태가 되고 에이전트는 현재 턴을 끝낸다. 재개 또는 취소 결과는 ezShell 발신 받은편지함 메시지와 기존 깨우기 경로로 전달된다. 재개 후에는 새 스냅샷을 읽는다.
 
 브라우저 도구는 연결된 메시지 MCP에서만 작동한다. 새 도구는 MCP 프로세스를 다시 띄우면 등록된다. 탭 인계, 사이트 승인, 사용자의 조작 우선권은 [브라우저 탭](browser-tab.md)을 참고한다.
 

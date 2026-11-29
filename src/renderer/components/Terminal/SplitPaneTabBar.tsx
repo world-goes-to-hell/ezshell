@@ -9,7 +9,7 @@ import { TabWorktreeBadge } from './TabWorktreeBadge'
 import { useTabStripScroll } from '../../hooks/useTabStripScroll'
 import { DevelopmentTabDots } from './DevelopmentRunStatus'
 import { middleClickClose } from '../../lib/middleClickClose'
-import { BrowserAgentTabStatus } from '../Browser/BrowserAgentControls'
+import { BrowserTabWorkIndicator } from '../Browser/BrowserAgentControls'
 
 interface SplitPaneTabBarProps {
   paneType: 'primary' | 'secondary'
@@ -111,7 +111,7 @@ export function SplitPaneTabBar({
               {terminal.local && <RiComputerLine size={12} className="tab-local-icon" aria-label="로컬" />}
               {terminal.browser && <RiGlobalLine size={12} className="tab-local-icon" aria-hidden />}
               <span className="split-pane-tab-name" data-tab-label>{displayName}</span>
-              {terminal.browser && <BrowserAgentTabStatus tabId={terminalId} />}
+              {terminal.browser && <BrowserTabWorkIndicator tabId={terminalId} />}
               {terminal.local && <DevelopmentTabDots tabId={terminalId} />}
               {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={worktreeForFolder(terminal.local.cwd)} />}
               {terminal.local && <AgentTabMessages tabId={terminalId} />}

@@ -15,7 +15,7 @@ import { BrowserReviewHistory } from './BrowserReviewHistory'
 import { BrowserLoginsDialog } from './BrowserLoginsDialog'
 import { BrowserDataImportDialog } from './BrowserDataImportDialog'
 import { BrowserSavedPages } from './BrowserSavedPages'
-import { BrowserAgentStrip } from './BrowserAgentControls'
+import { BrowserAgentHelpBar, BrowserAgentStrip, focusBrowserPage } from './BrowserAgentControls'
 import { BrowserExtraTabs } from './BrowserExtraTabs'
 import { setBrowserAgentTab } from '../../stores/browserAgentControlStore'
 import { toast } from '../../stores/toastStore'
@@ -37,7 +37,8 @@ type BrowserTool = 'element-picker'
 interface PageDraft {
   draft: string
   attachments: { id: string; url: string }[]
-  feedback: { text: string; error?: boolean } | null
+  /** `force`: the request waits in the inbox behind the user's text in the agent's composer; 강제로 알리기 erases it */
+  feedback: { text: string; error?: boolean; force?: { agentId: string; messageId: string } } | null
   readingImages: boolean
   sending: boolean
 }
@@ -125,7 +126,11 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   const livePageIds = useRef(new Set(pageIds))
   livePageIds.current = new Set(pageIds)
   const pageKeys = pageIds.join('|')
-  const agentBusy = agentControl?.busy ?? false
+  const helpPage = state?.group?.pages.find(page => page.agentControl?.help)
+  const helpControl = agentControl?.help ? agentControl : helpPage?.agentControl
+  const helpPageId = agentControl?.help ? pageId : helpPage?.pageId ?? pageId
+  const help = helpControl?.help
+  const agentBusy = !help && !!agentControl?.busy
   const localFile = state?.localFile
   const localPreview = localFile !== undefined
   const selection = state?.selection
@@ -369,6 +374,21 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
     void addImages('clipboard')
   }
 
+  async function forceNotify(force: { agentId: string; messageId: string }) {
+    if (draftBusy.current.has(pageId)) return
+    draftBusy.current.add(pageId)
+    updateDraft(() => ({ sending: true }))
+    try {
+      const result = await api.browserReviewAction(tabId, { type: 'force-notify', ...force })
+      setFeedback(result.success ? { text: `${force.agentId}에게 수정 요청을 알렸습니다.` } : { text: result.error, error: true })
+    } catch {
+      setFeedback({ text: '알리지 못했습니다. 에이전트의 터미널에서 입력칸을 확인해 주세요.', error: true })
+    } finally {
+      draftBusy.current.delete(pageId)
+      updateDraft(() => ({ sending: false }))
+    }
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
@@ -382,9 +402,15 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
         : { ...body, type: 'send', agentId })
       if (result.success) {
         for (const { id } of attachments) releaseAttachment(id)
-        updateDraft(() => ({ attachments: [], draft: '', feedback: { text: newSessionKind
-          ? '새 세션에 수정 요청을 등록했습니다.'
-          : `${agentId}에게 수정 요청을 보냈습니다.` } }))
+        const waiting = !newSessionKind && result.draftBlocked && result.messageId
+        updateDraft(() => ({ attachments: [], draft: '', feedback: newSessionKind
+          ? { text: '새 세션에 수정 요청을 등록했습니다.' }
+          : waiting
+            ? {
+                text: `${agentId}의 받은편지함에 넣었지만, 에이전트 입력칸에 쓰던 글이 있어 아직 알리지 못했습니다. 입력칸을 비우면 알립니다.`,
+                ...(result.canForce ? { force: { agentId, messageId: result.messageId! } } : {})
+              }
+            : { text: `${agentId}에게 수정 요청을 보냈습니다.` } }))
       } else if (!result.cancelled) {
         setFeedback({ text: result.error, error: true })
       }
@@ -450,9 +476,13 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       {browserError && <p className="browser-review-error" role="alert">{browserError}</p>}
       <div className={`browser-review-workspace${toolsOpen ? ' has-tools' : ''}`}>
         <div className="browser-review-pages">
-          <div className="browser-review-page" data-agent-control={agentControl ? agentControl.paused ? 'paused' : 'assigned' : undefined}>
-            {agentControl && <BrowserAgentStrip key={pageId} pageId={pageId} control={agentControl}
-              onResume={resumeAgent} onDirectInput={setDirectInput} />}
+          <div className="browser-review-page browser-work-effect" data-agent-work={agentBusy && isVisible ? 'working' : undefined}
+            data-agent-control={help ? 'help' : agentControl ? agentControl.paused ? 'paused' : 'assigned' : undefined}>
+            {help && helpControl ? <BrowserAgentHelpBar key={help.id} help={help}
+              agentName={helpControl.role || helpControl.agentId} pageId={helpPageId} otherPage={helpPageId !== pageId}
+              onShowBrowser={helpPageId === pageId ? undefined : () => void focusBrowserPage(tabId, helpPageId, false)} />
+              : agentControl && <BrowserAgentStrip key={pageId} pageId={pageId} control={agentControl}
+                onResume={resumeAgent} onDirectInput={setDirectInput} />}
             <div className="browser-review-viewport" ref={viewport}>
               {(!url || state?.error) && <div className="browser-review-placeholder">
                 <RiGlobalLine aria-hidden="true" />
@@ -569,6 +599,13 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
                   {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'browser-review-compose-error' : 'browser-review-feedback'}>
                     {feedback.text}
                   </p>}
+                  {feedback?.force && (
+                    <button type="button" className="browser-review-add-image" disabled={sending}
+                      title="Claude 입력칸에 쓰던 글을 지우고, 이 수정 요청을 지금 읽으라는 알림을 넣습니다"
+                      onClick={() => void forceNotify(feedback.force!)}>
+                      강제로 알리기 (쓰던 글 지움)
+                    </button>
+                  )}
                   <BrowserReviewHistory />
                 </form>
               )}

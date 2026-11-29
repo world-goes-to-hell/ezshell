@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAgentBrowser, validRequest } from './agentBrowser.js'
 import { browserAgentUrl, publicBrowserUrl, createBrowserAgentAccess } from './agentBrowserAccess.js'
-import { agentTree, createAgentBrowserPage, LABEL, treeDiff } from './agentBrowserPage.js'
+import { agentTree, createAgentBrowserPage, fieldValues, imageLayout, LABEL, treeDiff } from './agentBrowserPage.js'
 
 const origins = { local: 'http://localhost:1234', outside: 'https://example.com', redirect: 'https://example.org' }
 const dirs = []
@@ -25,10 +25,13 @@ function fixture() {
   const tabs = new Map()
   const pageGroups = new Map()
   let locked = false
+  let sleeping = false
   let next = 1
   const notify = vi.fn()
   const announce = vi.fn()
-  const getAgent = id => ['claude-1', 'codex-1'].includes(id) ? { id, role: '개발' } : null
+  const getWaitingAgent = id => ['claude-1', 'codex-1'].includes(id) ? { id, role: '개발' } : null
+  const getAgent = id => sleeping ? null : getWaitingAgent(id)
+  const deliverHelp = vi.fn()
   const makePage = vi.fn(() => ({
     settle: vi.fn(), perform: vi.fn(), clear: vi.fn(), detach: vi.fn(),
     snapshot: vi.fn(async check => { check(); return { tree: LABEL, rows: [] } })
@@ -44,7 +47,7 @@ function fixture() {
     return id
   }
   const browser = createAgentBrowser({
-    directory: directory(), isLocked: () => locked, getAgent, getTab: id => tabs.get(id),
+    directory: directory(), isLocked: () => locked, getAgent, getWaitingAgent, deliverHelp, getTab: id => tabs.get(id),
     createTab: ({ openerId }) => {
       const id = createTab()
       const group = pageGroups.get(openerId)
@@ -55,7 +58,8 @@ function fixture() {
     closeTab: id => { browser.release(id); tabs.delete(id); pageGroups.delete(id) },
     announce, notify, makePage
   })
-  return { browser, createTab, tabs, makePage, announce, notify, lock: () => { locked = true },
+  return { browser, createTab, tabs, makePage, announce, notify, deliverHelp, lock: () => { locked = true },
+    sleep: value => { sleeping = value; browser.update() },
     tool: (id, request, requestSignal = signal()) => browser.tool(id, request, accepts, requestSignal) }
 }
 
@@ -330,14 +334,69 @@ describe('browser agent page groups', () => {
   })
 })
 
+describe('browser handoff to the user', () => {
+  const request = tabId => ({ method: 'browser-ask-user', tabId, task: 'Update task',
+    blockedAt: 'Sign\u0000in\u202e', request: 'Use the login form\nthen resume' })
+
+  it('returns immediately, pauses the whole group, and resumes a sleeping recipient through the inbox', async () => {
+    const { browser, tool, announce, deliverHelp, sleep } = fixture()
+    const { tabId } = await tool('codex-1', { method: 'browser-open', url: origins.local })
+    browser.openPopup(tabId, origins.local + '/popup')
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledTimes(2))
+    const [, child] = (await tool('codex-1', { method: 'browser-tabs' })).tabs
+    await expect(tool('claude-1', request(child.tabId))).rejects.toThrow('맡겨진')
+    await expect(tool('codex-1', request(child.tabId))).resolves.toMatchObject({ waiting: true })
+    const help = browser.state(child.tabId).help
+    expect(help).toMatchObject({ task: 'Update task', blockedAt: 'Sign in', request: 'Use the login form then resume', origin: origins.local })
+    expect(browser.state(tabId)).toMatchObject({ help: null, paused: true })
+    for (const pageId of [tabId, child.tabId]) {
+      await expect(tool('codex-1', { method: 'browser-snapshot', tabId: pageId })).rejects.toThrow('사용자 도움')
+      expect(browser.blocksUserInput(pageId)).toBe(false)
+    }
+    expect(browser.resumePages([tabId, child.tabId])).toBe(false)
+    expect(browser.respondHelp({ tabId, helpId: help.id, decision: 'resume' })).toBe(false)
+    expect(deliverHelp).not.toHaveBeenCalled()
+    sleep(true)
+    expect(browser.state(child.tabId).help.id).toBe(help.id)
+    expect(browser.respondHelp({ tabId: child.tabId, helpId: help.id, decision: 'resume' })).toBe(true)
+    expect(deliverHelp).toHaveBeenCalledWith(expect.objectContaining({ to: 'codex-1', text: expect.stringContaining('Sign in') }))
+    browser.update()
+    expect(browser.state(child.tabId)).toMatchObject({ help: null, paused: false })
+    sleep(false)
+    await expect(tool('codex-1', { method: 'browser-snapshot', tabId: child.tabId })).resolves.toHaveProperty('tree')
+  })
+
+  it('keeps the request on delivery failure and releases the group only after sending cancellation', async () => {
+    const { browser, createTab, deliverHelp, tool, lock } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    await tool('codex-1', request(tabId))
+    const response = { tabId, helpId: browser.state(tabId).help.id, decision: 'cancel' }
+    deliverHelp.mockImplementationOnce(() => { throw new Error('inbox full') })
+    expect(() => browser.respondHelp(response)).toThrow('inbox full')
+    expect(browser.state(tabId).help.id).toBe(response.helpId)
+    expect(browser.respondHelp(response)).toBe(true)
+    expect(deliverHelp).toHaveBeenLastCalledWith(expect.objectContaining({ text: expect.stringContaining('사용자가 작업을 취소했습니다') }))
+    expect(browser.state(tabId)).toBeUndefined()
+    expect(browser.respondHelp(response)).toBe(false)
+    browser.assign(tabId, 'codex-1')
+    await tool('codex-1', request(tabId))
+    lock()
+    expect(browser.respondHelp({ ...response, helpId: browser.state(tabId).help.id })).toBe(false)
+  })
+})
+
 describe('compact browser tree', () => {
   const value = value => ({ value })
   const node = (id, role, name, extra = {}) => ({ nodeId: String(id), backendDOMNodeId: id, role: value(role), name: value(name), ...extra })
+  const labeled = (text, sourceId = 99) => ({ value: text, sources: [{ type: 'relatedElement', value: {
+    value: text, relatedNodes: [{ backendDOMNodeId: sourceId }]
+  } }] })
 
-  it('omits values and iframe contents and shortens accessible names', () => {
+  it('masks protected values, omits iframe contents and shortens accessible names', () => {
     const nodes = [
       node(1, 'RootWebArea', 'Example', { childIds: ['2', '3', '4', '5'] }),
-      node(2, 'textbox', 'Password', { parentId: '1', value: value('secret'), properties: [{ name: 'protected', value: value(true) }] }),
+      node(2, 'textbox', 'Password', { name: labeled('Password'), parentId: '1', value: value('secret'), properties: [{ name: 'protected', value: value(true) }] }),
       node(3, 'StaticText', 'Login', { parentId: '1' }),
       node(4, 'Iframe', 'Other site', { parentId: '1', childIds: ['6'] }),
       node(5, 'button', 'x'.repeat(500), { parentId: '1' }),
@@ -353,6 +412,91 @@ describe('compact browser tree', () => {
     const before = [{ text: 'button "Login"', ref: 'e1' }, { text: 'StaticText "Waiting"' }]
     const after = [{ text: 'button "Login"', ref: 'e11' }, { text: 'StaticText "Done"' }]
     expect(treeDiff(before, after).split('\n')).toEqual([LABEL, '- StaticText "Waiting"', '+ StaticText "Done"'])
+  })
+
+  it('reads regular input values and masks password, card and verification fields from the same document', () => {
+    const nodes = [node(1, 'RootWebArea', '', { childIds: ['2', '3', '4', '5', '6'] }),
+      node(2, 'textbox', 'Title'), node(3, 'textbox', 'Password', { name: labeled('Password'), value: value('fake raw secret') }),
+      node(4, 'textbox', 'OTP', { name: labeled('OTP') }), node(5, 'textbox', 'Note'), node(6, 'combobox', 'Status', { value: value('Open') })]
+    const strings = ['main', 'INPUT', 'TEXTAREA', 'SELECT', 'type', 'text', 'password', 'autocomplete',
+      'section-pay cc-number', 'one-time-code', '  Existing title  ', 'fake raw secret', '000000', 'line\nbreak']
+    const doc = { frameId: 0, nodes: { backendNodeId: [2, 3, 4, 5, 6, 7], nodeName: [1, 1, 1, 2, 3, 1],
+      attributes: [[4, 5], [4, 6], [7, 9], [], [], [7, 8]],
+      inputValue: { index: [0, 1, 2], value: [10, 11, 12] }, textValue: { index: [3], value: [13] } } }
+    const fields = fieldValues({ documents: [doc], strings }, 'main', new Map(nodes.map(item => [item.backendDOMNodeId, item])))
+    const text = agentTree(nodes, { interactive: true, fields }, id => `e${id}`).map(row => row.text)
+    expect(text).toEqual(['textbox "Title" value="  Existing title  "', 'textbox "Password" ••••', 'textbox "OTP" ••••',
+      'textbox "Note" value="line\\nbreak"', 'combobox "Status" value="Open"'])
+    expect(fields.get(7)).toMatchObject({ masked: true })
+    const known = new Set()
+    const candidates = new Map(nodes.map(item => [item.backendDOMNodeId, item]))
+    fieldValues({ documents: [doc], strings }, 'main', candidates, known)
+    doc.nodes.attributes[1] = [4, 5]
+    expect(fieldValues({ documents: [doc], strings }, 'main', candidates, known).get(3)).toMatchObject({ masked: true })
+  })
+
+  it('conceals accessible names derived from protected field contents', () => {
+    const nodes = [node(1, 'RootWebArea', '', { childIds: ['2', '3', '4', '5'] }),
+      node(2, 'textbox', 'Private text', { name: labeled('Private text', 20) }),
+      node(3, 'button', 'Private text', { name: labeled('Private text', 20) }),
+      node(4, 'textbox', 'Password', { name: labeled('Password') }),
+      node(5, 'combobox', 'Private text')]
+    const fields = new Map([[2, { masked: true }], [4, { masked: true }],
+      [5, { value: 'Private text', containsProtectedText: true }], [20, { concealed: true }]])
+    expect(agentTree(nodes, { interactive: true, fields }, id => `e${id}`).map(row => row.text))
+      .toEqual(['textbox ••••', 'button', 'textbox "Password" ••••', 'combobox'])
+  })
+
+  it('keeps the input’s own native label while concealing names that use a label with an embedded protected input', () => {
+    const ownLabel = labeled('Verification code', 3)
+    ownLabel.sources[0].nativeSource = 'labelwrapped'
+    const nodes = [node(1, 'RootWebArea', '', { childIds: ['2', '4'] }),
+      node(2, 'textbox', 'Verification code', { name: ownLabel }),
+      node(4, 'button', 'Verification code 123456', { name: labeled('Verification code 123456', 3) })]
+    const fields = new Map([[2, { masked: true, nativeInput: true }],
+      [3, { containsProtectedText: true, label: true, onlyProtectedId: 2 }]])
+    expect(agentTree(nodes, { interactive: true, fields }, id => `e${id}`).map(row => row.text))
+      .toEqual(['textbox "Verification code" ••••', 'button'])
+  })
+
+  it('masks only sensitive controls and embedded documents in capture geometry', () => {
+    class Input {
+      constructor(type, autocomplete, left) { Object.assign(this, { type, autocomplete, left }) }
+      matches() { return false }
+      getAttribute(name) { return name === 'autocomplete' ? this.autocomplete : null }
+      getBoundingClientRect() { return { left: this.left, top: 10, right: this.left + 10, bottom: 20 } }
+    }
+    const iframe = Object.assign(new Input('', null, 80), { matches: () => true })
+    const controls = [new Input('text', null, 10), new Input('password', null, 20), new Input('text', 'cc-number', 40),
+      new Input('text', 'one-time-code', 60), iframe]
+    vi.stubGlobal('HTMLInputElement', Input)
+    vi.stubGlobal('document', { querySelectorAll: () => controls })
+    vi.stubGlobal('visualViewport', null)
+    vi.stubGlobal('innerWidth', 200)
+    vi.stubGlobal('innerHeight', 100)
+    vi.stubGlobal('scrollX', 0)
+    vi.stubGlobal('scrollY', 0)
+    try {
+      expect(imageLayout([]).masks).toEqual([[20, 10, 30, 20], [40, 10, 50, 20], [60, 10, 70, 20], [80, 10, 90, 20]])
+      const known = controls[1]
+      known.type = 'text'
+      const classified = (type, autocomplete) => type === 'password' || Boolean(autocomplete)
+      expect(imageLayout([], classified, [known]).masks).toContainEqual([20, 10, 30, 20])
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('marks row and character truncation and summarizes large or navigational removals', () => {
+    const buttons = Array.from({ length: 132 }, (_, i) => node(i + 2, 'button', `Item ${i + 1}`))
+    const root = node(1, 'RootWebArea', '', { childIds: buttons.map(item => item.nodeId) })
+    const rows = agentTree([root, ...buttons], { interactive: true }, id => `e${id}`)
+    expect(rows.at(-1)).toMatchObject({ text: expect.stringContaining('12줄 더 있음'), ref: null })
+    const wide = buttons.map(item => ({ ...item, name: value('x'.repeat(220)) }))
+    expect(agentTree([root, ...wide], { interactive: true }, id => `e${id}`).at(-1).text).toContain('잘림')
+    const diff = treeDiff([], rows)
+    expect(diff.match(/^\+ /gm)).toHaveLength(60)
+    expect(diff).toContain('약 60줄 더 있음')
+    expect(treeDiff(rows, [])).toBe(`${LABEL}\n- (이전 화면 120줄 사라짐)`)
+    expect(treeDiff([rows[0]], [], true)).toBe(`${LABEL}\n- (이전 화면 1줄 사라짐)`)
   })
 
   it('checks waits against the same public URL displayed in snapshots and tab listings', async () => {

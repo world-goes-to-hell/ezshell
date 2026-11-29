@@ -238,6 +238,11 @@ const page = `<!doctype html>
   #status { margin: 8px 0 0; color: var(--capture-muted); }
   #status[data-error] { color: var(--capture-danger); }
   #status:empty { display: none; }
+  /* 강제로 보내기: the agent's composer holds the user's text (the chat view's offer, 2026-11-29 user request) */
+  #force-send-row { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  #force-send-row[hidden] { display: none; }
+  #force-send-note { flex: 1; min-width: 0; color: var(--capture-muted); font-size: 12px; }
+  #force-send { min-width: 0; font-weight: 600; color: var(--capture-danger); border-color: var(--capture-danger); }
   #ink { position: absolute; z-index: 1; cursor: crosshair; touch-action: none; }
   #ink[data-ink-tool="text"] { cursor: text; }
   #ink[data-ink-tool="badge"] { cursor: copy; }
@@ -410,6 +415,10 @@ const page = `<!doctype html>
     <div class="actions"><span class="picker-keys" aria-hidden="true">↑↓ 고르기 · ←→ 칸 옮기기 · Enter 전송</span><button id="back" type="button">뒤로</button></div>
   </div>
   <p id="status" role="status"></p>
+  <div id="force-send-row" hidden>
+    <span id="force-send-note">Claude 입력칸에 쓰던 글이 있습니다. 강제로 보내면 그 글을 지우고 보냅니다.</span>
+    <button id="force-send" type="button">강제로 보내기</button>
+  </div>
 </form>
 <script>${EDITOR_SCRIPT}</script>
 <script>
@@ -433,6 +442,8 @@ const page = `<!doctype html>
   const newProviders = [...newSession.querySelectorAll('button')]
   const status = document.querySelector('#status')
   const back = document.querySelector('#back')
+  const forceRow = document.querySelector('#force-send-row')
+  const forceSend = document.querySelector('#force-send')
   const agentStates = { idle: '대기 중', working: '작업 중', blocked: '확인 대기', starting: '시작 중' }
   const agentIconPaths = ${JSON.stringify(AGENT_ICON_PATHS)}
   function agentIcon(name, label) {
@@ -576,9 +587,10 @@ const page = `<!doctype html>
       if (!list.length) return enterSelect()
       showShot(Math.min(index, list.length - 1))
     }
-    const pickerControls = () => [projectSearch, back, recentSend, ...viewButtons, ...projectList.querySelectorAll('button'), ...agents.querySelectorAll('button'), ...newProviders]
+    const pickerControls = () => [projectSearch, back, recentSend, forceSend, ...viewButtons, ...projectList.querySelectorAll('button'), ...agents.querySelectorAll('button'), ...newProviders]
     function sendRequest(destination, text) {
       if (!accept) return
+      forceRow.hidden = true
       for (const control of pickerControls()) control.disabled = true
       message(text)
       submit({ ...destination, shots: editor.exportShots(true), comment: comment.value })
@@ -823,7 +835,16 @@ const page = `<!doctype html>
     }
     // The project chosen first: the one shown before (a retry, back and forth), the agent being retried, the
     // project last sent to, the first favorite, else the first project
-    window.chooseCaptureTarget = (options, error, selectedAgent, recent, view) => {
+    // The offer stays for that agent only; any other choice drops it (main checks the token again)
+    function showForce(force) {
+      forceRow.hidden = !force
+      forceSend.onclick = force ? () => {
+        forceRow.hidden = true
+        sendRequest({ action: 'send', agentId: force.agentId, forceToken: force.token }, '쓰던 글을 지우고 보내는 중…')
+      } : null
+    }
+    window.chooseCaptureTarget = (options, error, selectedAgent, recent, view, force) => {
+      showForce(force && typeof force.token === 'string' && force.agentId === selectedAgent ? force : null)
       projects = Array.isArray(options) ? options : []
       if (view === 'list' || view === 'layout') agentView = view
       const has = folder => projects.some(item => item.folder === folder)
@@ -1012,6 +1033,7 @@ const page = `<!doctype html>
       submit({ action: 'targets' })
     }
     back.onclick = () => {
+      showForce(null)
       picker.hidden = true
       reviewComment.hidden = false
       message('')

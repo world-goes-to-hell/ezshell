@@ -758,7 +758,18 @@ export interface BrowserAgentControl {
   lastActiveAt: number
   step: string | null
   directInput: boolean
+  help?: BrowserAgentHelpRequest | null
 }
+
+export interface BrowserAgentHelpRequest {
+  id: string
+  task: string
+  blockedAt: string
+  request: string
+  origin: string
+}
+
+export type BrowserAgentHelpDecision = 'resume' | 'cancel'
 
 export interface BrowserAgentPermission {
   id: string
@@ -811,8 +822,13 @@ export type BrowserReviewAction =
   | { type: 'back' | 'forward' | 'reload' | 'pick' | 'cancel' | 'devtools' }
   | { type: 'dismiss-alert'; alertId: string }
   | { type: 'send'; agentId: string; text: string; selectionId: string; imageIds?: string[] }
+  /** 강제로 알리기: erase the agent's composer text and put in the notice naming this request (Claude only) */
+  | { type: 'force-notify'; agentId: string; messageId: string }
   | { type: 'send-new'; kind: 'claude' | 'codex'; projectFolder?: string; text: string; selectionId: string; imageIds?: string[] }
-export type BrowserReviewResult = { success: true } | { success: false; error: string; cancelled?: true }
+export type BrowserReviewResult =
+  /** `draftBlocked`: the request is in the inbox, but the agent's composer holds the user's text, so it is not notified yet */
+  | { success: true; draftBlocked?: true; messageId?: string; canForce?: boolean }
+  | { success: false; error: string; cancelled?: true }
 
 export interface BrowserLoginAccount {
   id: string
@@ -1639,6 +1655,7 @@ declare global {
       browserAgentResume: (request: { tabId: string }) => Promise<BrowserReviewResult>
       browserAgentStopWork: (request: { tabId: string; agentId: string }) => Promise<BrowserReviewResult>
       browserAgentDirectInput: (request: { tabId: string; pageId: string; agentId: string; enabled: boolean }) => Promise<BrowserReviewResult>
+      browserAgentHelpRespond: (request: { tabId: string; helpId: string; decision: BrowserAgentHelpDecision }) => Promise<BrowserReviewResult>
       browserAgentGroupSelect: (request: { tabId: string; pageId: string }) => Promise<BrowserReviewResult>
       browserAgentGroupClose: (request: { tabId: string; pageId: string }) => Promise<BrowserReviewResult>
       browserAgentGroupThumbnail: (request: { tabId: string; pageId: string }) => Promise<{ mimeType: 'image/jpeg'; data: string } | null>

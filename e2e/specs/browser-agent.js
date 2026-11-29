@@ -1,12 +1,14 @@
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
-const { connect, createChecks, openLocalAgent, pageProblems, unlock } = require('../support/driver')
+const { connect, createChecks, openLocalAgent, pageProblems, sleep, unlock } = require('../support/driver')
 const { callAgentTool } = require('../support/callAgentTool')
 
 const { check, finish } = createChecks()
 const fixtureUser = 'test-user'
 const fixturePassword = 'fixture-password-141'
+const fixtureCode = '246810'
+const fixturePrivateText = 'protected code for test'
 const readyText = '테스트 로그인 완료'
 const quote = JSON.stringify
 const tool = callAgentTool.bind(null, 'codex-1')
@@ -31,6 +33,12 @@ async function serve(host) {
         <label>비밀번호 <input name="password" type="password" autocomplete="current-password"></label>
         <button>로그인</button>
       </form><p id="result" role="status"></p>
+      <label>메모 <textarea>기존 메모</textarea></label>
+      <label>상태 <select><option>진행 중</option><option>완료</option></select></label>
+      <label id="native-code-label">인증 코드 <input autocomplete="one-time-code" value="${fixtureCode}"></label>
+      <button type="button" aria-labelledby="native-code-label"></button>
+      <div role="textbox" aria-labelledby="private-code" autocomplete="one-time-code" contenteditable><span id="private-code">${fixturePrivateText}</span></div>
+      <button type="button" aria-labelledby="private-code"></button>
       <script>
         document.querySelector('form').addEventListener('submit', event => {
           event.preventDefault();
@@ -54,7 +62,7 @@ function elementRef(tree, role, label) {
   return ref
 }
 
-async function captureLivePage(main, page, viewport) {
+async function captureLivePage(main, page, viewport, name = 'browser-agent-live-page') {
   const { result: appImage } = await main.send('Page.captureScreenshot', { format: 'png' })
   const { result: pageImage } = await page.send('Page.captureScreenshot', { format: 'png' })
   // The two WebContents have separate screenshots even though Electron layers them in the same window.
@@ -77,7 +85,7 @@ async function captureLivePage(main, page, viewport) {
     })
     return { pixel, data }
   })()`)
-  if (process.env.E2E_OUT) fs.writeFileSync(path.join(process.env.E2E_OUT, 'browser-agent-live-page.png'), Buffer.from(capture.data, 'base64'))
+  if (process.env.E2E_OUT) fs.writeFileSync(path.join(process.env.E2E_OUT, `${name}.png`), Buffer.from(capture.data, 'base64'))
   return capture.pixel
 }
 
@@ -92,6 +100,7 @@ async function run() {
   let main
   let page
   let livePage
+  let helpView
   try {
     outside = await serve('127.0.0.2') // A private fixture origin outside the three automatic exceptions.
     redirectEnd = await serve('127.0.0.2') // A different port is a different origin.
@@ -100,6 +109,7 @@ async function run() {
     const modal = `document.querySelector('.browser-agent-permission[role="alertdialog"]')`
     const tab = tabId => `document.querySelector('[data-tab-id="${tabId}"]')`
     const root = tabId => `document.querySelector('[data-browser-tab-id="${tabId}"]')`
+    const workIndicator = tabId => `${tab(tabId)}?.querySelector('.browser-tab-work-indicator')`
     const menuItem = label => `[...document.querySelectorAll('.tab-context-menu [role="menuitem"]')].find(item => item.textContent.trim() === ${quote(label)})`
     const requireState = async expression => { if (!await until(expression)) throw new Error(`Timed out: ${expression}`) }
     const choosePermission = async (label, origin) => {
@@ -116,6 +126,8 @@ async function run() {
     await unlock(main)
     await openLocalAgent(main, 'codex', process.env.E2E_PROFILE)
     await requireState(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.some(agent => agent.id === 'codex-1' && agent.mcpConnected))`)
+    await requireState(`!!document.querySelector('.terminal-tab.active')?.dataset.tabId`)
+    const firstAgentTabId = await js(`document.querySelector('.terminal-tab.active').dataset.tabId`)
     await tool('set_role', { role: '개발D' })
 
     local.documents.set('/group-primary', `<!doctype html><title>Group start</title>
@@ -243,9 +255,11 @@ async function run() {
     const tabId = opened.tabId
     check('opening loopback returns a compact snapshot and bypasses the permission dialog', !!tabId && !!opened.snapshot && await js(`!${modal}`))
     await requireState(`!!${tab(tabId)} && ${root(tabId)}?.querySelector('.browser-review-page').dataset.agentControl === 'assigned'`)
-    check('the tab and page show which agent owns them', await until(`
-      ${tab(tabId)}.querySelector('.browser-agent-tab-status').textContent.includes('개발D') &&
+    check('an idle assigned tab shows only the page title and the agent name stays in the page strip', await until(`
+      !${workIndicator(tabId)} && !${tab(tabId)}.textContent.includes('개발D') &&
       ${root(tabId)}.querySelector('.browser-agent-strip').textContent.includes('개발D')`))
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+    const idleTabWidth = await js(`${tab(tabId)}.offsetWidth`)
     const { tree } = await tool('browser_snapshot', { tabId, interactive: true })
     const username = elementRef(tree, 'textbox', '사용자 이름')
     const password = elementRef(tree, 'textbox', '비밀번호')
@@ -257,20 +271,44 @@ async function run() {
       { type: 'click', ref: submit },
       { type: 'wait', text: readyText }
     ] }).then(result => ({ result, elapsed: Math.round(performance.now() - start) }))
-    check('the tab and the page both show active control during the batch', await until(`
-      ${tab(tabId)}.querySelector('.browser-agent-tab-status')?.textContent.includes('개발D 조작 중') &&
-      ${root(tabId)}.querySelector('.browser-agent-strip')?.textContent.includes('개발D 조작 중')`))
+    check('the browser tab animates an inset gradient without taking space from the title', await until(`
+      (() => {
+        const light = ${workIndicator(tabId)}
+        if (!light) return false
+        const leading = getComputedStyle(light, '::before')
+        const trailing = getComputedStyle(light, '::after')
+        return light.ariaLabel === 'AI 작업 중' && ${tab(tabId)}.offsetWidth === ${idleTabWidth} &&
+          leading.backgroundImage.includes('linear-gradient') && trailing.backgroundImage.includes('linear-gradient') &&
+          leading.animationName === 'agent-work-breathe' && trailing.animationName === 'agent-work-breathe' &&
+          leading.animationDirection === 'alternate-reverse' && trailing.animationDirection === 'alternate'
+      })()`))
     const { result, elapsed } = await login
     const responseText = JSON.stringify(result)
     check('one browser_do call submits the two fields and waits for the result', result.done === 4 && responseText.includes(readyText),
       `one call, ${elapsed} ms, ${responseText.length} characters, ${Buffer.byteLength(responseText)} UTF-8 bytes, ${result.done} steps${result.error ? `, ${result.error}` : ''}`)
+    check('the tab animation disappears when work finishes', await until(`!${workIndicator(tabId)}`))
     const postLogin = await tool('browser_snapshot', { tabId })
     check('the password is absent from the snapshot and the batch response', !JSON.stringify(postLogin).includes(fixturePassword)
       && JSON.stringify(postLogin).includes('••••') && !responseText.includes(fixturePassword))
+    check('ordinary input, textarea, and select values appear while verification codes stay masked',
+      postLogin.tree.includes(`textbox "사용자 이름" value=${quote(fixtureUser)}`) &&
+      postLogin.tree.includes('textbox "메모" value="기존 메모"') &&
+      postLogin.tree.includes('combobox "상태" value="진행 중"') &&
+      postLogin.tree.includes('textbox "인증 코드" ••••') && !postLogin.tree.includes(fixtureCode))
+    const privateWait = await tool('browser_do', { tabId, steps: [{ type: 'wait', text: fixturePrivateText, timeoutMs: 180 }] })
+    const valueSelector = await tool('browser_snapshot', { tabId, selector: 'input[value="test-value"]' }, true)
+    const privateScope = await tool('browser_snapshot', { tabId, selector: '#private-code' })
+    check('wait and scoped reads conceal protected contenteditable text and reject attribute selectors', privateWait.done === 0 &&
+      !!valueSelector.error && !postLogin.tree.includes(fixturePrivateText) && !privateScope.tree.includes(fixturePrivateText))
     const screenshot = await tool('browser_screenshot', { tabId, annotated: true })
     check('annotated capture comes back as MCP image content', screenshot.some(item => item.type === 'image' && item.mimeType.startsWith('image/') && item.data.length > 500))
 
     page = await connect(target => target.url === loginUrl, { focus: false })
+    await page.js("(() => { const field = document.querySelector('input[name=password]'); field.type = 'text'; field.removeAttribute('autocomplete') })()")
+    const revealedPassword = await tool('browser_snapshot', { tabId })
+    check('a previously protected password stays masked when the page changes its type', !revealedPassword.tree.includes(fixturePassword) &&
+      revealedPassword.tree.includes('textbox "비밀번호" ••••'))
+    await page.js("(() => { const field = document.querySelector('input[name=password]'); field.type = 'password'; field.autocomplete = 'current-password' })()")
     await page.click(...await page.center(`document.querySelector('input[name="username"]')`))
     check('a user click pauses the agent and shows the resume button', await until(`
       ${root(tabId)}?.querySelector('.browser-review-page').dataset.agentControl === 'paused' &&
@@ -342,7 +380,7 @@ async function run() {
 
     await js(`window.electronAPI.browserReviewOpenLink(${quote(local.origin + '/manual')}, 'internal')`)
     const active = `document.querySelector('.terminal-tab.active[data-browser-tab]')`
-    await requireState(`${active}?.dataset.tabId && !${active}.querySelector('.browser-agent-tab-status')`)
+    await requireState(`${active}?.dataset.tabId && !${active}.querySelector('.browser-tab-work-indicator')`)
     const manualId = await js(`${active}.dataset.tabId`)
     check('the agent list excludes the user-owned tab', !JSON.stringify(await tool('browser_tabs')).includes(manualId))
     await openContext(manualId)
@@ -352,11 +390,12 @@ async function run() {
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
     await requireState(`!!${menuItem('개발D (codex-1)')}`)
     await js(`${menuItem('개발D (codex-1)')}.click()`)
-    await requireState(`!!${tab(manualId)}.querySelector('.browser-agent-tab-status')`)
+    const manualPage = `${root(manualId)}.querySelector('.browser-review-page')`
+    await requireState(`${manualPage}.dataset.agentControl === 'assigned'`)
     check('handoff adds the tab to the agent list', JSON.stringify(await tool('browser_tabs')).includes(manualId))
     await openContext(manualId)
     await js(`${menuItem('에이전트 조작 끝내기')}.click()`)
-    await requireState(`!${tab(manualId)}.querySelector('.browser-agent-tab-status')`)
+    await requireState(`!${manualPage}.dataset.agentControl`)
     check('ending agent control removes the tab from the agent list', !JSON.stringify(await tool('browser_tabs')).includes(manualId))
 
     local.documents.set('/stoppable', '<!doctype html><title>Stop fixture</title><a href="/stoppable-child" target="_blank">Open stop fixture</a>')
@@ -385,11 +424,23 @@ async function run() {
     ] }, true)
     check('the work step stays visible on the background page card', await until(`
       ${stopCard}?.querySelector('.browser-extra-tab-step')?.textContent === '페이지 응답 대기'`))
+    const selectedPage = `${root(stopTabId)}.querySelector('.browser-review-page')`
+    check('the tab indicates background work while the current page stays still', await until(`
+      !!${workIndicator(stopTabId)} && !${selectedPage}.dataset.agentWork`))
     await js(`${stopCard}.querySelector('.browser-extra-tab-select').click()`)
     const waiting = `${strip}?.querySelector('.browser-agent-step')?.textContent === '페이지 응답 대기'`
     await requireState(waiting)
     const direct = `${strip}.querySelector('.browser-agent-direct-toggle')`
     await requireState(`${direct}?.textContent.trim() === '직접 조작하기' && ${viewport}.checkVisibility({ visibilityProperty: true })`)
+    check('the selected working page glows around the live native view', await until(`
+      ${selectedPage}.dataset.agentWork === 'working' && getComputedStyle(${selectedPage}, '::after').animationName === 'agent-work-breathe' &&
+      ${viewport}.getBoundingClientRect().left - ${selectedPage}.getBoundingClientRect().left >= 5`))
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    check('reduced motion shows a still outline on both the tab and page', await until(`
+      [${workIndicator(stopTabId)}, ${selectedPage}].every(element => element &&
+        getComputedStyle(element, '::before').animationName === 'none' &&
+        getComputedStyle(element, '::after').animationName === 'none' && getComputedStyle(element, '::after').borderLeftStyle === 'solid')`))
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
     livePage = await connect(target => target.url === local.origin + '/stoppable-child', { focus: false })
     check('the agent updates the native page while direct input is blocked', await livePage.until(`
       document.querySelector('#result').textContent === '에이전트가 페이지를 갱신했습니다'`, 3000) && await js(waiting))
@@ -441,6 +492,7 @@ async function run() {
     check('after enabling direct operation, the click reaches the page and pauses the group', await livePage.until(`${userButton}.dataset.clicked === '1'`) &&
       await until(`window.electronAPI.browserReviewState(${quote(stopTabId)}).then(state =>
         state.group.pages.every(page => page.agentControl?.paused))`))
+    check('pausing turns off the motion on the tab and the page', await until(`!${workIndicator(stopTabId)} && !${selectedPage}.dataset.agentWork`))
     await interactiveWork
     await js(`${action(strip, '다시 맡기기')}.click()`)
     await requireState(`${root(stopTabId)}.querySelector('.browser-review-page').dataset.agentControl === 'assigned'`)
@@ -451,7 +503,7 @@ async function run() {
     check('stopping cancels the wait, reports the reason, and never sends a remaining request',
       stopped.error?.includes('사용자가 작업을 중지했습니다') && !local.visits.has('/must-not-run-after-stop'))
     check('stopping releases the agent’s tabs and keeps the page visible', await until(`
-      !${strip} && ${viewport}.checkVisibility() && !${tab(stopTabId)}.querySelector('.browser-agent-tab-status')`) &&
+      !${strip} && ${viewport}.checkVisibility() && !${workIndicator(stopTabId)} && !${selectedPage}.dataset.agentWork`) &&
       (await tool('browser_tabs')).tabs.length === 0)
     await livePage.click(...await livePage.center(userButton))
     check('stopping also returns native page input to the user', await livePage.until(`${userButton}.dataset.clicked === '2'`, 3000))
@@ -483,6 +535,95 @@ async function run() {
       ${draft}.value === '하위 페이지의 초안' && ${attachments}.length === 2`) &&
       await js(`(${attachments}[0].querySelector('button').click(), true)`) && await until(`${attachments}.length === 1`))
 
+    local.documents.set('/needs-help-opener', `<!doctype html><title>진행 중 일감</title><a href="${outside.origin}/needs-help" target="_blank">로그인 창 열기</a>`)
+    outside.documents.set('/needs-help', `<!doctype html><html lang="ko"><meta charset="utf-8"><title>도움 요청 로그인</title>
+      <style>body{margin:0;background:#f3f7ff;color:#17254a;font:16px system-ui}header{background:#415da5;color:white;padding:32px}main{padding:24px 32px}label{display:block;margin-bottom:12px}</style>
+      <header><h1>작업 공간 로그인</h1><p>화면 시험용 계정</p></header>
+      <main><label>이메일 <input type="email"></label>
+      <button id="finish-login" onclick="document.querySelector('output').textContent='로그인 완료'">로그인</button> <output></output></main></html>`)
+    const helpHost = (await tool('browser_open', { url: local.origin + '/needs-help-opener' })).tabId
+    const openerTree = await tool('browser_snapshot', { tabId: helpHost, interactive: true })
+    await tool('browser_do', { tabId: helpHost, steps: [{ type: 'click', ref: elementRef(openerTree.tree, 'link', '로그인 창 열기') }] })
+    await choosePermission('이번만', outside.origin)
+    const helpCard = `${root(helpHost)}?.querySelector('.browser-extra-tab')`
+    await requireState(`${helpCard}?.textContent.includes('도움 요청 로그인')`)
+    const helpPageId = await js(`${helpCard}.dataset.pageId`)
+    const helpRequest = { tabId: helpPageId, task: 'MBRIS 진행 중 일감 정리', blockedAt: '로그인 화면',
+      request: '로그인해 주세요. 화면에 <로그인 완료>가 나타나면 다시 맡겨 주세요.' }
+    const requested = await tool('browser_ask_user', helpRequest)
+    check('asking for help returns immediately and pauses every agent page in the group', requested.waiting &&
+      requested.message.includes('지금 턴을 끝내세요') &&
+      (await tool('browser_snapshot', { tabId: helpPageId }, true)).error?.includes('사용자 도움') &&
+      (await tool('browser_snapshot', { tabId: helpHost }, true)).error?.includes('사용자 도움'))
+    const wakeCount = () => ['wakes', 'busy-wakes'].reduce((total, kind) => {
+      try { return total + (Number(fs.readFileSync(path.join(process.env.E2E_PROFILE, `codex-1-${kind}`), 'utf8')) || 0) }
+      catch { return total }
+    }, 0)
+    const wokeAfter = async before => {
+      const deadline = Date.now() + 7000
+      while (Date.now() < deadline && wakeCount() <= before) await sleep(75)
+      return wakeCount() > before
+    }
+    const pageHelp = `${root(helpHost)}?.querySelector('.browser-agent-help-bar')`
+    const pane = `document.querySelector('.local-terminal-pane[data-local-tab-id="${firstAgentTabId}"]')`
+    const paneHelp = `${pane}?.querySelector('.browser-agent-help-bar')`
+    const helpBadge = `${tab(helpHost)}?.querySelector('.browser-tab-help-indicator')`
+    const helpHostGroup = `window.electronAPI.browserReviewState(${quote(helpHost)}).then(state => state?.group)`
+    const matchesHelp = bar => `${bar}?.textContent.includes(${quote(helpRequest.task)}) &&
+      ${bar}.querySelector('strong')?.textContent === ${quote(helpRequest.blockedAt)} &&
+      ${bar}.querySelector('.browser-agent-help-origin bdi').textContent === ${quote(outside.origin)} &&
+      ${bar}.querySelector('.browser-agent-help-request').textContent === ${quote(helpRequest.request)} &&
+      ${bar}.querySelector('.browser-agent-help-request').title === ${quote(helpRequest.request)}`
+    check('a background page help request replaces work motion with a text-only warning on the browser tab and page', await until(`
+      ${matchesHelp(pageHelp)} && ${pageHelp}.querySelector('.browser-agent-help-label').textContent === '다른 페이지에서 도움 요청' &&
+      !!${helpBadge} && !${workIndicator(helpHost)} &&
+      ${root(helpHost)}.querySelector('.browser-review-page').dataset.agentControl === 'help' &&
+      !${root(helpHost)}.querySelector('.browser-review-page').dataset.agentWork && !!${action(pageHelp, '브라우저 보기')}`))
+
+    await js(`${tab(firstAgentTabId)}.click()`)
+    check('the terminal pane shows the same request with browser navigation, resume and cancel', await until(`
+      ${matchesHelp(paneHelp)} && ${paneHelp}.checkVisibility({ visibilityProperty: true }) && !${pane}.dataset.chatMode &&
+      !!${action(paneHelp, '브라우저 보기')} && !!${action(paneHelp, '다 됐어요, 다시 맡기기')} && !!${action(paneHelp, '작업 취소')}`))
+    await js(`${pane}.querySelector('.xterm-helper-textarea').focus()`)
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
+    check('the same browser help request is visible in agent chat mode', await until(`
+      ${matchesHelp(paneHelp)} && ${paneHelp}.checkVisibility({ visibilityProperty: true }) && !!${pane}.dataset.chatMode`))
+    await main.click(...await main.center(action(paneHelp, '브라우저 보기')))
+    check('view browser selects the exact page that asked for help', await until(`
+      ${helpHostGroup}.then(group => ${tab(helpHost)}.classList.contains('active') && group.activePageId === ${quote(helpPageId)})`))
+    await requireState(`${matchesHelp(pageHelp)} && ${pageHelp}.querySelector('.browser-agent-help-label').textContent === '도움 요청' &&
+      !${action(pageHelp, '브라우저 보기')}`)
+
+    helpView = await connect(target => target.url === outside.origin + '/needs-help', { focus: false })
+    await helpView.click(...await helpView.center(`document.querySelector('#finish-login')`))
+    check('the user can operate the native page immediately while the request is pending', await helpView.until(`
+      document.querySelector('output').textContent === '로그인 완료'`) && await js(`!!${pageHelp}`))
+    await until(`!document.querySelector('.toast')`, 6000)
+    await captureLivePage(main, helpView, `${root(helpHost)}.querySelector('.browser-review-viewport')`, 'browser-agent-help')
+    const wakeBeforeResume = wakeCount()
+    await main.click(...await main.center(action(pageHelp, '다 됐어요, 다시 맡기기')))
+    check('confirming the completed step clears the help badge and hands the page back to the agent', await until(`
+      ${helpHostGroup}.then(group => !${helpBadge} && !${pageHelp} &&
+        group.pages.every(page => page.agentControl && !page.agentControl.help && !page.agentControl.paused))`))
+    const resumedWake = await wokeAfter(wakeBeforeResume)
+    const resumedNotice = (await tool('read_inbox', { unread_only: true })).messages.find(message => message.from === 'ezShell' &&
+      message.text.includes(helpPageId) && message.text.includes(helpRequest.blockedAt) && message.text.includes(helpRequest.task))
+    check('resuming sends the completed step from ezShell and wakes the original agent', resumedWake && !!resumedNotice &&
+      (await tool('browser_snapshot', { tabId: helpPageId })).tree.includes('로그인 완료'))
+    if (resumedNotice) await tool('acknowledge_message', { message_id: resumedNotice.id })
+
+    await tool('browser_ask_user', { ...helpRequest, blockedAt: '추가 확인 화면' })
+    await js(`${tab(firstAgentTabId)}.click()`)
+    await requireState(`${paneHelp}?.textContent.includes('추가 확인 화면')`)
+    await main.click(...await main.center(action(paneHelp, '작업 취소')))
+    check('cancelling from the agent pane clears both help surfaces and returns the browser to the user', await until(`
+      ${helpHostGroup}.then(group => !${paneHelp} && !${pageHelp} && !${helpBadge} && group.pages.every(page => !page.agentControl))`))
+    check('the agent receives an ezShell cancellation notice and loses page access',
+      (await tool('read_inbox', { unread_only: true })).messages.some(message => message.from === 'ezShell' &&
+        message.text.includes('사용자가 작업을 취소했습니다') && message.text.includes(helpPageId)) &&
+      !!(await tool('browser_snapshot', { tabId: helpPageId }, true)).error)
+
     const localFile = 'browser-agent-preview.html'
     fs.writeFileSync(path.join(process.env.E2E_PROFILE, localFile), '<title>로컬 파일 미리보기</title>')
     const preview = await js(`window.electronAPI.browserReviewOpenWorkspace(${quote(process.env.E2E_PROFILE)}, ${quote(localFile)})`)
@@ -497,6 +638,7 @@ async function run() {
     const problems = await pageProblems(main)
     check('no app page errors', problems.length === 0, JSON.stringify(problems))
   } finally {
+    helpView?.close()
     livePage?.close()
     page?.close()
     main?.close()

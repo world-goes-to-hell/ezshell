@@ -279,7 +279,7 @@ describe('the quick screen capture', () => {
     )
     expect(await capture.start()).toBe(true)
     const projects = [{ folder: agent.cwd, name: `${path.basename(process.cwd())} / service`, agents: [agent] }]
-    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects.map(project => ({ ...project, short: 'service', agents: [{ ...agent, place: null }], terminals: [] })))}, "", null, null, "list")`)
+    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects.map(project => ({ ...project, short: 'service', agents: [{ ...agent, place: null }], terminals: [] })))}, "", null, null, "list", null)`)
     expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('다시 시도'))
     expect(sendCapture).toHaveBeenCalledTimes(2)
     expect(onSent).toHaveBeenCalledExactlyOnceWith(agent)
@@ -307,6 +307,21 @@ describe('the quick screen capture', () => {
     })
     expect(await fresh.capture.start()).toBe(true)
     expect(sendNewCapture.mock.calls[0][6]).toBe(aboutApp)
+  })
+
+  // 2026-11-29 user request: the chat view's 강제로 보내기 also for a capture sent to a composer holding the user's text
+  it('offers to force the send into a composer with the user text, and passes the token only when the user chose it', async () => {
+    const agent = { id: 'claude-2', kind: 'claude', shellId: 'local:2', cwd: path.resolve('service') }
+    const token = '11111111-2222-3333-4444-555555555555'
+    const request = extra => ({ action: 'send', agentId: agent.id, region: selection, comment: '', ...extra })
+    const sendCapture = vi.fn(async () => sendCapture.mock.calls.length === 1
+      ? { ok: false, error: '에이전트 입력칸에 쓰던 글이 있습니다.', forceToken: token } : { ok: true })
+    const { capture, scripts } = setup([{ action: 'targets' }, request(), request({ forceToken: token })],
+      { listAgents: () => [agent], storeAttachment: () => ({ file: 'a.png' }), sendCapture })
+    expect(await capture.start()).toBe(true)
+    expect(scripts.some(code => code.includes(`{"agentId":"claude-2","token":"${token}"}`))).toBe(true)
+    expect(sendCapture.mock.calls[0][5]).toBeUndefined()
+    expect(sendCapture.mock.calls[1][5]).toBe(token)
   })
 
   it('copies and sends the region with the marks drawn on it, and only a mark image of the chosen size', async () => {

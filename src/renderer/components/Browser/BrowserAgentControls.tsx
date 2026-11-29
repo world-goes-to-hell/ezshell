@@ -1,20 +1,79 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiErrorWarningLine, RiGlobalLine, RiRobot2Line, RiShieldKeyholeLine } from 'react-icons/ri'
-import type { BrowserAgentControl, BrowserAgentDecision, BrowserAgentPermission } from '../../types'
+import type { BrowserAgentControl, BrowserAgentDecision, BrowserAgentHelpDecision, BrowserAgentHelpRequest, BrowserAgentPermission } from '../../types'
 import { browserAgentControlText, useBrowserAgentOpeningUpdates, useBrowserAgentTabs, useBrowserWorkTarget, useRecentBrowserWork } from '../../stores/browserAgentControlStore'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { toast } from '../../stores/toastStore'
 import './BrowserAgentControls.css'
 
-export function BrowserAgentTabStatus({ tabId }: { tabId: string }) {
-  const control = useBrowserAgentTabs(tabs => tabs.get(tabId)?.control)
-  if (!control) return null
-  const label = browserAgentControlText(control)
-  return <span className="browser-agent-tab-status" data-paused={control.paused} title={label}>
-    <RiRobot2Line aria-hidden="true" />
-    <span>{label}</span>
+export function BrowserTabWorkIndicator({ tabId }: { tabId: string }) {
+  const indicator = useBrowserAgentTabs(tabs => {
+    const tab = tabs.get(tabId)
+    const controls = tab?.group?.pages.map(page => page.agentControl) ?? [tab?.control]
+    if (controls.some(control => control?.help)) return 'help'
+    return controls.some(control => control?.busy) ? 'working' : null
+  })
+  if (indicator === 'help') return <span className="browser-tab-help-indicator" title="사용자 도움 요청">
+    <RiErrorWarningLine aria-hidden="true" />도움 요청
   </span>
+  if (!indicator) return null
+  return <span className="browser-tab-work-indicator browser-work-effect" data-agent-work="working" role="img" aria-label="AI 작업 중" />
+}
+
+export async function focusBrowserPage(tabId: string, pageId: string, active: boolean) {
+  try {
+    if (!active) {
+      const result = await window.electronAPI.browserAgentGroupSelect({ tabId, pageId })
+      if (!result.success) return toast.error(result.error)
+    }
+    useTerminalStore.getState().focusTerminal(tabId)
+  } catch {
+    toast.error('브라우저 탭을 표시하지 못했습니다.')
+  }
+}
+
+export function BrowserAgentHelpBar({ help, agentName, pageId, otherPage = false, onShowBrowser }: {
+  help: BrowserAgentHelpRequest
+  agentName: string
+  pageId: string
+  otherPage?: boolean
+  onShowBrowser?: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const start = `${agentName}가 ‘${help.task}’ 작업 중 `
+  const end = '에서 막혔습니다'
+  async function respond(decision: BrowserAgentHelpDecision) {
+    setPending(true)
+    try {
+      const result = await window.electronAPI.browserAgentHelpRespond({ tabId: pageId, helpId: help.id, decision })
+      if (result.success) toast.success(decision === 'resume' ? '브라우저 작업을 다시 맡겼습니다' : '브라우저 작업을 취소했습니다')
+      else toast.error(result.error)
+    } catch {
+      toast.error('브라우저 도움 요청을 처리하지 못했습니다.')
+    } finally {
+      setPending(false)
+    }
+  }
+  return <div className="browser-agent-help-bar">
+    <div className="browser-agent-help-copy" role="status">
+      <div className="browser-agent-help-source">
+        <span className="browser-agent-help-label">
+          <RiErrorWarningLine aria-hidden="true" />{otherPage ? '다른 페이지에서 도움 요청' : '도움 요청'}
+        </span>
+        <span className="browser-agent-help-origin" title={help.origin}>요청 사이트 <bdi dir="ltr">{help.origin}</bdi></span>
+      </div>
+      <span className="browser-agent-help-context" title={`${start}${help.blockedAt}${end}`}>
+        {start}<strong>{help.blockedAt}</strong>{end}
+      </span>
+      <span className="browser-agent-help-request" title={help.request}>{help.request}</span>
+    </div>
+    <div className="browser-agent-help-actions">
+      {onShowBrowser && <button type="button" className="btn-secondary" onClick={onShowBrowser}>브라우저 보기</button>}
+      <button type="button" className="btn-primary" disabled={pending} onClick={() => void respond('resume')}>다 됐어요, 다시 맡기기</button>
+      <button type="button" className="btn-secondary" disabled={pending} onClick={() => void respond('cancel')}>작업 취소</button>
+    </div>
+  </div>
 }
 
 export function BrowserAgentStrip({ pageId, control, onResume, onDirectInput }: {
@@ -70,23 +129,16 @@ function StopBrowserWork({ pageId, control }: { pageId: string; control: Browser
 export function AgentBrowserPaneBar({ agentId }: { agentId: string }) {
   const target = useBrowserWorkTarget(agentId)
   const recent = useRecentBrowserWork(target?.control)
-  if (!target || !recent) return null
+  if (!target) return null
   const { tabId, pageId, control, opening, active } = target
-  async function showBrowser() {
-    try {
-      if (!active) {
-        const result = await window.electronAPI.browserAgentGroupSelect({ tabId, pageId })
-        if (!result.success) return toast.error(result.error)
-      }
-      useTerminalStore.getState().focusTerminal(tabId)
-    } catch {
-      toast.error('브라우저 탭을 표시하지 못했습니다.')
-    }
-  }
+  const showBrowser = () => void focusBrowserPage(tabId, pageId, active)
+  if (control.help) return <BrowserAgentHelpBar key={control.help.id} help={control.help} agentName={control.role || control.agentId}
+    pageId={pageId} onShowBrowser={showBrowser} />
+  if (!recent) return null
   return <div className="browser-agent-pane-bar">
     <span role="status"><RiGlobalLine aria-hidden="true" />브라우저 조작 중…</span>
     <button type="button" className="btn-secondary" disabled={opening} title={opening ? '브라우저 탭을 여는 중입니다.' : undefined}
-      onClick={() => void showBrowser()}>브라우저 보기</button>
+      onClick={showBrowser}>브라우저 보기</button>
     <StopBrowserWork pageId={pageId} control={control} />
   </div>
 }

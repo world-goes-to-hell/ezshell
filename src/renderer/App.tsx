@@ -114,7 +114,7 @@ import { useGitCommitStore } from './stores/gitCommitStore'
 import { gitReads } from './lib/gitReadCache'
 import { useSessionLogFeed } from './hooks/useSessionLogFeed'
 import { useBrowserTabTitles } from './hooks/useBrowserTabTitles'
-import { BrowserAgentPermissions, BrowserAgentTabStatus } from './components/Browser/BrowserAgentControls'
+import { BrowserAgentPermissions, BrowserTabWorkIndicator } from './components/Browser/BrowserAgentControls'
 import { usePinnedReplyGo } from './hooks/usePinnedReplyGo'
 import { useAgentEscalations } from './hooks/useAgentEscalations'
 import { openSessionLogFolder, toggleSessionLog } from './lib/sessionLogActions'
@@ -1853,7 +1853,7 @@ function App() {
                           {terminal.local && <RiComputerLine size={13} className="tab-local-icon" aria-label="로컬" />}
                           {terminal.browser && <RiGlobalLine size={13} className="tab-local-icon" aria-hidden />}
                           <span data-tab-label title={terminal.title || `${terminal.username}@${terminal.host}`}>{terminal.title || `${terminal.username}@${terminal.host}`}</span>
-                          {terminal.browser && <BrowserAgentTabStatus tabId={sessionId} />}
+                          {terminal.browser && <BrowserTabWorkIndicator tabId={sessionId} />}
                           {terminal.local && <DevelopmentTabDots tabId={sessionId} />}
                           {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={groupView.worktreeForFolder(terminal.local.cwd)} />}
                           {terminal.local && <AgentTabMessages tabId={sessionId} />}

@@ -696,9 +696,14 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
       imageDrafts.clearAll()
       mcpSummaries.clear()
     },
-    async sendCapture(target, comment, getAttachments, stillOpen) {
+    async sendCapture(target, comment, getAttachments, stillOpen, forceToken) {
       const local = shells()
       if (target.kind === 'antigravity' || local?.agentOf(target.shellId)?.kind === 'antigravity') return antigravityOnlyText
+      // 강제로 보내기 (2026-11-29 user request): the same offer as the chat view's, Claude only
+      const claude = local?.agentOf(target.shellId)?.kind === 'claude'
+      if (forceToken !== undefined && (!claude || typeof forceToken !== 'string' || forceToken.length !== 36)) {
+        return chatSendResult({ ok: false, reason: 'draft-changed' })
+      }
       const sameConversation = () => !isLocked() && stillOpen() && local?.chatAgentId(target.shellId) === target.id
       if (!sameConversation()) return { ok: false, error: '선택한 에이전트가 종료되었거나 바뀌었습니다.' }
       const trimmed = comment.trim()
@@ -715,7 +720,8 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
       notifyCapture({ shellId, id, text, previews: attachments.map(item => item.preview), imageIds, queued, time: Date.now() })
       let result
       try {
-        result = await local.chatSend(shellId, prompt, images, undefined, sameConversation)
+        result = await local.chatSend(shellId, prompt, images, undefined, sameConversation,
+          claude ? { offerForce: true, forceToken } : undefined)
         return chatSendResult(result)
       } finally {
         if (!result?.ok) {

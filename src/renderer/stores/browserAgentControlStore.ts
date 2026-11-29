@@ -16,7 +16,7 @@ const RECENT_WORK_MS = 2500
 function sameControl(before: BrowserAgentControl | null | undefined, after: BrowserAgentControl | null) {
   return before === after || (after && before?.agentId === after.agentId && before.role === after.role &&
     before.busy === after.busy && before.paused === after.paused && before.lastActiveAt === after.lastActiveAt &&
-    before.step === after.step && before.directInput === after.directInput)
+    before.step === after.step && before.directInput === after.directInput && before.help?.id === after.help?.id)
 }
 
 function sameGroup(before: BrowserAgentGroup | undefined, after: BrowserAgentGroup | undefined) {
@@ -103,10 +103,13 @@ export function useBrowserWorkTarget(agentId: string): BrowserWorkTarget | undef
     for (const [tabId, entry] of tabs) {
       const pages = entry.group?.pages ?? [{ pageId: tabId, agentControl: entry.control }]
       for (const { pageId, agentControl: control } of pages) {
-        if (!control || control.agentId !== agentId || control.paused) continue
+        if (!control || control.agentId !== agentId) continue
+        const active = !entry.group || entry.group.activePageId === pageId
+        if (control.help) return { tabId, pageId, control, opening: !!entry.opening, active }
+        if (control.paused) continue
         if (!current || (control.busy && !current.control.busy) ||
           (control.busy === current.control.busy && control.lastActiveAt > current.control.lastActiveAt)) {
-          current = { tabId, pageId, control, opening: !!entry.opening, active: !entry.group || entry.group.activePageId === pageId }
+          current = { tabId, pageId, control, opening: !!entry.opening, active }
         }
       }
     }

@@ -1348,6 +1348,16 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   }
 
   return {
+    /**
+     * Whether the composer holds text the user typed, now (the wake notice cannot go in until it is cleared). Asked
+     * right after a browser edit request reached the inbox, so the browser can say so and offer to force it in.
+     */
+    hasDraft() {
+      if (stopped || antigravity || !isLive() || composing || held || chat || shellAtCursor() || chatBlocked()) return false
+      const parsed = composer(Infinity)
+      const input = parsed && (editorWithBounds(parsed, visibleComposer()) ?? parsed)
+      return Boolean(input?.text && !input.suggestion && !chatComposerIsEmpty(input) && parentInput(targetOf(input)))
+    },
     writeOutput(data) {
       if (stopped) return
       lastOutputAt = Date.now()

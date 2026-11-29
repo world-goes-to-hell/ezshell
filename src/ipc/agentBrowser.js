@@ -1,4 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises')
+const { randomUUID } = require('node:crypto')
 const { browserAgentUrl, publicBrowserUrl, createBrowserAgentAccess } = require('./agentBrowserAccess.js')
 const { createAgentBrowserPage, treeDiff, LABEL, KEYS, BrowserAgentError } = require('./agentBrowserPage.js')
 
@@ -14,6 +15,8 @@ const USER_STOPPED = '사용자가 작업을 중지했습니다'
 const DENIED = '이 사이트의 브라우저 조작 권한이 없습니다.'
 const MISSING = '이 에이전트에 맡겨진 브라우저 탭을 찾을 수 없습니다.'
 const FAILURE = '페이지 조작에 실패했습니다. 브라우저 탭과 현재 snapshot을 확인해 주세요.'
+const HELP_WAITING = '사용자 도움을 기다리고 있습니다. 다시 맡기면 받은편지함으로 알려 드립니다.'
+const HELP_FIELDS = { task: 240, blockedAt: 160, request: 600 }
 const STEP_LABELS = { click: '클릭', type: '입력', fill: '입력', select: '선택', press: '키 입력',
   navigate: '페이지 이동', wait: '페이지 응답 대기', snapshot: '페이지 읽기' }
 const TOOL_LABELS = { 'browser-open': '페이지 열기', 'browser-snapshot': '페이지 읽기',
@@ -30,6 +33,7 @@ function stepLabel(step, rows) {
 
 const error = message => { throw new BrowserAgentError(message) }
 const string = (value, max, allowEmpty = false) => typeof value === 'string' && value.length <= max && (allowEmpty || value.length > 0)
+const helpText = value => value.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()
 const ref = value => string(value, 13) && REF.test(value)
 const bool = value => value === undefined || typeof value === 'boolean'
 const url = value => Boolean(browserAgentUrl(value))
@@ -66,6 +70,8 @@ function validRequest(request) {
       && Array.isArray(request.steps) && request.steps.length > 0 && request.steps.length <= MAX_STEPS && request.steps.every(validStep)
     case 'browser-screenshot': return string(request.tabId, 100) && bool(request.annotated)
     case 'browser-console': return string(request.tabId, 100)
+    case 'browser-ask-user': return string(request.tabId, 100) &&
+      Object.entries(HELP_FIELDS).every(([key, max]) => string(request[key], max) && Boolean(helpText(request[key])))
     default: return false
   }
 }
@@ -80,7 +86,7 @@ function withAbort(promise, signal) {
 }
 
 function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, closeTab, announce, notify, nativeImage,
-  groupOf = () => null, makePage = createAgentBrowserPage }) {
+  getWaitingAgent = getAgent, deliverHelp, groupOf = () => null, makePage = createAgentBrowserPage }) {
   const access = createBrowserAgentAccess({ directory, isLocked, notify })
   const controls = new Map()
   const byContents = new Map()
@@ -91,12 +97,14 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
   const active = control => status(control) && !control.paused
   const location = control => browserAgentUrl(control.contents.getURL())
   const canRead = control => access.permits(location(control), control.once)
+  const helpMembers = help => [...controls.values()].filter(control => control.help === help)
   const safeError = (cause, operation) => operation.stopReason || operation.navigationError || (cause instanceof BrowserAgentError ? cause.message
     : cause?.name === 'AbortError' || operation.signal.aborted ? CANCELLED : FAILURE)
 
   function halt(control) {
     control.operation?.controller.abort()
     control.rows = []
+    control.rowsUrl = undefined
     control.page.detach()
     if (!control.contents.isDestroyed() && control.contents.isLoadingMainFrame()) control.contents.stop()
   }
@@ -106,6 +114,12 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     if (!control) return false
     controls.delete(id)
     byContents.delete(control.contents.id)
+    if (control.help?.pageId === id) {
+      for (const member of helpMembers(control.help)) {
+        member.help = null
+        if (!member.contents.isDestroyed()) member.tab.publish()
+      }
+    }
     finishOpening(id)
     control.lifetime.abort()
     halt(control)
@@ -119,9 +133,10 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
 
   function state(id) {
     const control = controls.get(id)
-    return control && { agentId: control.actor.id, role: getAgent(control.actor.id)?.role ?? null,
+    return control && { agentId: control.actor.id, role: getWaitingAgent(control.actor.id)?.role ?? null,
       busy: Boolean(control.operation && !control.paused), paused: control.paused, lastActiveAt: control.lastActiveAt,
-      step: control.paused ? null : control.operation?.step ?? null, directInput: control.directInput }
+      step: control.paused ? null : control.operation?.step ?? null, directInput: control.directInput,
+      help: control.help?.pageId === id ? control.help.notice : null }
   }
 
   async function setDirectInput(id, agentId, enabled) {
@@ -161,7 +176,8 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     const actor = getAgent(agentId)
     const selected = new Set(ids)
     const pages = [...selected].map(id => [id, getTab(id)])
-    if (isLocked() || !actor || !pages.length || pages.some(([, tab]) => !tab || tab.workspace || tab.contents.isDestroyed() || tab.contents.isDevToolsOpened())) return false
+    if (isLocked() || !actor || !pages.length || pages.some(([id, tab]) => controls.get(id)?.help ||
+      !tab || tab.workspace || tab.contents.isDestroyed() || tab.contents.isDevToolsOpened())) return false
     const added = pages.filter(([id]) => !controls.has(id)).length
     const otherPages = [...controls.values()].filter(item => item.actor.id === agentId && !selected.has(item.id)).length
     if (controls.size + added > MAX_TABS || otherPages + pages.length > MAX_PER_AGENT) return false
@@ -202,8 +218,54 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
 
   function resumePages(ids) {
     const owned = [...ids].map(id => controls.get(id))
-    if (!owned.length || owned.some(control => !status(control) || control.contents.isDevToolsOpened())) return false
+    if (!owned.length || owned.some(control => !status(control) || control.help || control.contents.isDevToolsOpened())) return false
     for (const control of owned) resume(control.id)
+    return true
+  }
+
+  function askUser(control, request) {
+    if (!active(control) || control.operation) error('사용자에게 넘길 수 있도록 현재 브라우저 작업을 끝내 주세요.')
+    if (!canRead(control)) error(DENIED)
+    const notice = { id: randomUUID(), origin: location(control).origin }
+    for (const key of Object.keys(HELP_FIELDS)) notice[key] = helpText(request[key])
+    const help = { pageId: control.id, notice }
+    const groupId = groupOf(control.id)?.groupId
+    const members = [...controls.values()].filter(member => member === control ||
+      (groupId && control.actor.id === member.actor.id && groupOf(member.id)?.groupId === groupId))
+    for (const member of members) member.help = help
+    for (const member of members) {
+      pause(member.id)
+      member.lastActiveAt = 0
+      member.tab.publish()
+    }
+    return { waiting: true, message: '사용자가 다시 맡기면 메시지로 알려 줍니다. 지금 턴을 끝내세요.' }
+  }
+
+  function respondHelp({ tabId, helpId, decision } = {}) {
+    const control = controls.get(tabId)
+    const help = control?.help
+    if (isLocked() || !help || help.pageId !== tabId || help.notice.id !== helpId ||
+      !['resume', 'cancel'].includes(decision) || !getWaitingAgent(control.actor.id)) return false
+    const members = helpMembers(help)
+    if (decision === 'resume' && members.some(member => member.contents.isDestroyed() || member.contents.isDevToolsOpened())) return false
+    // Delivery is synchronous. Retain the waiting state if the inbox cannot accept the notice.
+    const { task, blockedAt } = help.notice
+    const text = decision === 'resume'
+      ? `사용자가 ${JSON.stringify(blockedAt)} 단계를 마쳤습니다. 화면을 다시 읽고 ${JSON.stringify(task)} 작업을 이어서 하세요 (tabId ${tabId}).`
+      : `사용자가 작업을 취소했습니다 (tabId ${tabId}).`
+    if (!deliverHelp) return false
+    deliverHelp({ to: control.actor.id, requestId: `browser-help:${helpId}`, text })
+    if (decision === 'cancel') {
+      for (const member of members) release(member.id)
+    } else {
+      for (const member of members) {
+        member.help = null
+        member.wakingForHelp = !getAgent(member.actor.id)
+        member.lifetime = new AbortController()
+        member.paused = false
+        member.tab.publish()
+      }
+    }
     return true
   }
 
@@ -296,6 +358,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       const result = await control.page.snapshot(check, options)
       check()
       control.rows = result.rows
+      control.rowsUrl = control.contents.getURL()
       return result.tree
     }
     const settle = () => control.page.settle(check, signal, () => control.pendingNavigation > 0, viewport)
@@ -371,6 +434,8 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       }
 
       const before = control.rows
+      const beforeUrl = control.rowsUrl ?? control.contents.getURL()
+      const diff = () => treeDiff(before, control.rows, beforeUrl !== control.rowsUrl)
       let done = 0
       let tree
       try {
@@ -393,15 +458,15 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
           await read({})
         }
         check()
-        return { done, diff: treeDiff(before, control.rows), ...(tree === undefined ? {} : { tree }) }
+        return { done, diff: diff(), ...(tree === undefined ? {} : { tree }) }
       } catch (cause) {
         const message = safeError(cause, operation)
-        let diff = treeDiff([], [])
+        let partialDiff = treeDiff([], [])
         if (done && valid() && !operation.navigationError && canRead(control)) {
-          try { await read({}); diff = treeDiff(before, control.rows) } catch {}
+          try { await read({}); partialDiff = diff() } catch {}
         }
         return { done, ...(done < request.steps.length ? { failedAt: done } : {}),
-          error: message, diff }
+          error: message, diff: partialDiff }
       }
     }
     try {
@@ -459,6 +524,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     if (request.method === 'browser-tabs') {
       return { label: LABEL, tabs: [...controls.values()].filter(control => control.actor.id === agentId && status(control))
         .map(control => ({ tabId: control.id, ...groupOf(control.id), paused: control.paused, busy: Boolean(control.operation),
+          ...(control.help ? { waitingForUser: true } : {}),
           ...(!control.paused && canRead(control)
             ? { title: control.contents.getTitle().slice(0, 200), url: publicBrowserUrl(control.contents.getURL()) } : {}) })) }
     }
@@ -467,10 +533,12 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     }
     const control = controls.get(request.tabId)
     if (!control || control.actor.id !== agentId) error(MISSING)
+    if (control.help) error(HELP_WAITING)
+    if (request.method === 'browser-ask-user') return askUser(control, request)
     return operate(control, request, permitted, signal)
   }
 
-  return { tool, openPopup, access, assign, assignPages, release, stopWork, setDirectInput, blocksUserInput, pause, resumePages, clearPage, guardRequest, consoleMessage, requestFailed,
+  return { tool, openPopup, access, assign, assignPages, release, stopWork, respondHelp, setDirectInput, blocksUserInput, pause, resumePages, clearPage, guardRequest, consoleMessage, requestFailed,
     useNativeViewport(id) {
       const control = controls.get(id)
       if (control && !control.operation) void control.page.useNativeViewport?.()
@@ -480,7 +548,11 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     state,
     openings: () => [...opening].map(tabId => ({ tabId, control: state(tabId) })),
     update() {
-      for (const control of controls.values()) if (!status(control)) release(control.id)
+      for (const control of controls.values()) {
+        if (status(control)) control.wakingForHelp = false
+        else if (isLocked() || control.contents.isDestroyed() || (!control.help && !control.wakingForHelp) ||
+          !getWaitingAgent(control.actor.id)) release(control.id)
+      }
     },
     close() {
       for (const id of controls.keys()) release(id)

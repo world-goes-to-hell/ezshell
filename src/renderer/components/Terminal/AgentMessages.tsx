@@ -404,9 +404,9 @@ function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects
   const term = agentSearchTerm(query)
   const thread = messages.filter(({ from, to }) => {
     if (selected === ALL) return (agentsById.has(from) && agentsById.has(to)) || Boolean(term &&
-      ((from === USER && agentsById.has(to)) || (to === USER && agentsById.has(from))))
+      (((from === USER || from === 'ezShell') && agentsById.has(to)) || (to === USER && agentsById.has(from))))
     return (from === selected && (agentsById.has(to) || to === USER))
-      || (to === selected && (agentsById.has(from) || from === USER))
+      || (to === selected && (agentsById.has(from) || from === USER || from === 'ezShell'))
   }).sort((a, b) => a.sentAt - b.sentAt)
   const visibleThread = thread.filter(message => agentMessageMatches(message, term, roles))
   const mapThread = selectedEdge ? selectedEdge.messages.filter(message => agentMessageMatches(message, term, roles)) : visibleThread

@@ -1278,6 +1278,20 @@ describe('a line sent from the chat view (submitText)', () => {
     expect(rawWrite).not.toHaveBeenCalled()
   })
 
+  // 2026-11-29: a browser edit request asks right away whether the notice is held up by the user's text
+  it('tells whether the composer holds the user text now', async () => {
+    chatSetup()
+    wake.writeOutput(claudeDraft(''))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(wake.hasDraft()).toBe(false)
+    wake.writeOutput(claudeDraft('쓰던 글'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(wake.hasDraft()).toBe(true)
+    wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[HPS C:\\work> dir')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(wake.hasDraft()).toBe(false)
+  })
+
   it('takes no chat line while a model / effort picker is open, and shows its screen as lines', async () => {
     const { rawWrite } = chatSetup()
     wake.writeOutput(claudeDraft(''))
