@@ -121,12 +121,18 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     pageSession.setPermissionCheckHandler(() => false)
     pageSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     pageSession.setDevicePermissionHandler(() => false)
-    pageSession.on('will-download', event => event.preventDefault())
+    pageSession.on('will-download', (event, item, contents, frame) => {
+      event.preventDefault()
+      if (!workspace && contents) agentBrowser.downloadBlocked(contents, frame, item)
+    })
     if (workspace) pageSession.protocol.handle(WORKSPACE_SCHEME, request => serveWorkspaceAsset(request, workspacePreviews))
     else {
       pageSession.webRequest.onBeforeRequest((details, callback) => {
+        agentBrowser.requestStarted(details)
         agentBrowser.guardRequest(details).then(allowed => callback({ cancel: !allowed }), () => callback({ cancel: true }))
       })
+      pageSession.webRequest.onBeforeRedirect(agentBrowser.requestRedirected)
+      pageSession.webRequest.onCompleted(agentBrowser.requestFinished)
       pageSession.webRequest.onErrorOccurred(agentBrowser.requestFailed)
     }
     sessions.set(key, pageSession)

@@ -264,14 +264,14 @@ function topDialog() {
   return ranked.at(-1)?.element ?? null
 }
 
-function treeDiff(before = [], after = [], navigated = false) {
+function treeDiff(before = [], after = []) {
   const counts = new Map()
   for (const { text, omitted } of before) if (!omitted) counts.set(text, (counts.get(text) ?? 0) + 1)
   const added = []
   let omittedAdded = 0
   for (const { text, ref, omitted } of after) {
     if (omitted) continue
-    const count = navigated ? 0 : counts.get(text) ?? 0
+    const count = counts.get(text) ?? 0
     if (count > 0) counts.set(text, count - 1)
     else if (added.length < MAX_DIFF_ROWS) added.push('+ ' + text + (ref ? ` [${ref}]` : ''))
     else omittedAdded++
@@ -282,7 +282,7 @@ function treeDiff(before = [], after = [], navigated = false) {
     counts.set(text, counts.get(text) - 1)
     removed.push('- ' + text)
   }
-  const removedSummary = removed.length && (navigated || removed.length > MAX_REMOVED_ROWS)
+  const removedSummary = removed.length > MAX_REMOVED_ROWS
     ? [`- (이전 화면 ${removed.length}줄 사라짐)`] : removed
   const hidden = omittedAdded ? truncation(omittedAdded) : after.find(row => row.omitted)?.text
   return [LABEL, ...removedSummary, ...added, ...(hidden ? [hidden] : [])].join('\n')
@@ -507,7 +507,7 @@ function matchesVisibleText(text, isSensitive, protectedNodes) {
   return (Array.isArray(text) ? text : [text]).some(query => visible.includes(normalize(query)))
 }
 
-function surveyDocument(within, max, isSensitive, protectedNodes, matchesText) {
+function surveyDocument(within, isSensitive, protectedNodes, matchesText) {
   const blocked = new Set(protectedNodes)
   const readable = element => {
     if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false
@@ -518,9 +518,19 @@ function surveyDocument(within, max, isSensitive, protectedNodes, matchesText) {
     return true
   }
   if (within !== null) {
+    const maxLinks = 1000
+    const maxBytes = 256_000
+    const encoder = new TextEncoder()
     const links = new Set()
+    const protectedContainers = new Set()
+    for (const node of protectedNodes) {
+      for (let parent = node.parentElement ?? node.getRootNode().host; parent;
+        parent = parent.parentElement ?? parent.getRootNode().host) protectedContainers.add(parent)
+    }
+    let bytes = 0
+    let collectionTruncated = false
     for (const anchor of document.querySelectorAll('a[href], area[href]')) {
-      if (!anchor.closest(within) || !readable(anchor)) continue
+      if (!anchor.closest(within) || protectedContainers.has(anchor) || !readable(anchor)) continue
       const href = anchor.getAttribute('href').trim()
       if (!href || href.startsWith('#')) continue
       try {
@@ -528,11 +538,17 @@ function surveyDocument(within, max, isSensitive, protectedNodes, matchesText) {
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.href.length > 4096) continue
         if (url.hash && url.origin === location.origin && url.pathname === location.pathname) continue
         url.hash = ''
+        if (links.has(url.href)) continue
+        const size = encoder.encode(JSON.stringify(url.href)).length + 1
+        if (links.size === maxLinks || bytes + size > maxBytes) {
+          collectionTruncated = true
+          break
+        }
         links.add(url.href)
-        if (links.size === max) break
+        bytes += size
       } catch {}
     }
-    return [...links]
+    return { urls: [...links], collectionTruncated }
   }
   const visible = selector => [...document.querySelectorAll(selector)].filter(readable)
   const listItems = visible('li, [role="listitem"]')
@@ -758,7 +774,7 @@ function createAgentBrowserPage(contents, nativeImage) {
     return target ? { ...target, contextId } : null
   }
 
-  async function survey(check, within, max) {
+  async function survey(check, within) {
     if (within !== null && !STRUCTURAL_SELECTOR.test(within)) throw new BrowserAgentError('within에 태그, ID, 클래스와 구조 결합자를 사용해 주세요.')
     const frame = await documentWorld(check)
     const { nodes } = await cdp(check, 'Accessibility.getFullAXTree', { frameId: frame.id })
@@ -767,12 +783,18 @@ function createAgentBrowserPage(contents, nativeImage) {
       const objects = await protectionObjects(check, fields, 'ezShellAgentSurvey')
       const { result, exceptionDetails } = await cdp(check, 'Runtime.callFunctionOn', {
         executionContextId: contextId,
-        functionDeclaration: `function (within, max, ...nodes) { return (${surveyDocument})(within, max, (${sensitiveField}), nodes, (${matchesVisibleText})) }`,
-        arguments: [{ value: within }, { value: max }, ...objects.map(objectId => ({ objectId }))],
+        functionDeclaration: `function (within, ...nodes) { return (${surveyDocument})(within, (${sensitiveField}), nodes, (${matchesVisibleText})) }`,
+        arguments: [{ value: within }, ...objects.map(objectId => ({ objectId }))],
         returnByValue: true, silent: true
       })
       if (exceptionDetails) throw new BrowserAgentError('페이지를 둘러볼 범위 또는 상태를 확인할 수 없습니다.')
-      if (within !== null) return result.value
+      if (within !== null) {
+        const current = (await cdp(check, 'Page.getFrameTree')).frameTree.frame
+        if (frame.id !== current.id || frame.loaderId !== current.loaderId) {
+          throw new BrowserAgentError('링크를 모으는 중 페이지가 바뀌었습니다. 현재 페이지에서 다시 시도해 주세요.')
+        }
+        return { ...result.value, source: publicBrowserUrl(frame.url) }
+      }
       const headings = new Set()
       const ids = new Map(nodes.map(node => [node.nodeId, node]))
       for (const node of nodes) {

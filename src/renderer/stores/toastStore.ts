@@ -12,6 +12,7 @@ export interface Toast {
   dismissible?: boolean
   action?: { label: string; run: () => void }
   copiedText?: string
+  browserOverlay?: boolean
 }
 
 interface ToastState {

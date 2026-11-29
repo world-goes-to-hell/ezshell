@@ -227,13 +227,14 @@ async function main() {
         .describe('UTF-16 position shown for the clipped text ref') }
   }, (args, extra) => call({ method: 'browser-snapshot', ...args }, extra?.signal))
   server.registerTool('browser_do', {
-    description: 'Batch a scenario in one call. For click, type, fill, select and wait, prefer locator {role,name}, {label}, or {text} to skip preliminary snapshots. Use either locator or ref per action. Locators wait for a match and report ambiguity unless you give nth. Add expect steps to verify text, role and name, or URL after actions. An expect failure stops the batch and includes a short interactive tree. Returns a compact diff and zero-based failedAt on failure. Put snapshot last to request a tree on success.',
+    description: 'Batch a scenario in one call. For click, type, fill, select and wait, prefer locator {role,name}, {label}, or {text}. Locators wait for a match and report ambiguity unless you give nth. Use expect to verify the result. An expect failure stops the batch and includes a short interactive tree. On navigation, page summarizes the new page and diff contains changes after arrival. Blocked download attempts are reported in downloads. Put snapshot last to request a tree on success.',
     inputSchema: { tabId: id, steps: z.array(browserStep).min(1).max(24) }
   }, (args, extra) => call({ method: 'browser-do', ...args }, extra?.signal))
   server.registerTool('browser_survey', {
-    description: 'Visit up to 30 pages in this controlled tab and return compact titles, final public URLs, headings, and health counts. Supply either urls or links {within,max} to collect links from a structural CSS area like nav or footer. The usual site approvals apply to every navigation and redirect.',
+    description: 'Visit up to 30 pages in this controlled tab and return compact titles, public URLs, headings, and health counts. Shared headings and HTTP error counts appear in common. Supply either urls or links {within,max,offset?} from a structural area like nav or footer. If links were skipped, call again in the same tab with the same within and nextOffset as offset. The usual site approvals apply to each navigation and redirect.',
     inputSchema: { tabId: id, urls: z.array(browserAddress).min(1).max(30).optional(),
-      links: z.object({ within: z.string().min(1).max(500), max: z.number().int().min(1).max(30) }).optional() }
+      links: z.object({ within: z.string().min(1).max(500), max: z.number().int().min(1).max(30),
+        offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional() }).optional() }
   }, (args, extra) => call({ method: 'browser-survey', ...args }, extra?.signal))
   server.registerTool('browser_screenshot', {
     description: 'Capture the browser viewport as a redacted image. Set annotated to label visible elements with refs from the latest snapshot.',

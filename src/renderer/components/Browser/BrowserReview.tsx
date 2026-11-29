@@ -249,8 +249,11 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       const sliding = panels.some(panel => panel.getAnimations().some(animation => animation.playState === 'running'))
       const { x, y, width, height } = element.getBoundingClientRect()
       const titleTip = document.querySelector('.browser-tab-title-tooltip.is-visible')?.getBoundingClientRect()
-      const tipOverPage = titleTip && titleTip.left < x + width && titleTip.right > x && titleTip.top < y + height && titleTip.bottom > y
-      const bounds = blocked || sliding || tipOverPage ? null : uncoveredBox({ x, y, width, height }, panels.map(panel => panel.getBoundingClientRect()))
+      const overlapsPage = (box: DOMRect) => box.left < x + width && box.right > x && box.top < y + height && box.bottom > y
+      const toastOverPage = [...document.querySelectorAll('.toast[data-browser-overlay]')]
+        .some(toast => toast.checkVisibility({ visibilityProperty: true }) && overlapsPage(toast.getBoundingClientRect()))
+      const bounds = blocked || sliding || (titleTip && overlapsPage(titleTip)) || toastOverPage
+        ? null : uncoveredBox({ x, y, width, height }, panels.map(panel => panel.getBoundingClientRect()))
       const key = bounds ? [bounds.x, bounds.y, bounds.width, bounds.height].join(',') : ''
       if (lastBounds === key) return
       lastBounds = key

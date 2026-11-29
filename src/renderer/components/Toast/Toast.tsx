@@ -24,6 +24,7 @@ export function Toast({ toast, action }: ToastProps) {
   return (
     <motion.div
       className={`toast toast-${toast.type}`}
+      data-browser-overlay={toast.browserOverlay || undefined}
       role="alert"
       aria-live="polite"
       aria-atomic="true"

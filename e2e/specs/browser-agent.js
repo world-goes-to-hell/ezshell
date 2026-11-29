@@ -17,6 +17,7 @@ async function serve(host) {
   const redirects = new Map()
   const documents = new Map()
   const statuses = new Map()
+  const delays = new Map()
   const visits = new Set()
   const server = http.createServer((request, response) => {
     visits.add(request.url)
@@ -26,8 +27,9 @@ async function serve(host) {
       response.end()
       return
     }
-    response.writeHead(statuses.get(request.url) ?? 200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end(documents.get(request.url) ?? `<!doctype html><html lang="ko"><meta charset="utf-8"><title>브라우저 에이전트 시험</title>
+    const sendDocument = () => {
+      response.writeHead(statuses.get(request.url) ?? 200, { 'Content-Type': 'text/html; charset=utf-8' })
+      response.end(documents.get(request.url) ?? `<!doctype html><html lang="ko"><meta charset="utf-8"><title>브라우저 에이전트 시험</title>
       <h1>시험 로그인</h1>
       <form id="login">
         <label>사용자 이름 <input name="username" autocomplete="username"></label>
@@ -48,12 +50,15 @@ async function serve(host) {
           setTimeout(() => { document.querySelector('#result').textContent = accepted ? ${quote(readyText)} : '입력 오류'; }, 1200);
         });
       </script></html>`)
+    }
+    if (delays.has(request.url)) setTimeout(sendDocument, delays.get(request.url))
+    else sendDocument()
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, host, resolve)
   })
-  return { server, origin: `http://${host}:${server.address().port}`, redirects, documents, statuses, visits }
+  return { server, origin: `http://${host}:${server.address().port}`, redirects, documents, statuses, delays, visits }
 }
 
 function elementRef(tree, role, label) {
@@ -80,6 +85,7 @@ async function exerciseBrowserBatch(local, outside, main) {
       <button>Submit request</button></form>`)
   local.documents.set(complete, `<!doctype html><meta charset="utf-8"><title>Batch complete</title>
     <h1>Request received</h1><button id="stable-ref">Stay put</button>
+    <a download="batch-result.csv" href="data:text/csv,Item%2CQuantity">Download spreadsheet</a>
     <button>Repeated choice</button><button onclick="this.textContent='Second chosen'">Repeated choice</button>
     <div id="protected-batch" autocomplete="one-time-code"><button>Private batch action</button></div>
     <a href="${outside.origin}/public?secret=never-print#hidden">External resources</a>
@@ -89,10 +95,20 @@ async function exerciseBrowserBatch(local, outside, main) {
     </nav>`)
   for (const [index, route] of tours.entries()) {
     local.documents.set(route + '?query=fixture', `<!doctype html><meta charset="utf-8"><title>Tour ${index + 1}</title>
-      <h1>Tour heading ${index + 1}</h1><button>Stay put</button><ul><li>One item</li></ul>
+      <h1>Shared navigation</h1><h2>Tour heading ${index + 1}</h2>
+      <button onclick="this.textContent='Page updated'">Stay put</button><ul><li>One item</li></ul>
+      <script>fetch('/batch-shared-404')</script>
+      ${index === 2 ? `<ul id="async-results"></ul><script>
+        fetch('/batch-delayed-data').then(r => r.text()).then(items => {
+          document.querySelector('#async-results').innerHTML = items
+        })
+      </script>` : ''}
       ${index === 1 ? '<img src="/batch-missing-image"><ul></ul><table><tr><td>Row</td></tr></table><p>Loading...</p><script>console.error("private console text")</script>' : ''}`)
   }
   local.statuses.set('/batch-missing-image', 404)
+  local.statuses.set('/batch-shared-404', 404)
+  local.documents.set('/batch-delayed-data', '<li>Results</li><li>Loaded</li>')
+  local.delays.set('/batch-delayed-data', 800)
   local.statuses.set('/batch-not-found', 404)
   local.documents.set('/batch-not-found', '<!doctype html><title>Missing tour</title><h1>Missing</h1>')
   local.redirects.set(tours[5] + '?query=fixture', '/batch-tour-redirected?private=secret')
@@ -128,6 +144,11 @@ async function exerciseBrowserBatch(local, outside, main) {
     const nth = await run([{ type: 'click', locator: { role: 'button', name: 'Repeated choice', nth: 2 } },
       { type: 'expect', text: 'Second chosen' }])
     check('a one-based nth locator can select the intended repeated control', nth.done === 2)
+    const download = await run([{ type: 'click', locator: { role: 'link', name: 'Download spreadsheet' } }])
+    check('a blocked download includes the filename in the tool and shows an app notification',
+      download.done === 1 && download.downloads?.[0]?.status === 'blocked' && download.downloads[0].filename === 'batch-result.csv' &&
+      await main.until(`[...document.querySelectorAll('.toast[data-browser-overlay] .toast-title')].some(item =>
+        item.textContent.includes('다운로드가 차단되었습니다') && item.parentElement.textContent.includes('batch-result.csv'))`))
 
     const initial = await tool('browser_snapshot', { tabId })
     const stay = elementRef(initial.tree, 'button', 'Stay put')
@@ -150,22 +171,33 @@ async function exerciseBrowserBatch(local, outside, main) {
     check('a removed node invalidates its ref', (await run([{ type: 'click', ref: stay }])).failedAt === 0)
 
     const tourStart = performance.now()
-    const toured = await tool('browser_survey', { tabId, links: { within: 'nav', max: 10 } })
+    const toured = await tool('browser_survey', { tabId, links: { within: 'nav', max: 5 } })
     const elapsed = Math.round(performance.now() - tourStart)
-    check('one survey call visits eight visible links and returns page-health summaries', toured.pages?.length === 8 &&
+    check('survey reports health anomalies and returns common headings and HTTP errors once', toured.pages?.length === 5 &&
+      toured.common?.headings?.includes('Shared navigation') && toured.common.httpErrors === 1 &&
+      !toured.pages.some(page => page.headings?.includes('Shared navigation')) && toured.pages[0].httpErrors === undefined &&
       toured.pages[1].headings?.includes('Tour heading 2') && toured.pages[1].brokenImages === 1 && toured.pages[1].emptyLists === 1 &&
-      toured.pages[1].rows === 1 && toured.pages[1].loading && toured.pages[1].consoleErrors >= 1 &&
-      toured.pages[5].redirectedFrom === local.origin + tours[5] && toured.pages[5].url === local.origin + '/batch-tour-redirected' &&
+      toured.pages[1].rows === 1 && toured.pages[1].httpErrors === 2 && toured.pages[1].consoleErrors >= 1 &&
       !/query=fixture|private=secret|private console text/.test(JSON.stringify(toured)) &&
       !local.visits.has('/do-not-visit') && !local.visits.has('/sensitive-tour') && !local.visits.has(complete + '?private=anchor'),
       `1 call, ${elapsed} ms, ${Buffer.byteLength(JSON.stringify(toured))} UTF-8 bytes`)
+    check('survey waits for a pending fetch and reports when a loading indicator times out',
+      toured.pages[2]?.items === 3 && toured.pages[2].emptyLists === 0 && !toured.pages[2].loading &&
+      toured.pages[1]?.loading && toured.pages[1].waitedMs >= 4800)
+    const rest = await tool('browser_survey', { tabId, links: { within: 'nav', max: 5, offset: toured.nextOffset } })
+    check('links pagination resumes the source collection after the displayed tab has moved',
+      toured.skipped === 3 && toured.nextOffset === 5 && rest.skipped === 0 && rest.pages?.length === 3 &&
+      rest.pages[0].redirectedFrom === local.origin + tours[5] && rest.pages[0].url === local.origin + '/batch-tour-redirected')
     const listed = await tool('browser_survey', { tabId, urls: [local.origin + '/batch-not-found', local.origin + tours[0] + '?query=fixture'] })
     check('survey accepts an address list and records HTTP status for error pages',
       listed.pages?.length === 2 && listed.pages[0].status === 404 && listed.pages[1].status === 200)
     await tool('browser_snapshot', { tabId })
-    const navigated = await run([{ type: 'navigate', url: local.origin + tours[2] + '?query=fixture' }])
-    check('a navigation diff includes a control whose name also appeared on the preceding page',
-      /^\+\s+button "Stay put"/m.test(navigated.diff))
+    const navigated = await run([{ type: 'navigate', url: local.origin + tours[2] + '?query=fixture' },
+      { type: 'click', locator: { role: 'button', name: 'Stay put' } }, { type: 'snapshot', interactive: true }])
+    check('navigation returns a page summary and only the changes that follow arrival, plus the requested tree',
+      navigated.page?.title === 'Tour 3' && navigated.page.url === local.origin + tours[2] &&
+      navigated.diff.includes('Page updated') && !/^\+.*Shared navigation/m.test(navigated.diff) &&
+      navigated.tree?.includes('button "Page updated"'))
   } finally {
     await main.js(`window.electronAPI.browserReviewClose(${quote(tabId)})`)
     if (!await main.until(`window.electronAPI.browserReviewState(${quote(tabId)}).then(state => !state?.group)`)) {

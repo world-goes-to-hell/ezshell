@@ -4,7 +4,7 @@ import { RiErrorWarningLine, RiGlobalLine, RiRobot2Line, RiShieldKeyholeLine } f
 import type { BrowserAgentControl, BrowserAgentDecision, BrowserAgentHelpDecision, BrowserAgentHelpRequest, BrowserAgentPermission } from '../../types'
 import { browserAgentControlText, useBrowserAgentOpeningUpdates, useBrowserAgentTabs, useBrowserWorkTarget, useRecentBrowserWork } from '../../stores/browserAgentControlStore'
 import { useTerminalStore } from '../../stores/terminalStore'
-import { toast } from '../../stores/toastStore'
+import { toast, useToastStore } from '../../stores/toastStore'
 import './BrowserAgentControls.css'
 
 export function BrowserTabWorkIndicator({ tabId }: { tabId: string }) {
@@ -202,13 +202,17 @@ export function BrowserAgentPermissions() {
       if (loading) closed.add(id)
       setRequests(current => current.filter(item => item.id !== id))
     })
+    const offDownload = api.onBrowserAgentDownloadBlocked(({ filename }) => {
+      useToastStore.getState().addToast({ type: 'warning', title: '브라우저 다운로드가 차단되었습니다',
+        message: filename, browserOverlay: true })
+    })
     // Fetch pending requests after subscribing so a reload and incoming requests can overlap safely.
     void api.browserAgentPermissions().then(pending => {
       if (mounted) setRequests(current => Array.from(new Map(
         [...pending, ...current].filter(item => !closed.has(item.id)).map(item => [item.id, item])
       ).values()))
     }).catch(() => {}).finally(() => { loading = false })
-    return () => { mounted = false; onRequest(); onClosed() }
+    return () => { mounted = false; onRequest(); onClosed(); offDownload() }
   }, [])
   const next = requests[0]
   return next ? <SitePermission key={next.id} request={next}

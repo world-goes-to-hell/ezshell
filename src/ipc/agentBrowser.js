@@ -6,6 +6,9 @@ const { createAgentBrowserPage, treeDiff, LABEL, KEYS, STRUCTURAL_SELECTOR, Brow
 const TIMEOUT = 100_000
 const MAX_STEPS = 24
 const MAX_SURVEY_PAGES = 30
+const SURVEY_PAGE_WAIT_MS = 5000
+const SURVEY_TOTAL_WAIT_MS = 30_000
+const SURVEY_QUIET_MS = 200
 const MAX_TABS = 16
 const MAX_PER_AGENT = 6
 const MAX_TEXT = 4000
@@ -91,7 +94,8 @@ function validRequest(request) {
     case 'browser-survey': return string(request.tabId, 100) && oneOf(request, {
       urls: values => Array.isArray(values) && boundedInteger(values.length, MAX_SURVEY_PAGES) && values.every(url),
       links: options => object(options) && string(options.within, 500) && STRUCTURAL_SELECTOR.test(options.within) &&
-        boundedInteger(options.max, MAX_SURVEY_PAGES)
+        boundedInteger(options.max, MAX_SURVEY_PAGES) &&
+        (options.offset === undefined || Number.isSafeInteger(options.offset) && options.offset >= 0)
     })
     case 'browser-screenshot': return string(request.tabId, 100) && bool(request.annotated)
     case 'browser-console': return string(request.tabId, 100)
@@ -99,6 +103,26 @@ function validRequest(request) {
       Object.entries(HELP_FIELDS).every(([key, max]) => string(request[key], max) && Boolean(helpText(request[key])))
     default: return false
   }
+}
+
+function summarizeSurvey(pages) {
+  const successful = pages.filter(page => !page.error)
+  const majority = values => {
+    const counts = new Map()
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1)
+    return [...counts].filter(([, count]) => count > successful.length / 2).map(([value]) => value)
+  }
+  if (successful.length < 2) return { pages }
+  const repeated = majority(successful.flatMap(page => [...new Set(page.headings)]))
+  const [httpErrors] = majority(successful.map(page => page.httpErrors).filter(Number.isSafeInteger))
+  const common = { ...(repeated.length ? { headings: repeated } : {}), ...(httpErrors === undefined ? {} : { httpErrors }) }
+  if (!Object.keys(common).length) return { pages }
+  return { common, pages: pages.map(page => {
+    if (page.error) return page
+    const { headings, httpErrors: errors, ...rest } = page
+    return { ...rest, ...(headings === undefined ? {} : { headings: headings.filter(heading => !repeated.includes(heading)) }),
+      ...(errors === httpErrors ? {} : { httpErrors: errors }) }
+  }) }
 }
 
 function withAbort(promise, signal) {
@@ -130,6 +154,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     control.operation?.controller.abort()
     control.rows = []
     control.rowsUrl = undefined
+    control.surveyLinks = undefined
     control.page.detach()
     if (!control.contents.isDestroyed() && control.contents.isLoadingMainFrame()) control.contents.stop()
   }
@@ -298,6 +323,12 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     const control = controls.get(id)
     if (!control) return
     control.page.clear()
+    const survey = control.operation?.survey
+    if (survey) {
+      survey.pending.clear()
+      survey.ignored.clear()
+      survey.changedAt = Date.now()
+    }
   }
 
   function permitsSubframe(control, url) {
@@ -348,11 +379,57 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
   }
 
   function requestFailed(details) {
+    requestFinished(details)
     const control = byContents.get(details.webContentsId)
     if (!control || details.error === 'net::ERR_ABORTED') return
     const source = browserAgentUrl(details.url)
     if (source?.origin !== location(control)?.origin) return
     record(control.tab, source, { level: 'request', message: `${details.error} (${details.resourceType})` })
+  }
+
+  function requestStarted(details) {
+    if (details.resourceType !== 'xhr') return
+    const control = byContents.get(details.webContentsId)
+    const operation = control?.operation
+    if (!operation?.survey || operation.survey.ignored.has(details.id) || !operation.valid() ||
+      !canRead(control) || details.frame !== control.contents.mainFrame) return
+    const current = location(control)
+    if (browserAgentUrl(details.url)?.origin !== current?.origin) return
+    operation.survey.pending.add(details.id)
+    operation.survey.changedAt = Date.now()
+  }
+
+  function requestFinished(details) {
+    const survey = byContents.get(details.webContentsId)?.operation?.survey
+    if (survey?.pending.delete(details.id)) survey.changedAt = Date.now()
+    survey?.ignored.delete(details.id)
+  }
+
+  function requestRedirected(details) {
+    if (details.resourceType !== 'xhr') return
+    const control = byContents.get(details.webContentsId)
+    const survey = control?.operation?.survey
+    if (!survey || (!survey.pending.has(details.id) && details.frame !== control.contents.mainFrame)) return
+    const origin = location(control)?.origin
+    if (browserAgentUrl(details.url)?.origin === origin && browserAgentUrl(details.redirectURL)?.origin === origin) return
+    if (survey.pending.delete(details.id)) survey.changedAt = Date.now()
+    survey.ignored.add(details.id)
+  }
+
+  function downloadBlocked(contents, frame, item) {
+    const control = byContents.get(contents.id)
+    const operation = control?.operation
+    if (!operation?.downloads || !operation.valid() || !canRead(control) || frame !== contents.mainFrame) return
+    if (operation.downloads.length >= 5) return
+    const source = item.getURL()
+    let filename
+    const sourceOrigin = browserAgentUrl(source) ?? (source.startsWith('blob:') ? browserAgentUrl(source.slice(5)) : null)
+    if (access.permits(sourceOrigin, control.once) || source.startsWith('data:')) {
+      filename = helpText(item.getFilename().split(/[\\/]/).at(-1)).slice(0, 160)
+    }
+    const entry = { status: 'blocked', ...(filename ? { filename } : {}) }
+    operation.downloads.push(entry)
+    notify('browser-agent-download-blocked', entry)
   }
 
   async function operate(control, request, permitted, requestSignal, startUrl) {
@@ -362,6 +439,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     const signal = AbortSignal.any([controller.signal, control.lifetime.signal, requestSignal, AbortSignal.timeout(TIMEOUT)])
     const valid = () => active(control) && permitted() && !signal.aborted
     const operation = { controller, signal, valid, navigationError: null, stopReason: null, step: TOOL_LABELS[request.method],
+      downloads: request.method === 'browser-do' ? [] : undefined,
       controlsInput: Boolean(control.tab.published && control.page.setUserInputBlocked) }
     if (Date.now() - control.lastActiveAt >= DIRECT_INPUT_IDLE_MS) control.directInput = false
     control.lastActiveAt = Date.now()
@@ -389,7 +467,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       return snapshot
     }
     const settle = () => control.page.settle(check, signal, () => control.pendingNavigation > 0, viewport)
-    const navigate = async step => {
+    const navigate = async (step, beforeLoad) => {
       const { contents } = control
       const history = contents.navigationHistory
       let dest = step.url ? browserAgentUrl(step.url) : location(control)
@@ -400,6 +478,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
         dest = browserAgentUrl(history.getEntryAtIndex(history.getActiveIndex() + offset)?.url)
       }
       await allow(dest)
+      beforeLoad?.()
       const loaded = step.url ? contents.loadURL(dest.href) : new Promise((resolve, reject) => {
         const failed = (_event, _code, _description, _url, isMainFrame) => {
           if (isMainFrame) { cleanup(); reject(new BrowserAgentError(FAILURE)) }
@@ -440,29 +519,75 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       const passed = await poll(step, async () => await matches() !== (step.not === true))
       if (!passed) error(step.type === 'expect' ? '페이지 상태가 예상과 다릅니다.' : '기다리던 페이지 상태가 시간 안에 나타나지 않았습니다.')
     }
+    const waitForSurvey = async budget => {
+      const started = Date.now()
+      const until = started + Math.min(budget, SURVEY_PAGE_WAIT_MS)
+      const activity = operation.survey
+      let summary
+      do {
+        check()
+        if (!activity.pending.size || !summary) summary = await control.page.survey(check, null)
+        if (!summary.loading && !activity.pending.size && Date.now() - Math.max(started, activity.changedAt) >= SURVEY_QUIET_MS) {
+          return { summary, waitedMs: Date.now() - started }
+        }
+        const remaining = until - Date.now()
+        if (remaining <= 0) break
+        await delay(Math.min(175, remaining), undefined, { signal })
+      } while (true)
+      const waitedMs = Date.now() - started
+      if (activity.pending.size) summary = await control.page.survey(check, null)
+      if (summary.loading || activity.pending.size) summary = { ...summary, loading: true, waitedMs }
+      return { summary, waitedMs }
+    }
     const survey = async () => {
-      if (request.links) await settle()
-      const addresses = request.urls ?? await control.page.survey(check, request.links.within, request.links.max)
+      let addresses = request.urls
+      let pagination
+      let source
+      const checkSource = () => {
+        alive()
+        if (source && !access.permits(source, control.once)) error(DENIED)
+      }
+      if (request.links) {
+        const { within, max, offset = 0 } = request.links
+        if (!offset || control.surveyLinks?.within !== within) {
+          await settle()
+          const collected = await control.page.survey(check, within)
+          source = browserAgentUrl(collected.source)
+          if (!access.permits(source, control.once)) error(DENIED)
+          control.surveyLinks = { within, ...collected, source }
+        }
+        const { urls, collectionTruncated } = control.surveyLinks
+        source = control.surveyLinks.source
+        checkSource()
+        addresses = urls.slice(offset, offset + max)
+        const skipped = Math.max(0, urls.length - offset - addresses.length)
+        pagination = { skipped, ...(skipped ? { nextOffset: offset + addresses.length } : {}),
+          ...(collectionTruncated ? { collectionTruncated: true } : {}) }
+      }
       const pages = []
+      const result = () => ({ label: LABEL, ...pagination, ...summarizeSurvey(pages) })
+      let budget = SURVEY_TOTAL_WAIT_MS
       for (const [index, address] of addresses.entries()) {
         operation.step = `페이지 둘러보기 (${index + 1}/${addresses.length})`
-        operation.survey = { consoleErrors: 0 }
+        operation.survey = { consoleErrors: 0, pending: new Set(), ignored: new Set(), changedAt: 0 }
         control.tab.publish()
         const requested = publicBrowserUrl(address)
         try {
-          await navigate({ url: address })
-          const summary = await control.page.survey(check, null, 0)
+          checkSource()
+          await navigate({ url: address }, checkSource)
+          const { summary, waitedMs } = await waitForSurvey(budget)
+          budget = Math.max(0, budget - waitedMs)
           const current = publicBrowserUrl(control.contents.getURL())
           pages.push({ url: surveyAddress(current), ...(current !== requested ? { redirectedFrom: surveyAddress(requested) } : {}),
             ...summary, consoleErrors: operation.survey.consoleErrors })
         } catch (cause) {
           if (!valid()) throw cause
           const message = safeError(cause, operation)
-          if (message === DENIED) return { label: LABEL, pages, failedAt: index, error: message }
+          if (message === DENIED) return { ...result(), failedAt: index, error: message }
           pages.push({ url: surveyAddress(requested), error: message })
         }
       }
-      return { label: LABEL, pages }
+      return result()
     }
 
     const stopOnCancel = () => {
@@ -493,13 +618,25 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
           .map(({ origin: _origin, ...entry }) => entry) }
       }
 
-      const before = control.rows
-      const beforeUrl = control.rowsUrl ?? publicBrowserUrl(control.contents.getURL())
-      const diff = () => treeDiff(before, control.rows, beforeUrl !== control.rowsUrl)
+      let before = control.rows
+      let beforeUrl = control.rowsUrl ?? publicBrowserUrl(control.contents.getURL())
+      let page
+      const recordNavigation = async snapshot => {
+        const next = publicBrowserUrl(control.contents.getURL())
+        if (next === beforeUrl) return
+        if (!snapshot) await read({})
+        before = control.rows
+        beforeUrl = next
+        page = { label: LABEL, url: surveyAddress(next), ...await control.page.survey(check, null) }
+      }
+      const diff = () => treeDiff(before, control.rows)
+      const extras = () => ({ ...(page ? { page } : {}),
+        ...(operation.downloads.length ? { downloads: operation.downloads } : {}) })
       let done = 0
       let tree
       try {
         await settle()
+        await recordNavigation(false)
         for (const step of request.steps) {
           check()
           operation.step = stepLabel(step, control.rows)
@@ -514,13 +651,15 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
             await settle()
           }
           done++
+          await recordNavigation(step.type === 'snapshot')
         }
         if (request.steps.at(-1).type !== 'snapshot') {
           tree = undefined
           await read({})
+          await recordNavigation(true)
         }
         check()
-        return { done, diff: diff(), ...(tree === undefined ? {} : { tree }) }
+        return { done, diff: diff(), ...extras(), ...(tree === undefined ? {} : { tree }) }
       } catch (cause) {
         const message = safeError(cause, operation)
         let partialDiff = treeDiff([], [])
@@ -529,12 +668,13 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
         if ((done || failedExpect) && valid() && !operation.navigationError && canRead(control)) {
           try {
             const snapshot = await read(failedExpect ? { interactive: true, maxRows: 24 } : {})
+            await recordNavigation(true)
             partialDiff = diff()
             if (failedExpect) failureTree = snapshot.tree
           } catch {}
         }
         return { done, ...(done < request.steps.length ? { failedAt: done } : {}),
-          error: message, diff: partialDiff, ...(failureTree === undefined ? {} : { tree: failureTree }) }
+          error: message, diff: partialDiff, ...extras(), ...(failureTree === undefined ? {} : { tree: failureTree }) }
       }
     }
     try {
@@ -606,7 +746,8 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     return operate(control, request, permitted, signal)
   }
 
-  return { tool, openPopup, access, assign, assignPages, release, stopWork, respondHelp, setDirectInput, blocksUserInput, pause, resumePages, clearPage, guardRequest, consoleMessage, requestFailed,
+  return { tool, openPopup, access, assign, assignPages, release, stopWork, respondHelp, setDirectInput, blocksUserInput, pause, resumePages, clearPage,
+    guardRequest, consoleMessage, requestStarted, requestFinished, requestRedirected, requestFailed, downloadBlocked,
     useNativeViewport(id) {
       const control = controls.get(id)
       if (control && !control.operation) void control.page.useNativeViewport?.()
@@ -629,4 +770,4 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
   }
 }
 
-module.exports = { createAgentBrowser, validRequest }
+module.exports = { createAgentBrowser, validRequest, summarizeSurvey }

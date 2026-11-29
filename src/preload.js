@@ -367,6 +367,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserAgentGroupClose: (request) => ipcRenderer.invoke('browser-agent-group-close', request),
   browserAgentGroupThumbnail: (request) => ipcRenderer.invoke('browser-agent-group-thumbnail', request),
   browserAgentOpenings: () => ipcRenderer.invoke('browser-agent-openings'),
+  onBrowserAgentDownloadBlocked: (callback) => {
+    const handler = (_event, entry) => callback(entry)
+    ipcRenderer.on('browser-agent-download-blocked', handler)
+    return () => ipcRenderer.removeListener('browser-agent-download-blocked', handler)
+  },
   onBrowserAgentOpening: (callback) => {
     const handler = (_event, opening) => callback(opening)
     ipcRenderer.on('browser-agent-opening', handler)

@@ -1661,6 +1661,7 @@ declare global {
       browserAgentGroupThumbnail: (request: { tabId: string; pageId: string }) => Promise<{ mimeType: 'image/jpeg'; data: string } | null>
       browserAgentOpenings: () => Promise<Array<{ tabId: string; control: BrowserAgentControl }>>
       onBrowserAgentOpening: (callback: (opening: { tabId: string; control: BrowserAgentControl | null }) => void) => () => void
+      onBrowserAgentDownloadBlocked: (callback: (entry: { status: 'blocked'; filename?: string }) => void) => () => void
       browserAgentOrigins: () => Promise<string[]>
       browserAgentForgetOrigin: (request: { origin: string }) => Promise<BrowserReviewResult>
       agentMessageMcpSetup: (kind: LocalAgent) => Promise<

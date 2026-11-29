@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createAgentBrowser, validRequest } from './agentBrowser.js'
+import { createAgentBrowser, summarizeSurvey, validRequest } from './agentBrowser.js'
 import { browserAgentUrl, publicBrowserUrl, createBrowserAgentAccess } from './agentBrowserAccess.js'
 import { agentTree, createAgentBrowserPage, fieldValues, imageLayout, LABEL, locateNodes, optionByName, treeDiff } from './agentBrowserPage.js'
 
@@ -40,7 +40,7 @@ function fixture() {
   const createTab = (workspace = false, current = origins.local) => {
     const id = `tab-${next++}`
     const contents = Object.assign(new EventEmitter(), {
-      id: next, current, isDestroyed: () => false, isDevToolsOpened: () => false,
+      id: next, current, mainFrame: {}, isDestroyed: () => false, isDevToolsOpened: () => false,
       isLoadingMainFrame: () => false, getURL() { return this.current },
       getTitle: () => 'Page', loadURL: vi.fn(async dest => { contents.current = dest })
     })
@@ -300,6 +300,8 @@ describe('browser agent permissions', () => {
     expect(validRequest({ ...batch, steps: [{ type: 'expect', ...login, url: '/target' }] })).toBe(false)
     const survey = { method: 'browser-survey', tabId: 'tab-1' }
     expect(validRequest({ ...survey, links: { within: 'nav > .links', max: 30 } })).toBe(true)
+    expect(validRequest({ ...survey, links: { within: 'footer', max: 30, offset: 30 } })).toBe(true)
+    expect(validRequest({ ...survey, links: { within: 'footer', max: 30, offset: -1 } })).toBe(false)
     expect(validRequest({ ...survey, links: { within: '[value=secret]', max: 30 } })).toBe(false)
     expect(validRequest({ ...survey, urls: [origins.local], links: { within: 'nav', max: 30 } })).toBe(false)
     expect(validRequest({ ...survey, urls: Array(31).fill(origins.local) })).toBe(false)
@@ -333,6 +335,109 @@ describe('browser agent permissions', () => {
     expect(result.diff).toBe(LABEL)
     const survey = await tool('codex-1', { method: 'browser-survey', tabId, urls: [address] })
     expect(survey.pages).toEqual([{ url: address, title: 'Fixture', status: 200, consoleErrors: 0 }])
+  })
+
+  it('groups survey values across successful pages and preserves anomalies and tied values', () => {
+    const pages = [
+      { headings: ['Shared', 'Specific', 'Shared'], httpErrors: 1 },
+      { headings: ['Shared', 'Other'], httpErrors: 1 },
+      { headings: ['Another'], httpErrors: 13 },
+      { error: 'Unavailable' }
+    ]
+    expect(summarizeSurvey(pages)).toEqual({ common: { headings: ['Shared'], httpErrors: 1 }, pages: [
+      { headings: ['Specific'] }, { headings: ['Other'] }, { headings: ['Another'], httpErrors: 13 }, { error: 'Unavailable' }
+    ] })
+    expect(summarizeSurvey(pages.slice(1, 3))).toEqual({ pages: pages.slice(1, 3) })
+  })
+
+  it('keeps a link continuation on the original collection after navigation', async () => {
+    const { browser, tool, tabs, createTab, makePage } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const page = makePage.mock.results[0].value
+    const links = Array.from({ length: 34 }, (_, i) => origins.local + '/page-' + i)
+    page.survey.mockImplementation(async (check, within) => {
+      check()
+      return within ? { urls: links, source: origins.local } : { title: 'Fixture' }
+    })
+    const request = { method: 'browser-survey', tabId }
+    const first = await tool('codex-1', { ...request, links: { within: 'footer', max: 1, offset: 29 } })
+    expect(first).toMatchObject({ pages: [{ url: links[29] }], skipped: 4, nextOffset: 30 })
+    const next = await tool('codex-1', { ...request, links: { within: 'footer', max: 4, offset: first.nextOffset } })
+    expect(next).toMatchObject({ pages: links.slice(30).map(url => ({ url })), skipped: 0 })
+    expect(page.survey.mock.calls.filter(([, within]) => within === 'footer')).toHaveLength(1)
+    expect(tabs.get(tabId).contents.loadURL.mock.calls.flat()).toEqual(links.slice(29))
+  })
+
+  it('rechecks a collected link list source before visits after the origin permission is revoked', async () => {
+    const { browser, tool, tabs, createTab, makePage } = fixture()
+    const tabId = createTab(false, origins.outside)
+    browser.assign(tabId, 'codex-1')
+    const page = makePage.mock.results[0].value
+    const urls = [origins.local + '/one', origins.local + '/two']
+    page.survey.mockImplementation(async (check, within) => {
+      check()
+      if (within) return { urls, source: origins.outside }
+      browser.access.forget(origins.outside)
+      return { title: 'Fixture' }
+    })
+    const running = tool('codex-1', { method: 'browser-survey', tabId, links: { within: 'nav', max: 2 } })
+    await vi.waitFor(() => expect(browser.access.permissions()).toHaveLength(1))
+    expect(browser.access.decide({ id: browser.access.permissions()[0].id, decision: 'always' })).toBe(true)
+    expect(await running).toMatchObject({ pages: [{ url: urls[0] }], failedAt: 1, error: expect.any(String) })
+    expect(tabs.get(tabId).contents.loadURL.mock.calls).toEqual([[urls[0]]])
+  })
+
+  it('does not wait for same-origin requests after they redirect to a foreign origin', async () => {
+    const { browser, tool, createTab, tabs } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const { contents } = tabs.get(tabId)
+    const details = { id: 52, webContentsId: contents.id, resourceType: 'xhr',
+      frame: contents.mainFrame, url: origins.local + '/data' }
+    contents.loadURL.mockImplementationOnce(async dest => {
+      contents.current = dest
+      browser.requestStarted(details)
+      browser.requestRedirected({ ...details, frame: null, redirectURL: origins.outside + '/redirected' })
+      browser.requestStarted(details)
+    })
+    const result = await tool('codex-1', { method: 'browser-survey', tabId, urls: [origins.local + '/page'] })
+    expect(result.pages).toEqual([{ url: origins.local + '/page', title: 'Fixture', status: 200, consoleErrors: 0 }])
+  })
+
+  it('returns a summary after navigation and compares changes from the newly arrived page', async () => {
+    const { browser, tool, createTab, makePage } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const page = makePage.mock.results[0].value
+    const row = text => ({ text })
+    page.snapshot.mockResolvedValueOnce({ tree: LABEL, rows: [row('Heading of previous page')] })
+      .mockResolvedValueOnce({ tree: LABEL, rows: [row('New heading'), row('Waiting')] })
+      .mockResolvedValueOnce({ tree: LABEL, rows: [row('New heading'), row('Ready')] })
+    await tool('codex-1', { method: 'browser-snapshot', tabId })
+    const url = origins.local + '/destination'
+    const result = await tool('codex-1', { method: 'browser-do', tabId, steps: [
+      { type: 'navigate', url }, { type: 'press', key: 'Enter' }
+    ] })
+    expect(result).toMatchObject({ page: { url, title: 'Fixture' }, diff: `${LABEL}\n- Waiting\n+ Ready` })
+  })
+
+  it('mentions a blocked download in the action result and app, without reading a foreign filename', async () => {
+    const { browser, tool, createTab, makePage, tabs, notify } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const { contents } = tabs.get(tabId)
+    const item = { getURL: () => origins.local + '/asset', getFilename: () => 'folder\\sample.csv' }
+    const unrelated = { getURL: () => origins.outside + '/asset', getFilename: vi.fn() }
+    makePage.mock.results[0].value.perform.mockImplementationOnce(() => {
+      browser.downloadBlocked(contents, {}, item)
+      browser.downloadBlocked(contents, contents.mainFrame, item)
+      browser.downloadBlocked(contents, contents.mainFrame, unrelated)
+    })
+    const result = await tool('codex-1', { method: 'browser-do', tabId, steps: [{ type: 'press', key: 'Enter' }] })
+    expect(result.downloads).toEqual([{ status: 'blocked', filename: 'sample.csv' }, { status: 'blocked' }])
+    expect(notify).toHaveBeenCalledWith('browser-agent-download-blocked', result.downloads[0])
+    expect(unrelated.getFilename).not.toHaveBeenCalled()
   })
 
   it('waits for an action locator and includes a short tree only when expect fails', async () => {
@@ -480,7 +585,6 @@ describe('compact browser tree', () => {
     const before = [{ text: 'button "Login"', ref: 'e1' }, { text: 'StaticText "Waiting"' }]
     const after = [{ text: 'button "Login"', ref: 'e11' }, { text: 'StaticText "Done"' }]
     expect(treeDiff(before, after).split('\n')).toEqual([LABEL, '- StaticText "Waiting"', '+ StaticText "Done"'])
-    expect(treeDiff(before, after, true)).toContain('+ button "Login" [e11]')
   })
 
   it('resolves normalized labels and text but never names below protected or foreign AX nodes', () => {
@@ -589,7 +693,7 @@ describe('compact browser tree', () => {
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('marks row and character truncation and summarizes large or navigational removals', () => {
+  it('marks row and character truncation and summarizes large removals', () => {
     const buttons = Array.from({ length: 132 }, (_, i) => node(i + 2, 'button', `Item ${i + 1}`))
     const root = node(1, 'RootWebArea', '', { childIds: buttons.map(item => item.nodeId) })
     const rows = agentTree([root, ...buttons], { interactive: true }, id => `e${id}`)
@@ -600,7 +704,6 @@ describe('compact browser tree', () => {
     expect(diff.match(/^\+ /gm)).toHaveLength(60)
     expect(diff).toContain('약 60줄 더 있음')
     expect(treeDiff(rows, [])).toBe(`${LABEL}\n- (이전 화면 120줄 사라짐)`)
-    expect(treeDiff([rows[0]], [], true)).toBe(`${LABEL}\n- (이전 화면 1줄 사라짐)`)
   })
 
   it('checks waits against the same public URL displayed in snapshots and tab listings', async () => {

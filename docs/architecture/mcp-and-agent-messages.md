@@ -22,7 +22,8 @@ Windows 의 ezShell 로컬 PowerShell 에서 `claude` 를 직접 실행하면 �
 - `browser_do({ tabId, steps })`는 `click`, `type`, `fill`, `select`, `press`, `navigate`, `wait`, `snapshot`을 한 번에 최대 24단계까지 처리한다. 요소 입력과 클릭 뒤에는 로딩과 DOM 변화를 기다린다. 첫 실패에서 멈추고 `done`, `failedAt`(0부터), `error`와 가능한 변경분 `diff`를 반환한다. 마지막 단계가 `snapshot`이면 `tree`도 반환한다. `wait`의 기본 대기는 5초, 최대는 30초다.
 - 네이티브 `select`는 정확한 값과 화면의 옵션 이름을 받으며 이름의 공백도 정리해 비교한다. 네이티브 옵션 참조를 클릭해도 선택할 수 있다. 선택에 실패하면 화면에 보이는 이름을 최대 5개 보여 준다.
 - 화면을 미리 읽지 않고 여러 단계를 보내려면 `ref` 대신 `locator: { role: "button", name: "로그인" }` 또는 `locator: { label: "사용자 이름" }`를 쓴다. 화면의 글로도 찾을 수 있다. `expect`에 글, 역할과 이름, 또는 공개 URL을 넣으면 결과를 확인한다. `expect`가 실패하면 뒤 단계를 멈추고 짧은 조작 요소 스냅샷을 반환한다.
-- `browser_survey({ tabId, urls | links: { within, max } })`는 같은 탭에서 주소나 현재 페이지의 영역에 있는 링크를 최대 30개까지 순서대로 연다. 기존 사이트 허락을 적용하며, 방문한 페이지의 공개 주소·제목·제목 요소·HTTP 상태와 오류·이미지·목록·로딩 상태를 요약한다.
+- `browser_survey({ tabId, urls | links: { within, max, offset? } })`는 같은 탭에서 주소나 현재 페이지의 영역에 있는 링크를 최대 30개까지 순서대로 연다. 기존 사이트 허락을 적용하며, 방문한 페이지의 공개 주소·제목·제목 요소·HTTP 상태와 오류·이미지·목록·로딩 상태를 요약한다. 공통 제목과 HTTP 오류 수는 `common`에 한 번 표시한다. 남은 링크는 같은 탭과 `within`을 사용해 `links.offset`에 `nextOffset`을 넣어 방문한다.
+- `browser_do`에서 주소가 바뀌면 `page` 요약과 도착 이후의 `diff`를 반환한다. 앱이 다운로드를 차단한 경우 `downloads`와 화면 알림에 확인 가능한 파일 이름을 표시한다.
 - `browser_screenshot({ tabId, annotated? })`은 민감 입력과 내장 프레임을 가린 MCP 이미지 데이터를 반환한다. `annotated`는 마지막 스냅샷의 요소 참조를 붙인다. `browser_console({ tabId })`은 승인된 현재 사이트의 최근 경고·오류 등급과 줄 번호, 실패 요청 종류를 표시한다. 콘솔 원문은 로그인 정보가 섞일 수 있어 제외한다.
 - `browser_ask_user({ tabId, task, blockedAt, request })`는 사용자에게 페이지를 넘기고 즉시 `{ waiting: true, message }`를 반환한다. 브라우저 묶음은 대기 상태가 되고 에이전트는 현재 턴을 끝낸다. 재개 또는 취소 결과는 ezShell 발신 받은편지함 메시지와 기존 깨우기 경로로 전달된다. 재개 후에는 새 스냅샷을 읽는다.
 
