@@ -16,7 +16,7 @@ import { createRightClickFilter } from '../../lib/rightClickReports'
 import { MAIN_PANE, singlePane, layoutOf, paneIds, equalize, paneBox, type PaneId } from '../../lib/splitTree'
 import { closeTabPane } from '../../lib/paneToTab'
 import { ensureLocalPaneShell, getLocalPaneShellId, closeLocalPaneShells } from '../../lib/localPaneShells'
-import { TerminalContextMenu, MENU_SEPARATOR, type TerminalMenuGroup } from './TerminalContextMenu'
+import { TerminalContextMenu, menuSections, type TerminalMenuEntry, type TerminalMenuGroup, type TerminalMenuItem } from './TerminalContextMenu'
 import { commonTerminalItems } from './terminalMenuCommon'
 import { attachLogHighlight, type LogHighlight } from './terminalLogHighlight'
 import { attachTerminalWebLinks } from './terminalWebLinks'
@@ -35,6 +35,7 @@ import { shortcutLabel } from '../../lib/shortcutModifiers'
 import { isAgentChatProvider, shellAgentOf } from '../../lib/agentChatItems'
 import { buildLocalInsertSequence } from '../../lib/commandCapture'
 import { useTerminalCommandHistory } from '../../hooks/useTerminalCommandHistory'
+import { useAgentSessionRestart } from '../../hooks/useAgentSessionRestart'
 import { CommandHistoryPanel } from './CommandHistoryPanel'
 import { isTabHostPreviewed } from '../../lib/tabHosts'
 import { focusPaneInput } from '../../lib/paneFocus'
@@ -116,6 +117,9 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     return !exit && isAgentWorking(agent) ? 'working' : 'idle'
   })
   const chatAgent = useAgentMessagesStore(() => chatAgentOf(shellId))
+  const agentStatus = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.status)
+  const canRestartSession = !exit && !development && (chatAgent === 'claude' || chatAgent === 'codex')
+  const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && canRestartSession, status: agentStatus })
   const isChat = useAgentChatStore(state => state.chats.has(shellId))
   const chatThemeId = useThemeStore(state => isChat ? state.chatThemeId : undefined)
   const customThemes = useThemeStore(state => isChat ? state.customThemes : undefined)
@@ -452,7 +456,6 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     const terminal = terminalRef.current
     if (!terminal) return null
     const tree = tab?.splitTree ?? singlePane()
-    const isSplit = tab?.isSplit === true
     const isTooNarrow = Math.floor(terminal.cols / 2) < MIN_PANE_COLS
     const isTooShort = Math.floor(terminal.rows / 2) < MIN_PANE_ROWS
     return {
@@ -471,48 +474,47 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
           disabled: isTooShort,
           onSelect: then(() => splitTerminalPane(tabId, pane, 'col'))
         },
-        MENU_SEPARATOR,
-        { label: '칸 크기 균등화', icon: RiLayoutGridLine, disabled: !isSplit, onSelect: then(() => { setSplitTree(tabId, equalize(tree)); refit() }) },
-        // Another shell becomes the main one when closing the tab's first pane.
-        {
-          label: '이 칸 닫기',
-          icon: RiCloseLine,
-          disabled: !isSplit,
-          onSelect: () => {
-            void closeTabPane(tabId, pane).then((result) => {
-              if (result.ok) refit()
-              else toast.error('칸을 닫지 못했습니다', result.error)
-            })
-          }
-        }
+        { label: '칸 크기 균등화', icon: RiLayoutGridLine, disabled: tab?.isSplit !== true, onSelect: then(() => { setSplitTree(tabId, equalize(tree)); refit() }) }
       ]
     }
   }
 
+  // Another shell becomes the main one when closing the tab's first pane.
+  const closePaneItem: TerminalMenuItem = {
+    label: '이 칸 닫기', icon: RiCloseLine, disabled: tab?.isSplit !== true,
+    onSelect: () => {
+      void closeTabPane(tabId, pane).then((result) => {
+        if (result.ok) refit()
+        else toast.error('칸을 닫지 못했습니다', result.error)
+      })
+    }
+  }
+
   const terminal = terminalRef.current
-  let groups: TerminalMenuGroup[] | null = null
-  let top: ReturnType<typeof commonTerminalItems>['top'] | null = null
+  let top: TerminalMenuEntry[] | null = null
   if (menu && terminal) {
     const items = commonTerminalItems(terminal, tabName, then, pasteRef.current)
     const chatKey = shortcutLabel(useShortcutsStore.getState().getEffectiveKeys('toggle-agent-chat'))
-    top = [
-      ...items.top,
-      { label: '명령어 기록', icon: RiHistoryLine, disabled: !!exit || !!chatAgent, onSelect: () => setShowHistory(true) },
+    const split = getSplitMenu()
+    top = menuSections<TerminalMenuEntry>([
       {
         label: chatAgent ? `채팅 모드 (${chatKey})` : '채팅 모드 (에이전트가 돌고 있지 않음)',
         icon: RiChat3Line,
         disabled: !chatAgent,
         onSelect: () => showChat(shellId)
       },
+      ...(canRestartSession ? [restartSession] : []),
       {
         label: development ? '터미널 재시작 (실행 구성에서 재기동해 주세요)' : '터미널 재시작',
         icon: RiRestartLine,
         disabled: development || restarting,
         onSelect: () => void restart()
-      }
-    ]
-    const split = getSplitMenu()
-    groups = [...(split ? [split] : []), { label: '편의', icon: RiToolsLine, items: items.output }]
+      },
+      ...(split ? [split] : [])
+    ], [
+      { label: '명령어 기록', icon: RiHistoryLine, disabled: !!exit || !!chatAgent, onSelect: () => setShowHistory(true) },
+      { label: '편의', icon: RiToolsLine, items: items.output }
+    ], items.clipboard, [closePaneItem])
   }
 
   return (
@@ -570,7 +572,9 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
             appearance={chatTheme}
             usageActions={usageActions}
             tabId={tabId}
+            pane={pane}
             getSplitMenu={getSplitMenu}
+            closePaneItem={closePaneItem}
             onShowTerminal={showTerminal}
             onFocusQuestion={() => {
               terminalRef.current?.scrollToBottom()
@@ -587,18 +591,17 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       {exit && (
         <div className="local-terminal-exit" role="status">
           셸이 종료되었습니다{exit.code !== null && exit.code !== 0 ? ` (종료 코드 ${exit.code})` : ''}.
-          {pane === MAIN_PANE && !tab?.isSplit ? ' 탭을 닫아 주세요.' : ' 우클릭 메뉴의 `분할` > `이 칸 닫기` 로 닫아 주세요.'}
+          {pane === MAIN_PANE && !tab?.isSplit ? ' 탭을 닫아 주세요.' : ' 우클릭 메뉴의 `이 칸 닫기`로 닫아 주세요.'}
           {!development && (
             <button type="button" className="local-terminal-restart" disabled={restarting} onClick={() => void restart()}>새 셸로 재시작</button>
           )}
         </div>
       )}
-      {menu && groups && top && (
+      {menu && top && (
         <TerminalContextMenu
           key={`${menu.x}:${menu.y}`}
           position={menu}
           top={top}
-          groups={groups}
           onClose={() => setMenu(null)}
         />
       )}

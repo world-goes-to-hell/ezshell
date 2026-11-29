@@ -2,13 +2,18 @@
 // the agents' states, recent errors. No message, prompt or secret goes in, and the home folder becomes `~`.
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS and free of Electron imports.
 const childProcess = require('child_process')
+const fs = require('fs')
 const os = require('os')
+const path = require('path')
 
 const CLI_TTL_MS = 10 * 60_000
 const CLI_TIMEOUT_MS = 8000
 const DAY_MS = 24 * 60 * 60_000
 const CLIS = { claude: 'Claude Code', codex: 'Codex' }
 const VERSION = /\d+\.\d+\.\d+[\w.+-]*/
+// The state at the last captures of ezShell itself (recordCapture): kept for a bug report, not sent to the agent
+const CAPTURES_KEPT = 20
+const CAPTURES_SHOWN = 5
 
 const megabytes = bytes => `${Math.round(bytes / 1024 / 1024)}MB`
 const duration = seconds => {
@@ -65,8 +70,30 @@ function createDiagnostics({ appVersion, errorLog, agents = () => null, codexHoo
     agent.mcpConnected === false ? 'MCP 끊김' : ''
   ].filter(Boolean).join(' ')
 
+  // logs/captures.log: one JSON line per capture of ezShell ({ at, text }), the last CAPTURES_KEPT
+  const capturesFile = errorLog?.directory ? path.join(errorLog.directory, 'captures.log') : null
+  function readCaptures() {
+    if (!capturesFile) return []
+    try {
+      return fs.readFileSync(capturesFile, 'utf8').split('\n').flatMap(line => {
+        try {
+          const entry = JSON.parse(line)
+          return Number.isFinite(entry?.at) && typeof entry.text === 'string' ? [entry] : []
+        } catch { return [] }
+      })
+    } catch { return [] }
+  }
+
   const errorLine = entry => `- ${stamp(entry.at)} ${entry.kind}${entry.window ? ` [${entry.window}]` : ''}${entry.where ? ` ${entry.where}` : ''}: ` +
     entry.message.split('\n').slice(0, 1).join('').slice(0, 300)
+
+  /** The report's part with the last captures of ezShell (their state then), newest last */
+  function capturesSection() {
+    const captures = readCaptures().slice(-CAPTURES_SHOWN)
+    if (!captures.length) return []
+    return ['', `## 캡처 때 상태 (바로작업으로 ezShell 을 찍었을 때, 최근 ${captures.length}건)`,
+      ...captures.flatMap(entry => ['', `### ${stamp(entry.at)}`, '```', masked(entry.text), '```'])]
+  }
 
   return {
     cliVersion,
@@ -98,18 +125,33 @@ function createDiagnostics({ appVersion, errorLog, agents = () => null, codexHoo
         ...(errors.length ? errors.map(errorLine) : ['- 없음']),
         '',
         '### 오류 원문 (최근 5건)',
-        ...errors.slice(-5).flatMap(entry => ['```', `${stamp(entry.at)} ${entry.kind}`, entry.message, '```'])
+        ...errors.slice(-5).flatMap(entry => ['```', `${stamp(entry.at)} ${entry.kind}`, entry.message, '```']),
+        ...capturesSection()
       ]
       return { text: masked(lines.join('\n')), errors: lastDay }
     },
 
-    /** A few lines for a quick capture request about ezShell itself */
+    /**
+     * A capture of ezShell itself (quick capture): its state at that moment is kept in the log folder, for the
+     * report (설정 > 진단 정보) and a bug report, and not sent with the request (2026-11-28 user request: it filled
+     * the chat with what the agent did not need)
+     */
+    async recordCapture() {
+      if (!capturesFile) return false
+      const text = await this.summary()
+      const kept = [...readCaptures(), { at: now(), text }].slice(-CAPTURES_KEPT)
+      fs.mkdirSync(path.dirname(capturesFile), { recursive: true })
+      fs.writeFileSync(capturesFile, kept.map(entry => JSON.stringify(entry)).join('\n') + '\n', { mode: 0o600 })
+      return true
+    },
+
+    /** A few lines of the state, kept for a capture of ezShell itself (recordCapture) */
     async summary() {
       const cli = await header()
       const list = agents() ?? []
       const errors = errorLog.recent(5)
       return masked([
-        `ezShell 상태 (캡처 때 자동 첨부): ezShell ${appVersion}, ${platform} ${os.release()}, Claude Code ${cli.claude ?? '?'}, Codex ${cli.codex ?? '?'}`,
+        `ezShell 상태 (캡처 때): ezShell ${appVersion}, ${platform} ${os.release()}, Claude Code ${cli.claude ?? '?'}, Codex ${cli.codex ?? '?'}`,
         ...(list.length ? ['에이전트:', ...list.map(agentLine)] : []),
         ...(errors.length ? ['최근 오류:', ...errors.map(errorLine)] : [])
       ].join('\n'))

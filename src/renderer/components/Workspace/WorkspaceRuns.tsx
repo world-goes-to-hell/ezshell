@@ -5,6 +5,7 @@ import { useLocalProjects } from '../../hooks/useLocalProjects'
 import { folderLabel, pathKey, worktreeOf } from '../../lib/localWorkspaceTree'
 import { readBundleChoice, writeBundleChoice, type RunBundle } from '../../lib/runBundles'
 import { openRunPanel, runPresetActions, runProjectActions, runStageActions, type RunActionItem } from '../../lib/runPresetActions'
+import { RunMenuActions } from '../Sidebar/RunPresetContextMenu'
 import { groupRunPanelRows, runPanelPort, runPanelStatus, RUN_STATUS_LABELS, type RunPanelGroup, type RunPanelRow } from '../../lib/runPanel'
 import { IDLE_STATE, type RunPreset } from '../../lib/runPresets'
 import { cleanProposals } from '../../lib/runSuggestions'
@@ -337,9 +338,7 @@ function RunMenu({ label, actions, open, onOpenChange, restoreFocus }: {
           event.preventDefault()
           if (document.activeElement === document.body) restoreFocus()
         }}>
-        {actions.map(item => <DropdownMenu.Item key={item.id} disabled={!item.enabled}
-          className={`terminal-menu-item${item.danger ? ' run-presets-danger' : ''}`}
-          onSelect={() => void item.run()}><item.Icon size={15} aria-hidden="true" />{item.label}</DropdownMenu.Item>)}
+        <RunMenuActions actions={actions} />
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>

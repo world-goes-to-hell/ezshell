@@ -19,7 +19,7 @@ npm run build:publish   # GitHub Releases 배포 (설치형·latest.yml 만, ele
 
 ### 목업
 
-화면 목업(`mockups/*.html`)은 실제 앱에서 뜬 시작 틀(`npm run build` 뒤 `npm run mockup:kit` → `mockups/_kit/app.html`, `ezshell.css`)을 복사해 바꾸려는 영역만 고친다. 바꾸면 안 되는 것: 색·서체·모서리를 새로 짓지 않고 앱의 클래스와 CSS 변수만 쓴다 (2026-11-28 사용자 요청: 디자인을 새로 지어낸 목업은 무엇을 바꾸자는지 읽기 어렵다). [목업 만들기](docs/mockups.md)
+화면 목업(`mockups/*.html`)은 실제 앱에서 뜬 시작 틀(`npm run build` 뒤 `npm run mockup:kit` → `mockups/_kit/app.html`, `ezshell.css`)을 복사해 바꾸려는 영역만 고친다. 바꾸면 안 되는 것: 색·서체·모서리를 새로 짓지 않고 앱의 클래스와 CSS 변수만 쓴다 (2026-11-28 사용자 요청: 디자인을 새로 지어낸 목업은 무엇을 바꾸자는지 읽기 어렵다). `mockup_*` 도구(ai-mockup MCP)가 있으면 디자인을 가져와 그 위에 그리고, 직접 쓴 HTML 도 `mockup_design` 점검으로 경고를 고친다. 목업은 가상 데이터로 채운 기준 화면(`mockups/_kit/screens/`)을 복사해 만들고, 화면(버튼·배치·패널·대화 상자)을 바꾼 에이전트는 빌드 뒤 `npm run mockup:kit` 과 MCP 디자인 가져오기를 다시 해 기준 화면을 최신으로 둔다 (2026-11-28 사용자 결정). [목업 만들기](docs/mockups.md)
 
 ### 화면 테스트
 

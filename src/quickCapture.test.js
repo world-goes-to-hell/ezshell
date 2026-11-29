@@ -1,7 +1,9 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { captureProjects, cleanMarks, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
+import { captureProjects, cleanMarks, cleanTargetPrefs, createCaptureTargets, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
 import { captureThemeCss } from './quickCaptureOverlay.js'
 
 const selection = { left: 0.25, top: 0.5, width: 0.5, height: 0.25 }
@@ -34,7 +36,7 @@ function setup(result = { action: 'copy', region: selection, comment: '' }, opti
         executeJavaScript: vi.fn(async code => {
           scripts.push(code)
           if (code.includes('waitChip')) return new Promise(resolve => { this.choose = resolve })
-          if (!/pickCaptureRegion|chooseCaptureTarget|captureNotice/.test(code)) return undefined
+          if (!/pickCaptureRegion|chooseCaptureTarget|waitCaptureTarget|captureNotice/.test(code)) return undefined
           const next = actions.shift()
           // 'hold': the overlay is still open and the user has not chosen anything yet
           if (next === 'hold') return new Promise(() => {})
@@ -252,7 +254,7 @@ describe('the quick screen capture', () => {
     )
     expect(await capture.start()).toBe(true)
     const projects = [{ folder: agent.cwd, name: `${path.basename(process.cwd())} / service`, agents: [agent] }]
-    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects)})`)
+    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects)}, "", null, null)`)
     expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('다시 시도'))
     expect(sendCapture).toHaveBeenCalledTimes(2)
     expect(onSent).toHaveBeenCalledExactlyOnceWith(agent)
@@ -336,6 +338,63 @@ describe('the quick screen capture', () => {
     expect(onSent).not.toHaveBeenCalled()
     expect(clipboard.write).not.toHaveBeenCalled()
     expect(await capture.start()).toBe(true)
+  })
+})
+
+// 2026-11-29 user request: the quick work picker keeps favorite projects and the last place a capture went
+describe('the quick work picker choices', () => {
+  const folder = name => path.resolve('work', name)
+  const tempFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'capture-targets-')), 'targets.json')
+
+  it('keeps only local absolute folders, once each, and a plain agent id', () => {
+    const shop = folder('shop')
+    expect(cleanTargetPrefs({
+      favorites: [shop, shop.toUpperCase(), '\\server\share', 'relative/path', 7, folder('blog')],
+      recent: { folder: shop, agentId: 'claude-2; rm' }
+    })).toEqual({ favorites: [shop, folder('blog')], recent: { folder: shop, agentId: null } })
+    expect(cleanTargetPrefs({ recent: { folder: '\\server\share', agentId: 'codex-1' } })).toEqual({ favorites: [], recent: null })
+    expect(cleanTargetPrefs('broken')).toEqual({ favorites: [], recent: null })
+  })
+
+  it('marks favorites, adds a favorite folder with no agent open, and finds the agent to send to again', () => {
+    const file = tempFile()
+    const shop = folder('shop')
+    const blog = folder('blog')
+    const gone = folder('gone')
+    const exists = item => item !== gone
+    const targets = createCaptureTargets(file, { exists })
+    targets.favorite(blog, true)
+    targets.favorite(gone, true)
+    targets.remember(shop, 'claude-2')
+    const agent = { id: 'claude-2', cwd: shop }
+    const { projects, recent } = targets.annotate([{ folder: shop, name: 'work / shop', agents: [agent] }])
+    expect(projects).toEqual([
+      { folder: shop, name: 'work / shop', agents: [agent], favorite: false },
+      { folder: blog, name: 'work / blog', agents: [], favorite: true }
+    ])
+    expect(recent).toEqual({ folder: shop, agentId: 'claude-2' })
+    // Read back from the file by a new run; an agent no longer open leaves only its project to choose first
+    const again = createCaptureTargets(file, { exists })
+    expect(again.prefs()).toEqual({ favorites: [blog, gone], recent: { folder: shop, agentId: 'claude-2' } })
+    expect(again.annotate([{ folder: shop, name: 'work / shop', agents: [] }]).recent).toEqual({ folder: shop, agentId: null })
+    again.favorite(blog, false)
+    expect(createCaptureTargets(file, { exists }).prefs().favorites).toEqual([gone])
+  })
+
+  it('saves a star for a listed project only, goes on waiting, and remembers where the capture went', async () => {
+    const shop = folder('shop')
+    const agent = { id: 'codex-2', kind: 'codex', shellId: 'local:2', cwd: shop }
+    const file = tempFile()
+    const targets = createCaptureTargets(file, { exists: () => true })
+    const { capture, scripts } = setup([
+      { action: 'targets' },
+      { action: 'favorite', folder: folder('elsewhere'), on: true },
+      { action: 'favorite', folder: shop, on: true },
+      { action: 'send', agentId: agent.id, region: selection, comment: '' }
+    ], { listAgents: () => [agent], storeAttachment: () => ({ file: 'a.png' }), sendCapture: async () => ({ ok: true }), targets })
+    expect(await capture.start()).toBe(true)
+    expect(scripts.filter(code => code.includes('waitCaptureTarget'))).toHaveLength(2)
+    expect(createCaptureTargets(file).prefs()).toEqual({ favorites: [shop], recent: { folder: shop, agentId: 'codex-2' } })
   })
 })
 

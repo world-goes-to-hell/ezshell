@@ -13,8 +13,12 @@ import { IDLE_STATE, isRunActive, runButtons, type RunPreset } from './runPreset
 
 export { openRunPanel } from '../stores/workspacePanelStore'
 
+export const RUN_ACTION_SECTIONS = ['run', 'view', 'share', 'edit', 'danger'] as const
+export type RunActionSection = typeof RUN_ACTION_SECTIONS[number]
+
 export interface RunActionItem {
   id: string
+  section: RunActionSection
   label: string
   Icon: IconType
   enabled: boolean
@@ -78,19 +82,19 @@ export function runPresetActions({ runs, preset, pinned, onTogglePin, onEdit, on
   const { shellId, address } = state
   const api = runPresetApi()
   return [
-    { id: 'start', label: '실행', Icon: RiPlayFill, enabled: buttons.includes('start'), run: () => runPresetAction(folder, 'start', preset.id) },
-    { id: 'stop', label: '중지', Icon: RiStopFill, enabled: buttons.includes('stop'), run: () => runPresetAction(folder, 'stop', preset.id) },
-    { id: 'restart', label: crashed ? '다시 실행' : '재기동', Icon: RiRefreshLine, enabled: buttons.includes('restart'), run: () => runPresetAction(folder, 'restart', preset.id) },
-    { id: 'log', label: '로그 보기', Icon: RiFileList3Line, enabled: Boolean(shellId), run: () => { if (shellId) revealRunShell({ shellId, label: preset.name }) } },
-    ...(address ? [{ id: 'open', label: '브라우저로 열기', Icon: RiExternalLinkLine, enabled: Boolean(api.browserReviewOpenLink),
+    { id: 'start', section: 'run', label: '실행', Icon: RiPlayFill, enabled: buttons.includes('start'), run: () => runPresetAction(folder, 'start', preset.id) },
+    { id: 'stop', section: 'run', label: '중지', Icon: RiStopFill, enabled: buttons.includes('stop'), run: () => runPresetAction(folder, 'stop', preset.id) },
+    { id: 'restart', section: 'run', label: crashed ? '다시 실행' : '재기동', Icon: RiRefreshLine, enabled: buttons.includes('restart'), run: () => runPresetAction(folder, 'restart', preset.id) },
+    { id: 'log', section: 'view', label: '로그 보기', Icon: RiFileList3Line, enabled: Boolean(shellId), run: () => { if (shellId) revealRunShell({ shellId, label: preset.name }) } },
+    ...(address ? [{ id: 'open', section: 'view' as const, label: '브라우저로 열기', Icon: RiExternalLinkLine, enabled: Boolean(api.browserReviewOpenLink),
       run: () => openPresetAddress(folder, address) }] : []),
-    { id: 'diagnose', label: '실행 진단', Icon: RiStethoscopeLine, enabled: Boolean(onDiagnose && api.runPresetDiagnosis), run: onDiagnose ?? idle },
-    ...(crashed ? [{ id: 'send', label: '에이전트에게 보내기', Icon: RiSendPlaneLine, enabled: Boolean(onSend && api.runPresetSendPreview), run: onSend ?? idle }] : []),
-    { id: 'edit', label: '수정', Icon: RiEditLine, enabled: Boolean(onEdit), run: onEdit ?? idle },
-    { id: 'pin', label: pinned ? '고정 풀기' : '늘 보이기', Icon: pinned ? RiStarFill : RiStarLine, enabled: Boolean(onTogglePin), run: onTogglePin ?? idle },
-    { id: 'panel', label: '패널에서 보기', Icon: RiSideBarLine, enabled: true, run: () => openRunPanel(folder, { presetId: preset.id }) },
-    { id: 'folder', label: '폴더 열기', Icon: RiFolderOpenLine, enabled: Boolean(api.localProjectOpenFolder), run: () => openPresetFolder(folder, preset.relative) },
-    { id: 'delete', label: '삭제', Icon: RiDeleteBinLine, enabled: Boolean(api.runPresetsDelete) && !isRunActive(state), danger: true, run: () => deletePreset(folder, preset) }
+    { id: 'diagnose', section: 'view', label: '실행 진단', Icon: RiStethoscopeLine, enabled: Boolean(onDiagnose && api.runPresetDiagnosis), run: onDiagnose ?? idle },
+    ...(crashed ? [{ id: 'send', section: 'share' as const, label: '에이전트에게 보내기', Icon: RiSendPlaneLine, enabled: Boolean(onSend && api.runPresetSendPreview), run: onSend ?? idle }] : []),
+    { id: 'edit', section: 'edit', label: '수정', Icon: RiEditLine, enabled: Boolean(onEdit), run: onEdit ?? idle },
+    { id: 'pin', section: 'edit', label: pinned ? '고정 풀기' : '늘 보이기', Icon: pinned ? RiStarFill : RiStarLine, enabled: Boolean(onTogglePin), run: onTogglePin ?? idle },
+    { id: 'panel', section: 'view', label: '패널에서 보기', Icon: RiSideBarLine, enabled: true, run: () => openRunPanel(folder, { presetId: preset.id }) },
+    { id: 'folder', section: 'view', label: '폴더 열기', Icon: RiFolderOpenLine, enabled: Boolean(api.localProjectOpenFolder), run: () => openPresetFolder(folder, preset.relative) },
+    { id: 'delete', section: 'danger', label: '삭제', Icon: RiDeleteBinLine, enabled: Boolean(api.runPresetsDelete) && !isRunActive(state), danger: true, run: () => deletePreset(folder, preset) }
   ]
 }
 
@@ -98,9 +102,9 @@ export function runStageActions(runs: WorktreeRuns, ids: readonly string[]): Run
   const active = ids.filter(id => isRunActive(runs.states[id] ?? IDLE_STATE)).length
   const scope = { presetIds: ids }
   return [
-    { id: 'startStage', label: '이 단계만 실행', Icon: RiPlayFill, enabled: active < ids.length && (!runs.batch || runs.batch.status === 'cancelled'),
+    { id: 'startStage', section: 'run', label: '이 단계만 실행', Icon: RiPlayFill, enabled: active < ids.length && (!runs.batch || runs.batch.status === 'cancelled'),
       run: () => runPresetAction(runs.folder, 'startAll', undefined, scope) },
-    { id: 'stopStage', label: '이 단계 중지', Icon: RiStopFill, enabled: active > 0,
+    { id: 'stopStage', section: 'run', label: '이 단계 중지', Icon: RiStopFill, enabled: active > 0,
       run: () => runPresetAction(runs.folder, 'stopAll', undefined, scope) }
   ]
 }
@@ -124,36 +128,36 @@ export function runProjectActions({ runs, bundle, onAdd, onOrder, onNewBundle, o
   const failed = paused && presets.find(preset => paused.ids.includes(preset.id) && states[preset.id]?.shellId)
   const shellId = failed ? states[failed.id].shellId : undefined
   return [
-    { id: 'startAll', label: '모두 실행', Icon: RiPlayFill, enabled: canStart && bundleMembers(presets, null, startOrder).some(preset => !active(preset)),
+    { id: 'startAll', section: 'run', label: '모두 실행', Icon: RiPlayFill, enabled: canStart && bundleMembers(presets, null, startOrder).some(preset => !active(preset)),
       run: () => runPresetAction(folder, 'startAll') },
-    { id: 'stopAll', label: '모두 중지', Icon: RiStopFill, enabled: Boolean(batch && batch.status !== 'cancelled') || presets.some(active),
+    { id: 'stopAll', section: 'run', label: '모두 중지', Icon: RiStopFill, enabled: Boolean(batch && batch.status !== 'cancelled') || presets.some(active),
       run: () => runPresetAction(folder, 'stopAll') },
-    { id: 'startBundle', label: bundle ? `${bundle.name} 실행` : '묶음 실행', Icon: RiPlayFill,
+    { id: 'startBundle', section: 'run', label: bundle ? `${bundle.name} 실행` : '묶음 실행', Icon: RiPlayFill,
       enabled: canStart && members.some(preset => !active(preset)), run: () => runPresetAction(folder, 'startAll', undefined, scope) },
-    { id: 'stopBundle', label: bundle ? `${bundle.name} 중지` : '묶음 중지', Icon: RiStopFill,
+    { id: 'stopBundle', section: 'run', label: bundle ? `${bundle.name} 중지` : '묶음 중지', Icon: RiStopFill,
       enabled: members.some(active) || Boolean(batch && batch.status !== 'cancelled' && batch.stages.some(stage => members.some(preset => stage.includes(preset.id)))),
       run: () => runPresetAction(folder, 'stopAll', undefined, scope) },
-    { id: 'newBundle', label: '묶음 만들기…', Icon: RiStackLine, enabled: Boolean(onNewBundle && presets.length), run: onNewBundle ?? idle },
-    { id: 'editBundle', label: '묶음 수정…', Icon: RiEditLine, enabled: Boolean(bundle && onEditBundle), run: onEditBundle ?? idle },
-    ...(bundle ? [{ id: 'deleteBundle', label: '묶음 삭제', Icon: RiDeleteBinLine, enabled: Boolean(runPresetApi().runPresetBundleDelete),
+    { id: 'newBundle', section: 'edit', label: '묶음 만들기…', Icon: RiStackLine, enabled: Boolean(onNewBundle && presets.length), run: onNewBundle ?? idle },
+    { id: 'editBundle', section: 'edit', label: '묶음 수정…', Icon: RiEditLine, enabled: Boolean(bundle && onEditBundle), run: onEditBundle ?? idle },
+    ...(bundle ? [{ id: 'deleteBundle', section: 'danger' as const, label: '묶음 삭제', Icon: RiDeleteBinLine, enabled: Boolean(runPresetApi().runPresetBundleDelete),
       danger: true, run: () => deleteBundle(runs, bundle) }] : []),
-    { id: 'order', label: '기동 순서…', Icon: RiListOrdered2, enabled: Boolean(onOrder && startOrder && presets.length), run: onOrder ?? idle },
-    { id: 'add', label: '실행 구성 추가', Icon: RiAddLine, enabled: Boolean(onAdd), run: onAdd ?? idle },
-    { id: 'panel', label: '실행 패널 열기', Icon: RiSideBarLine, enabled: true, run: () => openRunPanel(folder) },
-    { id: 'stopRunning', label: '실행 중 모두 중지', Icon: RiStopFill, enabled: running.length > 0,
+    { id: 'order', section: 'edit', label: '기동 순서…', Icon: RiListOrdered2, enabled: Boolean(onOrder && startOrder && presets.length), run: onOrder ?? idle },
+    { id: 'add', section: 'edit', label: '실행 구성 추가', Icon: RiAddLine, enabled: Boolean(onAdd), run: onAdd ?? idle },
+    { id: 'panel', section: 'view', label: '실행 패널 열기', Icon: RiSideBarLine, enabled: true, run: () => openRunPanel(folder) },
+    { id: 'stopRunning', section: 'run', label: '실행 중 모두 중지', Icon: RiStopFill, enabled: running.length > 0,
       run: () => runPresetAction(folder, 'stopAll', undefined, { presetIds: running.map(preset => preset.id) }) },
-    { id: 'restartCrashed', label: '종료한 것 모두 다시 실행', Icon: RiRefreshLine, enabled: canStart && crashed.length > 0,
+    { id: 'restartCrashed', section: 'run', label: '종료한 것 모두 다시 실행', Icon: RiRefreshLine, enabled: canStart && crashed.length > 0,
       run: async () => {
         for (const preset of crashed) {
           if (!await runPresetAction(folder, 'restart', preset.id)) break
         }
       } },
     ...(paused ? [
-      ...(shellId && failed ? [{ id: 'logOrder', label: '로그 보기', Icon: RiFileList3Line, enabled: true,
+      ...(shellId && failed ? [{ id: 'logOrder', section: 'view' as const, label: '로그 보기', Icon: RiFileList3Line, enabled: true,
         run: () => revealRunShell({ shellId, label: failed.name }) }] : []),
-      { id: 'skipOrder', label: '건너뛰고 계속', Icon: RiPlayFill, enabled: true, run: () => runPresetAction(folder, 'skipOrder') },
-      { id: 'cancelOrder', label: '취소', Icon: RiCloseLine, enabled: true, run: () => runPresetAction(folder, 'cancelOrder') },
-      { id: 'retryOrder', label: '다시 시도', Icon: RiRefreshLine, enabled: true, run: () => runPresetAction(folder, 'retryOrder') }
+      { id: 'skipOrder', section: 'run' as const, label: '건너뛰고 계속', Icon: RiPlayFill, enabled: true, run: () => runPresetAction(folder, 'skipOrder') },
+      { id: 'cancelOrder', section: 'run' as const, label: '취소', Icon: RiCloseLine, enabled: true, run: () => runPresetAction(folder, 'cancelOrder') },
+      { id: 'retryOrder', section: 'run' as const, label: '다시 시도', Icon: RiRefreshLine, enabled: true, run: () => runPresetAction(folder, 'retryOrder') }
     ] : [])
   ]
 }

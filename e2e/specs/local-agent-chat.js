@@ -59,6 +59,7 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   const cover = index => `${pane(index)}?.querySelector('.agent-chat-cover')`
   const composer = index => `${cover(index)}?.querySelector('.agent-chat-input')`
   const openChatActions = async index => driver.click(...await driver.center(`${cover(index)}.querySelector('.agent-chat-head')`), 'right')
+  const restartMenu = `[...document.querySelectorAll('.terminal-menu-item')].find(item => item.textContent.startsWith('세션 다시 시작'))`
   const chooseChatAction = async (index, label) => {
     await openChatActions(index)
     await driver.pick(label)
@@ -146,6 +147,10 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     !!${cover(0)}.querySelector('.agent-chat-notification')
   `, 5000))
   await openChatActions(0)
+  check('a session without a verified conversation ID cannot be restarted', await until(`
+    (${restartMenu})?.getAttribute('aria-disabled') === 'true' &&
+    (${restartMenu}).textContent.includes('대화 ID를 아직 확인하지 못했습니다')
+  `))
   check('the three chat actions are directly available in the right-click menu', await until(`
     ['터미널 모드', '메시지', '질문 목록'].every(label =>
       [...document.querySelectorAll('.terminal-menu > .terminal-menu-item')].some(item => item.textContent.trim() === label)
@@ -767,8 +772,8 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   const web = http.createServer((_request, response) => response.end('Chat web link'))
   await new Promise(resolve => web.listen(0, '127.0.0.1', resolve))
   try {
-    const address = `http://127.0.0.1:${web.address().port}/chat-link?q=1#part`
-    fs.appendFileSync(firstTranscript, answer('web-link', `[웹 미리보기](${address})`))
+    const address = `http://127.0.0.1:${web.address().port}/ezshell/file-owners.html?q=1#part`
+    fs.appendFileSync(firstTranscript, answer('web-link', `**${address}**`))
     const anchor = `${cover(0)}.querySelector('.agent-chat-md a[href="${address}"]')`
     await until(`!!${anchor}`, 8000)
     await driver.send('Page.bringToFront')
@@ -778,7 +783,7 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
       return labels.includes('ezShell 브라우저에서 열기') && labels.includes('브라우저에서 열기') && labels.includes('주소 복사')
     })()`))
     await driver.pick('ezShell 브라우저에서 열기')
-    check('the chat link opens a new internal tab at the original address', await until(`(() => {
+    check('the bold bare chat link opens a new internal tab at the original address', await until(`(() => {
       const id = document.querySelector('.terminal-tab.active[data-tab-id^="browser:"]')?.dataset.tabId
       return id && window.electronAPI.browserReviewState(id).then(state => state.url === ${JSON.stringify(address)} && !state.loading)
     })()`))
@@ -1166,10 +1171,10 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   check('clicking the chat title copies the full title', Boolean(title) && await until(`window.copiedConversation === ${JSON.stringify(title)}`))
   await js('window.copiedConversation = null')
   check('right-click in the chat offers conversation actions', await openChatMenu())
-  check('the chat menu has the basic actions and both pane and utility submenus', await js(`
-    ['복사', '붙여넣기', '모두 선택', '분할', '편의'].every(label =>
-      [...document.querySelectorAll('.terminal-menu-item')].some(item => item.textContent.trim() === label))
-  `))
+  const chatMenuSections = await js(`[...document.querySelectorAll('.terminal-menu > .terminal-menu-item, .terminal-menu > .terminal-menu-separator')]
+    .map(item => item.matches('.terminal-menu-separator') ? '|' : item.textContent.trim())`)
+  check('the chat menu groups text actions, navigation, restart, utilities and pane close', Array.isArray(chatMenuSections) &&
+    chatMenuSections.join(',').match(/^복사,붙여넣기,모두 선택,채팅 전체 복사,\|,터미널 모드,메시지(?: \(\d+\))?,질문 목록(?: 닫기)?,\|,세션 다시 시작[^,]*,\|,분할,편의,\|,이 칸 닫기$/), chatMenuSections)
   await driver.pick('모두 선택')
   check('select all from chat selects only the conversation in that pane', await until(`
     window.getSelection().toString().includes('첫 칸 질문') && !window.getSelection().toString().includes('둘째 칸 질문')
@@ -1213,7 +1218,10 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     && window.copiedConversation.includes('세 이미지 비교해 줘.')
     && !window.copiedConversation.includes('둘째 칸 질문')
   `), await js(`window.copiedConversation ?? ''`))
-  await driver.menuPick(...await center(chatLog(0)), '편의', '채팅을 파일로 저장…')
+  await driver.openSubmenu(...await center(chatLog(0)), '편의')
+  await js(`[...document.querySelectorAll('.terminal-menu-item')]
+    .find(item => item.textContent.trim() === '채팅을 파일로 저장…')?.focus()`)
+  await driver.enter()
   check('the utility menu saves the conversation of the pane as text', await waitFor(() => {
     const saved = read('saved-chat.txt')
     return saved.includes('나\n첫 칸 질문') && saved.includes('세 이미지 비교해 줘.') && !saved.includes('둘째 칸 질문')
@@ -1966,7 +1974,53 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
       .includes(${JSON.stringify(workProfile.name)})
   `, 10000))
 
+  const agentById = id => js(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(agent => agent.id === ${JSON.stringify(id)}))`)
+  const currentPane = (tabId, name = 'main') => `document.querySelector(${JSON.stringify(`[data-local-tab-id="${tabId}"][data-pane="${name}"]`)})`
+  const tabsBeforeRestart = await js(`document.querySelectorAll('.terminal-tab').length`)
+  await js(`window.electronAPI.agentMessageSetRole(${JSON.stringify(continued.id)}, '계정 검토')`)
+  await chooseChatAction(0, '세션 다시 시작')
+  const restartedClaude = await waitFor(() => js(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(agent =>
+    agent.active && agent.shellId === ${currentPane(personalTab)}?.dataset.localShellId && agent.shellId !== ${JSON.stringify(continued.shellId)}))`))
+  check('restart launches another Claude in the same pane, folder, profile and conversation', !!restartedClaude &&
+    restartedClaude.claudeProfileId === workProfile.id && restartedClaude.cwd === continued.cwd && restartedClaude.role === '계정 검토' &&
+    await waitFor(() => read(restartedClaude.id + '-argv').includes(SESSIONS[0])) &&
+    (await inAgent(restartedClaude.id, 'echo %CLAUDE_CONFIG_DIR%')).stdout.trim() === workRoot &&
+    !(await agentById(continued.id))?.active)
+  check('the restarted pane keeps chat view, shows the conversation and adds no tab', await until(`
+    ${currentPane(personalTab)}?.querySelector('.agent-chat-log')?.textContent.includes('개인 테스트 대화') &&
+    document.querySelectorAll('.terminal-tab').length === ${tabsBeforeRestart}
+  `, 10000))
+
+  const currentCodex = await agentById(codexId)
+  const codexTab = await js(`document.querySelector('[data-local-shell-id="${currentCodex.shellId}"]').dataset.localTabId`)
+  const codexPane = await js(`document.querySelector('[data-local-shell-id="${currentCodex.shellId}"]').dataset.pane`)
+  await click(...await center(`document.querySelector(${JSON.stringify(`.terminal-tab[data-tab-id="${codexTab}"]`)})`))
+  fs.copyFileSync(codexTranscript, path.join(rollouts, `rollout-restart-${codexParentId}.jsonl`))
+  const codexHook = async (hook_event_name, turn_id) => {
+    const input = file('restart-codex-hook.json')
+    fs.writeFileSync(input, JSON.stringify({ hook_event_name, session_id: codexParentId, turn_id }))
+    await inAgent(codexId, `"%EZSHELL_CLI_EXE%" "%EZSHELL_AGENT_HOOK_SCRIPT%" codex < "${input}"`)
+  }
+  await codexHook('UserPromptSubmit', 'restart-test')
+  await openChatActions(0)
+  check('the restart menu and main both refuse while a turn is running', await until(`
+    (${restartMenu})?.getAttribute('aria-disabled') === 'true' && (${restartMenu}).textContent.includes('작업이나 확인 요청')
+  `) && !(await js(`window.electronAPI.agentChatRestart(${JSON.stringify(currentCodex.shellId)})`)).success)
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await codexHook('Stop', 'restart-test')
+  await chooseChatAction(0, '터미널 모드')
+  await click(...await center(`${currentPane(codexTab, codexPane)}?.querySelector('.xterm')`), 'right')
+  await driver.pick('세션 다시 시작')
+  const restartedCodex = await waitFor(() => js(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(agent =>
+    agent.active && agent.shellId === ${currentPane(codexTab, codexPane)}?.dataset.localShellId && agent.shellId !== ${JSON.stringify(currentCodex.shellId)}))`))
+  check('Codex can restart from the terminal menu and resumes its verified conversation in terminal view', !!restartedCodex &&
+    await waitFor(() => read(restartedCodex.id + '-argv').includes(codexParentId)) && restartedCodex.cwd === currentCodex.cwd &&
+    await js(`!${currentPane(codexTab, codexPane)}?.querySelector('.agent-chat-cover')`))
+
   // Locking drops every conversation
+  // The pane swap restores terminal focus a moment after the new shell appears.
+  await js(`new Promise(resolve => setTimeout(resolve, 100))`)
   await js(`document.activeElement?.blur(); document.body.focus()`)
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76, modifiers: 2 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'l', code: 'KeyL', windowsVirtualKeyCode: 76, modifiers: 2 })

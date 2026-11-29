@@ -129,7 +129,7 @@ const PICKER_REASONS = {
  * pins: answers pinned into windows of their own (pins.js); showShell(shellId): the main window
  * brings that shell's pane forward as a chat
  */
-function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells, clipboard, selectImages, links, pins = null, showShell = null, notifyCapture = () => {}, handoff = null, inbox = null }) {
+function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells, clipboard, selectImages, links, pins = null, showShell = null, notifyCapture = () => {}, handoff = null, inbox = null, restartCodexSession = () => null }) {
   const allowed = event => fromMainWindow(event) && !isLocked()
   const fromChatWindow = event => allowed(event) && Boolean(event.senderFrame && event.senderFrame === event.sender?.mainFrame)
   const shellIdOf = value => (typeof value === 'string' && SHELL_ID.test(value) ? value : null)
@@ -140,6 +140,26 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
   const commandWatches = new Map()
   const mcpSummaries = new Map()
   const retrying = new Set()
+  const restartUnavailable = { success: false, error: '잠금 해제 후 본창의 에이전트 세션에서 이용할 수 있습니다.' }
+
+  ipcMain.handle('agent-chat-restart-status', (event, value) => {
+    const id = shellIdOf(value)
+    const local = id && fromChatWindow(event) && shells()
+    if (!local) return restartUnavailable
+    const error = local.restartAgentStatus(id, restartCodexSession)
+    return error ? { success: false, error } : { success: true }
+  })
+  ipcMain.handle('agent-chat-restart', async (event, value) => {
+    const id = shellIdOf(value)
+    const local = id && fromChatWindow(event) && shells()
+    if (!local) return restartUnavailable
+    try {
+      const opened = await local.restartAgent(id, restartCodexSession, () => fromChatWindow(event))
+      return { success: true, ...opened }
+    } catch (error) {
+      return { success: false, error: error.code ? '새 에이전트 세션을 열 수 없습니다.' : error.message }
+    }
+  })
 
   async function retrySend(event, id, local, agent, retry, text, hasImage, send) {
     if (retrying.has(id)) return chatSendResult({ ok: false, reason: 'busy' })

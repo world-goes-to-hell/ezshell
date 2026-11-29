@@ -3,7 +3,7 @@ import { cleanChatText, registerAgentChatIpc } from './ipc.js'
 
 function harness(kind = 'claude', { chats = {}, active = () => null, agentId = () => 'agent-1', status = () => 'idle', screen = () => null,
   sessionId = () => null, approval = () => null, duringSend = () => {}, result = { ok: true }, isLocked = () => false,
-  readStoredImage = async file => Buffer.from(file) } = {}) {
+  readStoredImage = async file => Buffer.from(file), restartAgent, restartAgentStatus } = {}) {
   const handlers = new Map()
   const ipcMain = { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => handlers.set(name, fn) }
   const sent = []
@@ -24,6 +24,8 @@ function harness(kind = 'claude', { chats = {}, active = () => null, agentId = (
       chatAgentId: agentId,
       chatInputTarget: active,
       chatScreen: screen,
+      restartAgent,
+      restartAgentStatus,
       answerApproval: async () => result,
       chatSend: async (_id, prompt, images, target, verify = () => true, { canSend = () => true } = {}) => {
         duringSend()
@@ -53,6 +55,27 @@ function harness(kind = 'claude', { chats = {}, active = () => null, agentId = (
   }
   return { call, callFromChild, paste, sent, discarded, sendCapture, clearClipboard, captures, decoded }
 }
+
+describe('session restart IPC', () => {
+  it('accepts only a shell ID from the unlocked main frame', async () => {
+    const restarts = []
+    const { call, callFromChild } = harness('codex', {
+      restartAgentStatus: () => '대화 ID를 아직 확인하지 못했습니다.',
+      restartAgent: async (id, _sessionOf, allowed) => {
+        expect(allowed()).toBe(true)
+        restarts.push(id)
+        return { id: 'local:2', name: 'Shell' }
+      }
+    })
+    expect(await call('agent-chat-restart-status', 'local:1')).toEqual({ success: false, error: '대화 ID를 아직 확인하지 못했습니다.' })
+    expect(await callFromChild('agent-chat-restart-status', 'local:1')).toMatchObject({ success: false })
+    expect(await callFromChild('agent-chat-restart', 'local:1')).toMatchObject({ success: false })
+    expect(await call('agent-chat-restart', { shellId: 'local:1', resume: 'another conversation' })).toMatchObject({ success: false })
+    expect(await harness('codex', { isLocked: () => true }).call('agent-chat-restart', 'local:1')).toMatchObject({ success: false })
+    expect(await call('agent-chat-restart', 'local:1')).toEqual({ success: true, id: 'local:2', name: 'Shell' })
+    expect(restarts).toEqual(['local:1'])
+  })
+})
 
 describe('images dropped on the chat', () => {
   it('attaches the pictures of this PC that were dropped, as the 이미지 첨부 button does', async () => {

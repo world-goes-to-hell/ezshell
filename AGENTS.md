@@ -8,3 +8,5 @@
 - 끝날 때: `npx vitest related <내가 바꾼 파일들> --run`(그 파일을 직접·간접으로 쓰는 테스트만 고른다. 여러 기능이 함께 쓰는 모듈을 바꾸면 그 모듈을 쓰는 테스트도 저절로 들어간다), `npm run typecheck`, `npm run build`. 화면 테스트는 바꾼 기능을 다루는 명세만 `npm run e2e -- <명세>`.
 - 전체 단위 테스트(`npm test`)와 전체 화면 테스트(`npm run e2e`)는 사용자가 요청할 때, 또는 테스트 도구 자체(vitest 설정, 모든 명세가 쓰는 `e2e/support/driver.js`·`e2e/run.js`)를 바꿨을 때만. 배포 요청 때는 테스트를 돌리지 않는다.
 - 내가 바꾸지 않은 곳의 실패는 원인을 짚어 알리기만 하고 고치지 않는다 (사용자가 요청할 때만). 내 변경이 원인인지 볼 때 다른 세션의 변경을 건드리는 명령(`git stash`, `git checkout -- .`, `git reset --hard`)은 쓰지 않는다.
+
+**목업** (2026-11-28 사용자 요청): 화면 목업은 실제 앱의 디자인으로 만든다. 색·서체·모서리를 새로 짓지 않고 앱의 클래스와 CSS 변수만 쓴다. `mockup_*` 도구(ai-mockup MCP)가 있으면 디자인을 가져와 그 위에 그리고, 없으면 `npm run mockup:kit` 의 `mockups/_kit/app.html` 을 복사해 바꿀 곳만 고친다. 직접 쓴 HTML 도 `mockup_design` 점검이 있으면 경고를 고친다. 목업은 가상 데이터로 채운 기준 화면(`mockups/_kit/screens/`)을 복사해 만들고, 화면(버튼·배치·패널·대화 상자)을 바꾼 에이전트는 빌드 뒤 `npm run mockup:kit` 과 MCP 디자인 가져오기를 다시 해 기준 화면을 최신으로 둔다. 순서와 명령은 `docs/mockups.md`.

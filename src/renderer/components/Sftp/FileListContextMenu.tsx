@@ -35,8 +35,8 @@ const ICON_SIZE = 16
 export function buildContextMenuItems({ file, type, canRename, canCreateFolder, canDelete, canOpenFile = false }: MenuOptions): MenuItem[] {
   if (!file) {
     return [
-      ...(canCreateFolder ? [{ action: 'newFolder' as const, label: '새 폴더', shortcut: 'Ctrl+Shift+N', icon: <RiFolderAddFill size={ICON_SIZE} /> }] : []),
-      { action: 'refresh', label: '새로고침', shortcut: 'F5', icon: <RiRefreshFill size={ICON_SIZE} /> }
+      { action: 'refresh', label: '새로고침', shortcut: 'F5', icon: <RiRefreshFill size={ICON_SIZE} /> },
+      ...(canCreateFolder ? [{ action: 'newFolder' as const, label: '새 폴더', shortcut: 'Ctrl+Shift+N', icon: <RiFolderAddFill size={ICON_SIZE} />, separated: true }] : [])
     ]
   }
 
@@ -44,13 +44,14 @@ export function buildContextMenuItems({ file, type, canRename, canCreateFolder, 
   const items: MenuItem[] = [
     ...(opensFile ? [{ action: 'preview' as const, label: '미리보기', icon: <RiEyeFill size={ICON_SIZE} /> }] : []),
     ...(opensFile && canFollowFile(file.name) ? [{ action: 'tail' as const, label: '실시간 보기', icon: <RiPulseLine size={ICON_SIZE} /> }] : []),
-    ...(opensFile && file.size <= EDIT_MAX_BYTES ? [{ action: 'edit' as const, label: '편집', icon: <RiFileEditFill size={ICON_SIZE} /> }] : []),
     type === 'local'
       ? { action: 'upload', label: '업로드', icon: <RiUploadFill size={ICON_SIZE} />, separated: opensFile }
       : { action: 'download', label: '다운로드', icon: <RiDownloadFill size={ICON_SIZE} />, separated: opensFile }
   ]
-  if (canRename) items.push({ action: 'rename', label: '이름 바꾸기', shortcut: 'F2', icon: <RiEditFill size={ICON_SIZE} />, separated: true })
-  if (canCreateFolder) items.push({ action: 'newFolder', label: '새 폴더', shortcut: 'Ctrl+Shift+N', icon: <RiFolderAddFill size={ICON_SIZE} />, separated: !canRename })
+  const canEdit = opensFile && file.size <= EDIT_MAX_BYTES
+  if (canEdit) items.push({ action: 'edit', label: '편집', icon: <RiFileEditFill size={ICON_SIZE} />, separated: true })
+  if (canRename) items.push({ action: 'rename', label: '이름 바꾸기', shortcut: 'F2', icon: <RiEditFill size={ICON_SIZE} />, separated: !canEdit })
+  if (canCreateFolder) items.push({ action: 'newFolder', label: '새 폴더', shortcut: 'Ctrl+Shift+N', icon: <RiFolderAddFill size={ICON_SIZE} />, separated: !canEdit && !canRename })
   if (canDelete) {
     items.push({
       action: 'delete',
@@ -112,7 +113,7 @@ export const FileListContextMenu = forwardRef<HTMLDivElement, FileListContextMen
       >
         {items.map(item => (
           <div key={item.action}>
-            {item.separated && <div className="context-menu-divider" />}
+            {item.separated && <div className="context-menu-divider" role="separator" />}
             <div
               className={`context-menu-item ${item.danger ? 'danger' : ''}`}
               role="menuitem"

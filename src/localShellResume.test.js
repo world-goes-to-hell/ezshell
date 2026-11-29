@@ -127,3 +127,101 @@ describe('resuming an agent session', () => {
     expect(() => launchArgs({ platform: 'linux', agent: undefined, resume: ID })).toThrow()
   })
 })
+
+function restartHarness(kind, platform, args, profile, launchReplacement) {
+  const ptys = []
+  const spawn = vi.fn(() => {
+    const pty = { pid: 31 + ptys.length, resize() {}, write() {}, kill: vi.fn(), onData(handler) { this.emit = handler }, onExit(handler) { this.exit = handler } }
+    if (ptys.length) {
+      if (launchReplacement) launchReplacement(pty)
+      else queueMicrotask(() => pty.emit('\x1b[?2004h\x1b[2J\x1b[H' + (kind === 'claude' ? '──────────────────\r\n> ' : '› ')))
+    }
+    ptys.push(pty)
+    return pty
+  })
+  const restoreRoles = vi.fn()
+  const readArguments = vi.fn(async () => args ?? null)
+  const shells = createLocalShells({ spawn, send() {}, platform, cwd: process.cwd(), env: {},
+    shell: { file: platform === 'win32' ? 'powershell.exe' : '/bin/sh', args: [], name: 'shell' },
+    agents: { register: (_kind, id, _cwd, env) => ({ env: { ...env, EZSHELL_AGENT_ID: `${kind}-${id}` }, close() {} }), captureRoles: () => restoreRoles },
+    claudeProfileRoot: id => id === profile && profile ? process.cwd() : undefined,
+    timedProcessTree: async () => new Map([[31, { name: 'powershell.exe', parent: 10 }], [32, { name: `${kind}.exe`, parent: 31 }]]),
+    readArguments
+  })
+  const { id } = shells.open({ agent: kind, claudeProfileId: profile, cols: 116, rows: 34 })
+  const agentId = `${kind}-${id}`
+  ptys[0].emit(`\x1b]7501;state=idle:app=${kind}\x07`)
+  return { shells, id, agentId, spawn, ptys, restoreRoles, readArguments }
+}
+
+describe('restarting the live conversation in place', () => {
+  it.each(['win32', 'linux'])('carries verified Codex launch flags on %s using its own shell', async platform => {
+    const { shells, id, agentId, spawn, ptys, readArguments, restoreRoles } = restartHarness('codex', platform,
+      [BYPASS, '-m', 'gpt-6', '-c', 'arbitrary=override', 'A folder named --yolo', '--', '--search'])
+    const sessionOf = idToVerify => idToVerify === agentId ? ID : null
+    expect(shells.restartAgentStatus(id, () => null)).toContain('대화 ID')
+    expect(shells.restartAgentStatus(id, sessionOf)).toBeNull()
+    const opened = await shells.restartAgent(id, sessionOf, () => true)
+    expect(opened.id).not.toBe(id)
+    expect(readArguments).toHaveBeenCalledWith(32)
+    expect(spawn.mock.calls[1][1].at(-1)).toContain(`${BYPASS} -m gpt-6`)
+    expect(spawn.mock.calls[1][1].at(-1)).toContain(`resume ${ID}`)
+    expect(spawn.mock.calls[1][1].at(-1)).not.toMatch(/arbitrary=override|--search|--yolo/)
+    expect(spawn.mock.calls[1][2]).toMatchObject({ cwd: process.cwd(), cols: 116, rows: 34 })
+    expect(restoreRoles).toHaveBeenCalledWith(`codex-${opened.id}`)
+    expect(ptys[0].kill).not.toHaveBeenCalled()
+    await expect(shells.restartAgent(id, sessionOf, () => true)).rejects.toThrow('바꾸는 중')
+  })
+
+  it('uses the verified Claude hook session and original profile', async () => {
+    const profileId = '01a1ec18-9b8a-71c1-839d-2e31c0103010'
+    const { shells, id, agentId, spawn } = restartHarness('claude', 'win32',
+      ['--dangerously-skip-permissions', '--model', 'opus'], profileId)
+    shells.reportAgentHook(id, agentId, { kind: 'claude', event: 'SessionStart', sessionId: ID, startedAt: Date.now() })
+    const opened = await shells.restartAgent(id, () => null, () => true)
+    expect(shells.claudeProfileOf(opened.id)).toBe(profileId)
+    expect(spawn.mock.calls[1][1].at(-1)).toContain(`--resume ${ID} --dangerously-skip-permissions --model opus`)
+    expect(spawn.mock.calls[1][2].env.CLAUDE_CONFIG_DIR).toBe(process.cwd())
+  })
+
+  it('rechecks activity and main-window access before spawning', async () => {
+    const { shells, id, agentId, ptys, spawn, readArguments } = restartHarness('codex', 'win32')
+    const sessionOf = () => ID
+    readArguments.mockImplementationOnce(async () => {
+      shells.reportAgentHook(id, agentId, { kind: 'codex', event: 'UserPromptSubmit', sessionId: ID, startedAt: Date.now() })
+      return []
+    })
+    await expect(shells.restartAgent(id, sessionOf, () => true)).rejects.toThrow('작업이나 확인 요청')
+    shells.reportAgentHook(id, agentId, { kind: 'codex', event: 'Stop', sessionId: ID, startedAt: Date.now() })
+    await expect(shells.restartAgent(id, sessionOf, () => false)).rejects.toThrow('잠금 해제')
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(ptys[0].kill).not.toHaveBeenCalled()
+  })
+
+  it.each([0, 32])('keeps the original shell when the replacement exits before the composer (PTY PID %i)', async pid => {
+    const { shells, id, ptys, restoreRoles } = restartHarness('codex', 'win32', [], undefined, pty => {
+      pty.pid = pid
+      queueMicrotask(() => pty.exit({ exitCode: -1 }))
+    })
+    await expect(shells.restartAgent(id, () => ID, () => true)).rejects.toThrow('시작 중에 종료')
+    expect(shells.list()).toMatchObject([{ id, exited: false }])
+    expect(ptys[0].kill).not.toHaveBeenCalled()
+    expect(restoreRoles).not.toHaveBeenCalled()
+  })
+
+  it('keeps the original Claude when opening the replacement asks to trust the folder', async () => {
+    const { shells, id, agentId, ptys, restoreRoles } = restartHarness('claude', 'win32', [], undefined, pty => {
+      queueMicrotask(() => pty.emit('\x1b[?2004h\x1b[2J\x1b[H' + [
+        '─'.repeat(70), ' Accessing workspace:', '', ' C:\\temp\\fresh-workspace', '',
+        ' Quick safety check: Is this a project you created or one you trust?', '',
+        ' Security guide', '', ' ❯ No, exit', '   Yes, I trust this folder', '', ' Enter to confirm · Esc to cancel'
+      ].join('\r\n')))
+    })
+    shells.reportAgentHook(id, agentId, { kind: 'claude', event: 'SessionStart', sessionId: ID, startedAt: Date.now() })
+    await expect(shells.restartAgent(id, () => null, () => true)).rejects.toThrow('시작 확인')
+    expect(shells.list()).toMatchObject([{ id, exited: false }])
+    expect(ptys[0].kill).not.toHaveBeenCalled()
+    expect(ptys[1].kill).toHaveBeenCalledOnce()
+    expect(restoreRoles).not.toHaveBeenCalled()
+  })
+})

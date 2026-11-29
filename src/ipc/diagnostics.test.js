@@ -134,11 +134,30 @@ describe('diagnostics report', () => {
     log.record('console-error', 'Uncaught TypeError: x')
     const summary = await diagnostics.summary()
     expect(summary.split('\n')).toEqual([
-      'ezShell 상태 (캡처 때 자동 첨부): ezShell 2.41.1, win32 ' + os.release() + ', Claude Code 2.1.3, Codex 0.170.0',
+      'ezShell 상태 (캡처 때): ezShell 2.41.1, win32 ' + os.release() + ', Claude Code 2.1.3, Codex 0.170.0',
       '에이전트:',
       '- codex-5 (개발C) codex working 출처 screen',
       '최근 오류:',
       expect.stringMatching(/^- 2026-11-28 \d\d:00:00 console-error: Uncaught TypeError: x$/)
     ])
+  })
+
+  // 2026-11-28 user request: kept for a bug report, not sent in the chat
+  it('keeps the state of the last captures of ezShell in the log folder and puts them in the report', async () => {
+    const { diagnostics } = setup({ agents: [{ id: 'codex-5', kind: 'codex', role: '개발C', status: 'working', statusSource: 'screen' }] })
+    expect((await diagnostics.report()).text).not.toContain('## 캡처 때 상태')
+    for (let index = 0; index < 23; index++) {
+      clock += 60_000
+      expect(await diagnostics.recordCapture()).toBe(true)
+    }
+    const kept = fs.readFileSync(path.join(directory, 'logs', 'captures.log'), 'utf8').trim().split('\n')
+    expect(kept).toHaveLength(20)
+    expect(JSON.parse(kept[19])).toMatchObject({ at: clock, text: expect.stringContaining('- codex-5 (개발C) codex working') })
+    const { text } = await diagnostics.report()
+    expect(text).toContain('## 캡처 때 상태 (바로작업으로 ezShell 을 찍었을 때, 최근 5건)')
+    expect(text.split('\n').filter(line => line.startsWith('### 2026-11-28'))).toHaveLength(5)
+    // A broken line is skipped, the others still read
+    fs.appendFileSync(path.join(directory, 'logs', 'captures.log'), '{not json\n')
+    expect((await diagnostics.report()).text).toContain('## 캡처 때 상태')
   })
 })

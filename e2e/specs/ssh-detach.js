@@ -88,6 +88,11 @@ const { check, finish } = createChecks()
       }
     })()`)
     await term.click(...point)
+    check('the web link menu separates opening and copying without a trailing separator', await term.until(`
+      [...document.querySelectorAll('.terminal-menu > .terminal-menu-item, .terminal-menu > .terminal-menu-separator')]
+        .map(row => row.matches('.terminal-menu-separator') ? '|' : row.textContent.trim()).join(',') ===
+        'ezShell 브라우저에서 열기,브라우저에서 열기,|,주소 복사'
+    `, 5000))
     await term.pick('ezShell 브라우저에서 열기')
     check('a named SSH hyperlink opens an ezShell tab from the detached window', await main.until(`(() => {
       const id = document.querySelector('.terminal-tab.active[data-tab-id^="browser:"]')?.dataset.tabId

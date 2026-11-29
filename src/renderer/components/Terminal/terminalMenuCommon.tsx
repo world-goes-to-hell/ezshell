@@ -3,7 +3,7 @@ import { RiFileCopyLine, RiClipboardLine, RiCheckboxMultipleLine, RiEraserLine, 
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { bufferText, outputFileName } from '../../lib/terminalText'
 import { toast } from '../../stores/toastStore'
-import type { TerminalMenuItem } from './TerminalContextMenu'
+import { menuSections, type TerminalMenuAction, type TerminalMenuItem } from './TerminalContextMenu'
 import { isLogHighlightOn, setLogHighlightOn } from './terminalLogHighlight'
 
 async function paste(terminal: Terminal): Promise<void> {
@@ -32,18 +32,17 @@ async function saveOutput(terminal: Terminal, tabName: string): Promise<void> {
  * the keyboard goes back to the terminal after the menu closes.
  */
 export function commonTerminalItems(terminal: Terminal, tabName: string, then: (action: () => void) => () => void, onPaste: () => void = () => void paste(terminal)): {
-  top: TerminalMenuItem[]
-  output: TerminalMenuItem[]
+  clipboard: TerminalMenuItem[]
+  output: TerminalMenuAction[]
 } {
   const selection = terminal.getSelection()
   return {
-    top: [
+    clipboard: [
       { label: '복사', icon: RiFileCopyLine, disabled: !selection, onSelect: then(() => void copyToClipboard(selection)) },
       { label: '붙여넣기', icon: RiClipboardLine, onSelect: then(onPaste) },
       { label: '모두 선택', icon: RiCheckboxMultipleLine, onSelect: then(() => terminal.selectAll()) }
     ],
-    output: [
-      { label: '화면 지우기', icon: RiEraserLine, onSelect: then(() => terminal.clear()) },
+    output: menuSections<TerminalMenuItem>([
       {
         label: '전체 출력 복사',
         icon: RiFileList2Line,
@@ -53,13 +52,16 @@ export function commonTerminalItems(terminal: Terminal, tabName: string, then: (
           else toast.info('복사할 출력이 없습니다')
         })
       },
-      { label: '출력을 파일로 저장…', icon: RiSave3Line, onSelect: then(() => void saveOutput(terminal, tabName)) },
+      { label: '출력을 파일로 저장…', icon: RiSave3Line, onSelect: then(() => void saveOutput(terminal, tabName)) }
+    ], [
       // Error and warning lines tinted in every terminal (terminalLogHighlight.ts)
       {
         label: isLogHighlightOn() ? '오류·경고 줄 강조 끄기' : '오류·경고 줄 강조 켜기',
         icon: RiMarkPenLine,
         onSelect: then(() => setLogHighlightOn(!isLogHighlightOn()))
       }
-    ]
+    ], [
+      { label: '화면 지우기', icon: RiEraserLine, onSelect: then(() => terminal.clear()) }
+    ])
   }
 }

@@ -509,6 +509,19 @@ describe('following a chat view\'s transcript', () => {
     expect(chats.knowsLink('local:2', 'https://example.com/docs')).toBe(false)
   })
 
+  it('authorizes a formatted link from the transcript redrawn on a replacement shell', async () => {
+    const address = 'http://127.0.0.1:47294/ezshell/file-owners.html'
+    fs.writeFileSync(file, prompt('u1', 'https://example.com/user-only') + answer('a1', `**${address}**`))
+    chats.open('local:1')
+    await vi.waitFor(() => expect(chats.knowsLink('local:1', address)).toBe(true))
+    chats.close('local:1')
+    chats.open('local:2')
+    await vi.waitFor(() => expect(chats.knowsLink('local:2', address)).toBe(true))
+    expect(chats.knowsLink('local:1', address)).toBe(false)
+    expect(chats.knowsLink('local:2', address + '**')).toBe(false)
+    expect(chats.knowsLink('local:2', 'https://example.com/user-only')).toBe(false)
+  })
+
   it('sends nothing after the views were closed (the app was locked)', async () => {
     fs.writeFileSync(file, prompt('u1', '안녕'))
     chats.open('local:1')

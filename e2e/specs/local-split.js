@@ -35,9 +35,10 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
     await until(`(${PANES}[${index}]?.textContent || '').split(${JSON.stringify(word)}).length > 2`, 30000)
     await sleep(300)
   }
-  const menuAt = async (index) => {
+  const menuAt = async (index, split = true) => {
     const r = await rects()
     await click(r[index][0] + r[index][2] / 2, r[index][1] + r[index][3] / 2, 'right'); await until(`!!document.querySelector('.terminal-menu-item')`, 4000); await sleep(150)
+    if (!split) return
     // The submenu opens from the pointer's path; on a busy machine the first try can miss
     for (let i = 0; i < 4; i++) {
       await hover('분할')
@@ -46,6 +47,7 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
     }
   }
   const subItems = () => js(`[...[...document.querySelectorAll('.terminal-menu')].pop().querySelectorAll('.terminal-menu-item')].map(i => i.textContent.trim() + (i.hasAttribute('data-disabled') ? '(x)' : '')).join(',')`)
+  const topRows = () => js(`[...document.querySelector('.terminal-menu').children].filter(row => row.matches('.terminal-menu-item, .terminal-menu-separator')).map(row => row.matches('.terminal-menu-separator') ? '|' : row.textContent.trim() + (row.hasAttribute('data-disabled') ? '(x)' : ''))`)
   const ready = (count) => until(`${PANES}.length === ${count} && ${PANES}.every(el => /PS [A-Z]:/.test(el.textContent))`, 90000)
   const tabCount = () => js(`document.querySelectorAll('.terminal-tab').length`)
 
@@ -89,7 +91,11 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
   check('a local terminal tab opens with a PowerShell prompt', await ready(1), String((await texts())[0] || '').slice(-80))
 
   await menuAt(0)
-  check('the local terminal has the 분할 menu', (await subItems()) === '좌우 분할,상하 분할,칸 크기 균등화(x),이 칸 닫기(x)', await subItems())
+  check('the local terminal has the 분할 menu', (await subItems()) === '좌우 분할,상하 분할,칸 크기 균등화(x)', await subItems())
+  const localRows = await topRows()
+  check('terminal actions are grouped and the single pane close is disabled at the bottom',
+    localRows.slice(-5).join(',') === '복사(x),붙여넣기,모두 선택,|,이 칸 닫기(x)' &&
+    localRows[0] !== '|' && !localRows.join(',').includes('|,|'), JSON.stringify(localRows))
   await pick('좌우 분할')
   check('좌우 분할 opens a second shell of this PC beside the first', await ready(2), JSON.stringify(await js(`${PANES}.map(el => el.className + ' | ' + el.textContent.slice(0, 80))`)))
   let r = await rects()
@@ -167,7 +173,7 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
   await shot('1-three')
 
   // ---- Close a pane ----
-  await menuAt(2); await pick('이 칸 닫기')
+  await menuAt(2, false); await pick('이 칸 닫기')
   check('이 칸 닫기 removes the pane', await until(`${PANES}.length === 2`, 5000))
   await sleep(600)
   t = await texts()
@@ -258,8 +264,8 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
   check('the tab splits again', await ready(2))
   await typeIn(1, 'echo NEW-SECOND')
   const oldMainShell = await js(`${PANES}[0].dataset.localShellId`)
-  await menuAt(0)
-  check('이 칸 닫기 is enabled on the first terminal of a split tab', (await subItems()).includes('이 칸 닫기') && !(await subItems()).includes('이 칸 닫기(x)'), await subItems())
+  await menuAt(0, false)
+  check('이 칸 닫기 is enabled as the last root item on the first terminal of a split tab', (await topRows()).at(-1) === '이 칸 닫기', JSON.stringify(await topRows()))
   await pick('이 칸 닫기')
   check('closing the first terminal leaves the other shell as the only pane', await until(`${PANES}.length === 1 && ${PANES}[0].textContent.includes('NEW-SECOND')`, 12000), JSON.stringify((await texts()).map(x => x.slice(-80))))
   check('the shell of the first terminal is closed in the main process', await until(`window.electronAPI.localShellAttach(${JSON.stringify(oldMainShell)}).then(state => state === null)`, 8000))

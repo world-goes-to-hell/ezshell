@@ -77,11 +77,10 @@
 .run-context-menu { max-width: min(320px, calc(100vw - 16px)); }
 .run-context-trigger > svg { flex: none; }
 .run-context-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-context-stage + .run-context-stage { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 4px; }
-.run-context-stage > .run-context-trigger:first-child,
+.run-context-stage-action,
 .run-context-stage-label { color: var(--text-muted); font-size: 11px; }
 .run-context-stage-label { padding: 5px 8px; }
-.run-context-stage > .run-context-trigger:not(:first-child) { padding-inline-start: 16px; }
+.run-context-preset-choice { padding-inline-start: 16px; }
 
 .run-presets-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin: 0; padding: 0; list-style: none; }
 

@@ -12,7 +12,7 @@ import { useDevelopmentRuns } from '../../lib/developmentRun'
 import { runPresetAction, worktreeRuns } from '../../stores/runPresetStore'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
-import { TerminalContextMenu, type TerminalMenuGroup, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
+import { menuSections, TerminalContextMenu, type TerminalMenuAction, type TerminalMenuEntry, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import { LocalSessionAgents } from './LocalSessionAgents'
 import { RunPresetAddButton, RunPresetsSection, requestAddRunPreset } from './RunPresetsSection'
 import { NestedRepositoryList, NestedRepositorySummary } from './NestedRepositories'
@@ -152,15 +152,14 @@ export function LocalProjectsTree({
     ? [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openInExplorer(folder) }] : []
   const colorItem = (project: ProjectNode | undefined): TerminalMenuItem[] => project
     ? [{ label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget({ key: projectKeyOf(project), name: project.name }) }] : []
-  const projectItems = (folder: string): TerminalMenuItem[] => {
+  const projectItems = (folder: string): TerminalMenuAction[] => {
     const project = nodes.find(node => node.folder === folder)
-    if (!project?.isFolder || !nestedSummaries[pathKey(folder)]?.count) return [...folderItem(folder), ...colorItem(project)]
-    return [
-      { label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(project, project.worktrees[0]) },
-      { label: '실행 구성 추가…', icon: RiAddLine, onSelect: () => requestAddRunPreset(folder) },
-      ...folderItem(folder),
-      ...colorItem(project)
-    ]
+    if (!project?.isFolder || !nestedSummaries[pathKey(folder)]?.count) return menuSections(folderItem(folder), colorItem(project))
+    return menuSections<TerminalMenuItem>(
+      [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(project, project.worktrees[0]) }],
+      folderItem(folder),
+      [{ label: '실행 구성 추가…', icon: RiAddLine, onSelect: () => requestAddRunPreset(folder) }, ...colorItem(project)]
+    )
   }
   const openTasks = async (event: MouseEvent<HTMLElement>, worktree: WorktreeNode) => {
     event.preventDefault()
@@ -201,20 +200,7 @@ export function LocalProjectsTree({
     }
     onStartDevelopmentTask?.(worktree.path, task)
   }
-  const taskMenuOf = (menu: TaskMenu) => {
-    const { result, worktree } = menu
-    const preferred = worktree.branch?.split('/').pop() || folderLabel(worktree.path)
-    return developmentTaskMenu(result?.success ? result.tasks : [], preferred)
-  }
-  // Many start commands (an MSA repository) go into one submenu per kind, so the menu stays on screen
-  const taskGroups = (menu: TaskMenu): TerminalMenuGroup[] => taskMenuOf(menu).groups.map(group => ({
-    label: `${group.kind} 기동 · ${group.tasks.length}개`,
-    icon: TASK_ICONS[group.kind] ?? RiPlayLine,
-    items: group.tasks.map(task => ({
-      label: developmentTaskLabel(task, true), icon: taskIcon(task), onSelect: () => void runTask(menu.worktree, task)
-    }))
-  }))
-  const taskItems = (menu: TaskMenu): TerminalMenuItem[] => {
+  const taskItems = (menu: TaskMenu): TerminalMenuEntry[] => {
     const { result, worktree } = menu
     const tasks = result?.success ? result.tasks : []
     // The card keeps no place for a project without presets: adding one is also offered here
@@ -226,12 +212,23 @@ export function LocalProjectsTree({
     const project = nodes.find(node => node.worktrees.some(tree => tree.path === worktree.path))
     const terminal: TerminalMenuItem[] = onOpenTerminal && project
       ? [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => onOpenTerminal(project, worktree) }] : []
-    const fixed = [...terminal, ...add, ...folderItem(worktree.path)]
-    if (!tasks.length) return [...fixed, { icon: RiPlayLine, disabled: true, onSelect: () => {},
-      label: !result ? '기동 명령 찾는 중…' : result.success ? '찾은 기동 명령이 없습니다' : result.error }]
-    return [...fixed, ...taskMenuOf(menu).direct.map(task => ({
+    const preferred = worktree.branch?.split('/').pop() || folderLabel(worktree.path)
+    const found = developmentTaskMenu(tasks, preferred)
+    const direct: TerminalMenuItem[] = tasks.length ? found.direct.map(task => ({
       label: developmentTaskLabel(task), icon: taskIcon(task), onSelect: () => void runTask(worktree, task)
-    }))]
+    })) : [{ icon: RiPlayLine, disabled: true, onSelect: () => {},
+      label: !result ? '기동 명령 찾는 중…' : result.success ? '찾은 기동 명령이 없습니다' : result.error }]
+    // Many start commands go into one submenu per kind, so the menu stays on screen.
+    return menuSections<TerminalMenuEntry>(terminal, folderItem(worktree.path), add, [
+      ...direct,
+      ...found.groups.map(group => ({
+        label: `${group.kind} 기동 · ${group.tasks.length}개`,
+        icon: TASK_ICONS[group.kind] ?? RiPlayLine,
+        items: group.tasks.map(task => ({
+          label: developmentTaskLabel(task, true), icon: taskIcon(task), onSelect: () => void runTask(worktree, task)
+        }))
+      }))
+    ])
   }
   // Sessions and tabs are dragged as text/plain (`session:<id>` / the tab id)
   const dropProps = (project: ProjectNode, key: string) => onDropOnProject ? {
@@ -390,10 +387,10 @@ export function LocalProjectsTree({
       })}
     </ul>
       {taskMenu && <TerminalContextMenu key={`${taskMenu.worktree.path}:${taskMenu.position.x}:${taskMenu.position.y}`}
-        position={taskMenu.position} top={[]} groups={taskGroups(taskMenu)} onClose={() => setTaskMenu(null)}
-        target={{ name: folderLabel(taskMenu.worktree.path), hint: '개발 서버', items: taskItems(taskMenu) }} />}
+        position={taskMenu.position} top={taskItems(taskMenu)} onClose={() => setTaskMenu(null)}
+        target={{ name: folderLabel(taskMenu.worktree.path), hint: '개발 서버', items: [] }} />}
       {folderMenu && <TerminalContextMenu key={`${folderMenu.folder}:${folderMenu.position.x}:${folderMenu.position.y}`}
-        position={folderMenu.position} top={[]} groups={[]} onClose={() => setFolderMenu(null)}
+        position={folderMenu.position} top={[]} onClose={() => setFolderMenu(null)}
         target={{ name: folderMenu.name, hint: '프로젝트', items: projectItems(folderMenu.folder) }} />}
       {colorTarget && <ProjectColorDialog projectKey={colorTarget.key} name={colorTarget.name}
         autoHue={assignProjectHues(nodes.map(projectKeyOf), { ...colorSettings, manual: Object.fromEntries(Object.entries(colorSettings.manual).filter(([key]) => key !== colorTarget.key)) })[colorTarget.key] ?? colorSettings.baseHue}

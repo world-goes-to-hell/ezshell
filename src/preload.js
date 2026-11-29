@@ -170,6 +170,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   claudeProfilesList: () => ipcRenderer.invoke('claude-profiles-list'),
   claudeProfileSave: (request) => ipcRenderer.invoke('claude-profile-save', request),
   claudeProfileSwitchInPlace: (request) => ipcRenderer.invoke('claude-profile-switch-in-place', request),
+  agentChatRestartStatus: (id) => ipcRenderer.invoke('agent-chat-restart-status', id),
+  agentChatRestart: (id) => ipcRenderer.invoke('agent-chat-restart', id),
   onLocalAgentRequestOpened: (callback) => {
     const listener = (_event, opened) => callback(opened)
     ipcRenderer.on('local-agent-request-opened', listener)

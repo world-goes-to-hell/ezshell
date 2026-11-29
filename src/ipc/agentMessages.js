@@ -111,6 +111,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   const agents = new Map()
   const roleStore = createAgentRoleStore(roleFile)
   const roleSessions = new Map()
+  const preparingRestarts = new Set()
   const roleConflicts = new Map()
   const pendingRoles = new Map()
   const tokens = new Map()
@@ -250,7 +251,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
 
   function bindRoleSession(id, sessionId, explicitResume = false) {
     const agent = agents.get(id)
-    if (!agent?.active) return false
+    if (!agent?.active || preparingRestarts.has(id)) return false
     const key = roleSessionKey(agent.kind, sessionId, agent.claudeProfileId)
     if (!key) return false
     let binding = roleSessions.get(id)
@@ -337,6 +338,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
 
   function forgetAgent(id) {
     agents.delete(id)
+    preparingRestarts.delete(id)
     codexRoleLaunches.delete(id)
     forgetHookData(id)
     reconnects.delete(id)
@@ -1022,7 +1024,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     }
   }
 
-  function register(kind, shellId, cwd, shellEnv, resumeId = null, claudeProfileId) {
+  function register(kind, shellId, cwd, shellEnv, resumeId = null, claudeProfileId, { preparingRestart = false } = {}) {
     const id = `${kind}-${++serial}`
     const token = randomUUID()
     // startedAt: Codex usage is read from the session file it starts after this (codexUsageWatcher);
@@ -1032,6 +1034,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       ...(resumeId && { resumeId }), ...(claudeProfileId && { claudeProfileId }) })
     if (kind === 'codex' && !resumeId) codexRoleLaunches.set(id, { startedAt, cwd })
     tokens.set(token, id)
+    if (preparingRestart) preparingRestarts.add(id)
     bindRoleSession(id, resumeId, true)
     changed()
     const key = Object.keys(shellEnv).find(name => platform === 'win32' ? name.toUpperCase() === 'PATH' : name === 'PATH') ?? 'PATH'
@@ -1051,12 +1054,17 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       EZSHELL_AGENT_USAGE_SCRIPT: paths.usage,
       EZSHELL_AGENT_HOOK_SCRIPT: paths.hook
     }
-    return { env, ...agentHandle(id, () => tokens.delete(token)) }
+    return { env, ...agentHandle(id, () => tokens.delete(token)), ...(preparingRestart && {
+      completeRestart() {
+        if (preparingRestarts.delete(id) && bindRoleSession(id, resumeId, true)) changed()
+      }
+    }) }
   }
 
   /** What localShell.js holds for an agent it runs: status reports and the end of its CLI */
   function agentHandle(id, revokeToken) {
     const stopReceiving = () => {
+      preparingRestarts.delete(id)
       revokeToken()
       reconnects.delete(id)
       const lease = mcpReady.get(id)
@@ -1382,6 +1390,17 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       return deliver(USER, request, agent)
     },
     setUserRole: (id, role) => setRole(id, role, 'user'),
+    // A replacement can take ownership of the saved conversation role when it is ready.
+    // Capture the live pane's names first so both role sources survive the switch.
+    captureRoles(id) {
+      const names = roleNames(id)
+      return target => {
+        for (const source of ['user', 'agent']) {
+          if (names[source] === undefined) continue
+          try { setRole(target, names[source], source) } catch { /* keep the role that could be loaded */ }
+        }
+      }
+    },
     /** An agent's kind, working folder and role now (src/ipc/agentFileOwners.js), or null */
     agentInfo(id) {
       const agent = agents.get(id)

@@ -68,6 +68,7 @@ function DevelopmentRunChip({ id, tabId, run }: { id: string; tabId: string; run
           <DropdownMenu.Item className="terminal-menu-item" disabled={run.status !== 'running'} onSelect={() => void changeDevelopmentRun(id, run.taskId, 'stop')}>
             <RiStopCircleLine size={15} aria-hidden="true" /> 중지
           </DropdownMenu.Item>
+          <DropdownMenu.Separator className="terminal-menu-separator" />
           {run.url && run.status === 'running' && <DropdownMenu.Item className="terminal-menu-item" onSelect={() => void openBrowser()}>
             <RiGlobalLine size={15} aria-hidden="true" /> 브라우저로 열기
           </DropdownMenu.Item>}

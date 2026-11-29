@@ -7,7 +7,7 @@ import type { LocalAgent, NestedRepositoryPullResult, NestedRepositoryStatus } f
 import { changedRepository, checkNestedRepositoryRemote, pullNestedRepositories, pullPending, repositoryForPreset,
   setNestedRepositoryAutoFetch, setNestedRepositoryTrust, useNestedRepositories } from '../../stores/nestedRepositoryStore'
 import { toast } from '../../stores/toastStore'
-import { TerminalContextMenu } from '../Terminal/TerminalContextMenu'
+import { menuSections, TerminalContextMenu, type TerminalMenuEntry } from '../Terminal/TerminalContextMenu'
 import { NestedRepositoryBranchDialog } from './NestedRepositoryBranchDialog'
 import { NestedRepositoryRemoteDialog } from './NestedRepositoryRemoteDialog'
 import { GitLoginButton } from './GitLoginButton'
@@ -217,21 +217,26 @@ export function NestedRepositoryList({ root, onAddPreset }: {
           })}
         </ul> : <p className="nested-repository-empty">다른 저장소가 없습니다.</p>}
       </>}
-      {menu && <TerminalContextMenu position={menu.position} onClose={() => setMenu(null)} top={[]}
-        groups={[{ label: '에이전트 열기', icon: RiRobot2Line, items: [
-          { label: 'Claude Code', icon: RiRobot2Line, onSelect: () => openTerminal(menu.repository, 'claude') },
-          { label: 'Codex', icon: RiRobot2Line, onSelect: () => openTerminal(menu.repository, 'codex') }
-        ] }]}
-        target={{ name: menu.repository.folder, hint: '하위 저장소', items: [
-          { label: '최신으로 받기', icon: RiDownloadLine, disabled: pullPending(progress?.[menu.repository.folder]),
-            onSelect: () => void pullNestedRepositories(root, [menu.repository]) },
-          { label: '브랜치 바꾸기…', icon: RiGitBranchLine, onSelect: () => setBranchFolder(menu.repository.folder) },
-          { label: '원격 주소…', icon: RiLinksLine, onSelect: () => setRemoteFolder(menu.repository.folder) },
-          { label: '기동 설정…', icon: RiPlayLine, onSelect: () => onAddPreset(menu.repository.folder) },
-          { label: '로컬 터미널 열기', icon: RiTerminalBoxLine, onSelect: () => openTerminal(menu.repository) },
-          { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openExplorer(menu.repository) },
-          { label: '따로 로컬 작업으로 올리기', icon: RiFolderOpenLine, onSelect: () => promote(menu.repository) }
-        ] }} />}
+      {menu && <TerminalContextMenu position={menu.position} onClose={() => setMenu(null)}
+        target={{ name: menu.repository.folder, hint: '하위 저장소', items: [] }}
+        top={menuSections<TerminalMenuEntry>(
+          [
+            { label: '로컬 터미널 열기', icon: RiTerminalBoxLine, onSelect: () => openTerminal(menu.repository) },
+            { label: '최신으로 받기', icon: RiDownloadLine, disabled: pullPending(progress?.[menu.repository.folder]),
+              onSelect: () => void pullNestedRepositories(root, [menu.repository]) },
+            { label: '에이전트 열기', icon: RiRobot2Line, items: [
+              { label: 'Claude Code', icon: RiRobot2Line, onSelect: () => openTerminal(menu.repository, 'claude') },
+              { label: 'Codex', icon: RiRobot2Line, onSelect: () => openTerminal(menu.repository, 'codex') }
+            ] }
+          ],
+          [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openExplorer(menu.repository) }],
+          [
+            { label: '브랜치 바꾸기…', icon: RiGitBranchLine, onSelect: () => setBranchFolder(menu.repository.folder) },
+            { label: '원격 주소…', icon: RiLinksLine, onSelect: () => setRemoteFolder(menu.repository.folder) },
+            { label: '기동 설정…', icon: RiPlayLine, onSelect: () => onAddPreset(menu.repository.folder) },
+            { label: '따로 로컬 작업으로 올리기', icon: RiFolderOpenLine, onSelect: () => promote(menu.repository) }
+          ]
+        )} />}
       {branchFolder && <NestedRepositoryBranchDialog project={group.project} root={root} folder={branchFolder}
         onClose={() => setBranchFolder(null)} />}
       {remoteFolder && <NestedRepositoryRemoteDialog project={group.project} root={root} folder={remoteFolder}

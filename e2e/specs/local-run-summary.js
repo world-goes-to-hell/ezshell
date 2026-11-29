@@ -57,18 +57,22 @@ if (process.argv[2] === 'fail') {
     await requireState(`${item}?.getAttribute('aria-expanded') === 'true'`)
   }
 
-  async function pick(label) {
+  async function activate(label) {
     const item = menuItem(label)
     await requireState(`!!${item} && ${item}.getAttribute('aria-disabled') !== 'true'`)
     await js(`${item}.focus()`)
     await key('Enter', 'Enter', 13)
+  }
+
+  async function pick(label) {
+    await activate(label)
     await requireState(`!document.querySelector('.run-context-menu')`)
   }
 
   async function choosePreset(name, action) {
     await clickElement(summary, 'right')
     await openSubmenu('구성 고르기')
-    await openSubmenu(name)
+    await activate(name)
     await pick(action)
   }
 
@@ -100,6 +104,12 @@ if (process.argv[2] === 'fail') {
       })})`)
       if (!result.preset) throw new Error(result.error)
       ids.push(result.preset.id)
+    }
+    for (let index = 0; index < 4; index++) {
+      const result = await js(`window.electronAPI.runPresetBundleSave(${quoted}, ${JSON.stringify({
+        name: `개발 묶음 ${index + 1}`, presetIds: [ids[index]],
+      })})`)
+      if (!result.ok) throw new Error(result.error)
     }
     await js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([folder]))});
       window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
@@ -142,12 +152,33 @@ if (process.argv[2] === 'fail') {
       ['모두 실행', '모두 중지', '묶음 만들기…', '기동 순서…', '실행 구성 추가', '실행 패널 열기',
         '실행 중 모두 중지', '종료한 것 모두 다시 실행'].every(label =>
         [...document.querySelectorAll('.run-context-menu [role=menuitem]')].some(item => item.textContent.trim() === label))`))
-    await openSubmenu('구성 고르기')
+    await driver.hover('구성 고르기')
+    await requireState(`${menuItem('구성 고르기')}?.getAttribute('aria-expanded') === 'true'`)
     check('the picker groups visible and hidden presets under their actual stages', await js(`
-      [...document.querySelectorAll('.run-context-stage')].map(group => group.querySelectorAll('.run-context-trigger')[1]?.textContent.trim())
+      [...document.querySelectorAll('.run-context-stage')].map(group => group.querySelector('.run-context-preset-choice')?.textContent.trim())
         .join(',') === ${JSON.stringify(names.join(','))}`))
-    await openSubmenu('1단계')
-    check('a stage has both scoped actions', await js(`!!${menuItem('이 단계만 실행')} && !!${menuItem('이 단계 중지')}`))
+    await clickElement(menuItem('1단계'))
+    check('selecting a stage replaces the picker with scoped actions', await until(`
+      !!${menuItem('이 단계만 실행')} && !!${menuItem('이 단계 중지')} && document.querySelectorAll('.run-context-menu').length === 1`))
+    await key('ArrowLeft', 'ArrowLeft', 37)
+    check('left arrow returns to the selected stage', await until(`
+      !!${menuItem('1단계')} && document.activeElement === ${menuItem('1단계')}`))
+    await key('Escape', 'Escape', 27)
+    await requireState(`!document.querySelector('.run-context-menu')`)
+
+    await clickElement(summary, 'right')
+    await openSubmenu('실행 묶음')
+    await requireState(`!!${menuItem('개발 묶음 1')}`)
+    await js(`${menuItem('개발 묶음 1')}.focus()`)
+    await key('ArrowRight', 'ArrowRight', 39)
+    check('four bundles share a picker that opens the selected bundle actions', await until(`
+      !!${menuItem('개발 묶음 1 실행')} && !!${menuItem('개발 묶음 1 중지')} && !!${menuItem('묶음 삭제')} &&
+      document.querySelectorAll('.run-context-menu').length === 1`))
+    await key('ArrowLeft', 'ArrowLeft', 37)
+    check('left arrow returns to the selected bundle with focus restored', await until(`
+      ${menuItem('실행 묶음')}?.getAttribute('aria-expanded') === 'true' && document.activeElement === ${menuItem('개발 묶음 1')}`),
+      await js(`JSON.stringify({ picker: ${menuItem('실행 묶음')}?.getAttribute('aria-expanded'), focus: document.activeElement?.getAttribute('role'),
+        menu: [...document.querySelectorAll('.run-context-menu')].map(menu => menu.textContent.trim()) })`))
     await key('Escape', 'Escape', 27)
     await requireState(`!document.querySelector('.run-context-menu')`)
 
@@ -181,6 +212,13 @@ if (process.argv[2] === 'fail') {
     await clickElement(row(ids[1]), 'right')
     check('the crashed row offers recovery and sending actions', await until(`
       !!${menuItem('다시 실행')} && !!${menuItem('로그 보기')} && !!${menuItem('에이전트에게 보내기')}`))
+    check('preset separators follow the action, navigation, sharing, settings and delete groups', await js(`
+      [...document.querySelectorAll('.run-context-menu [role=menuitem], .run-context-menu [role=separator]')]
+        .map(item => item.getAttribute('role') === 'separator' ? '|' : item.textContent.trim()).join(',') ===
+        '실행,중지,다시 실행,|,로그 보기,실행 진단,이동,|,에이전트에게 보내기,|,수정,늘 보이기,|,삭제'`))
+    await openSubmenu('이동')
+    check('navigation actions stay accessible within a single submenu', await until(`
+      !!${menuItem('패널에서 보기')} && !!${menuItem('폴더 열기')} && document.querySelectorAll('.run-context-menu').length === 2`))
     await key('Escape', 'Escape', 27)
     await requireState(`!document.querySelector('.run-context-menu')`)
 

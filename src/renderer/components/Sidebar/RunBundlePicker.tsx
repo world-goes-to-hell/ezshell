@@ -79,6 +79,7 @@ export function RunBundlePicker({ folder, runs }: {
                 <DropdownMenu.Item className="terminal-menu-item" onSelect={() => setEditing(chosen)}>
                   <RiEditLine size={15} aria-hidden="true" /> ‘{chosen.name}’ 수정…
                 </DropdownMenu.Item>
+                <DropdownMenu.Separator className="terminal-menu-separator" />
                 <DropdownMenu.Item className="terminal-menu-item run-presets-danger" onSelect={() => void remove(chosen)}>
                   <RiDeleteBinLine size={15} aria-hidden="true" /> ‘{chosen.name}’ 삭제
                 </DropdownMenu.Item>

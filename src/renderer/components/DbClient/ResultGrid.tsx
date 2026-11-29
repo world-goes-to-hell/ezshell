@@ -3,6 +3,7 @@ import { RiFileCopyLine, RiLinksLine, RiSearchLine, RiTableLine } from 'react-ic
 import type { DbCell, DbColumn, DbRelationTarget, DbRelations } from '../../types/db'
 import { moveColumn, rangeAsTsv, rangeOf, type GridPosition } from '../../lib/dbGrid'
 import { DbGridMenu, type GridMenuItem } from './DbGridMenu'
+import { MENU_SEPARATOR } from '../Terminal/TerminalContextMenu'
 
 const ROW_HEIGHT = 26
 const OVERSCAN = 12
@@ -166,6 +167,7 @@ export function ResultGrid({ columns, rows, relations, onCopy, onOpenTable, onLo
       for (const target of relation.to) items.push({ label: tableLabel(target), detail: target.column, icon: <RiTableLine size={14} />, onSelect: () => onOpenTable?.(target) })
     }
     if (relation.from.length > 0) {
+      if (items.length) items.push(MENU_SEPARATOR)
       items.push({ heading: true, label: '이 열을 참조하는 테이블' })
       for (const target of relation.from) items.push({ label: tableLabel(target), detail: target.column, icon: <RiTableLine size={14} />, onSelect: () => onOpenTable?.(target) })
     }
@@ -184,10 +186,7 @@ export function ResultGrid({ columns, rows, relations, onCopy, onOpenTable, onLo
     event.preventDefault()
     const isInside = Boolean(range && isBlock && row >= range.rowFrom && row <= range.rowTo && place >= range.placeFrom && place <= range.placeTo)
     const items: GridMenuItem[] = []
-    if (isInside && range) {
-      const size = `${range.rowTo - range.rowFrom + 1}행 × ${range.placeTo - range.placeFrom + 1}열`
-      items.push({ label: '선택 영역 복사', detail: size, icon: <RiFileCopyLine size={14} />, onSelect: () => onCopy(rangeAsTsv(rows, order, range)) })
-    } else {
+    if (!isInside) {
       // A right-click outside the block selects the cell it is on
       setAnchor({ row, place })
       setFocus({ row, place })
@@ -195,7 +194,6 @@ export function ResultGrid({ columns, rows, relations, onCopy, onOpenTable, onLo
     const index = order[place]
     const cell = rows[row][index]
     const column = columns[index]
-    items.push({ label: '셀 복사', icon: <RiFileCopyLine size={14} />, onSelect: () => onCopy(cellText(cell)) })
     const relation = relations?.[index]
     if (hasRelations(relation) && cell !== null) {
       const short = cellText(cell).length > 24 ? `${cellText(cell).slice(0, 24)}…` : cellText(cell)
@@ -203,7 +201,13 @@ export function ResultGrid({ columns, rows, relations, onCopy, onOpenTable, onLo
       for (const target of [...relation.to, ...relation.from]) {
         items.push({ label: tableLabel(target), detail: `${target.column} = ${short}`, icon: <RiSearchLine size={14} />, onSelect: () => onLookup?.(target, cell, column) })
       }
+      items.push(MENU_SEPARATOR)
     }
+    if (isInside && range) {
+      const size = `${range.rowTo - range.rowFrom + 1}행 × ${range.placeTo - range.placeFrom + 1}열`
+      items.push({ label: '선택 영역 복사', detail: size, icon: <RiFileCopyLine size={14} />, onSelect: () => onCopy(rangeAsTsv(rows, order, range)) })
+    }
+    items.push({ label: '셀 복사', icon: <RiFileCopyLine size={14} />, onSelect: () => onCopy(cellText(cell)) })
     setMenu({ x: event.clientX, y: event.clientY, items })
   }
 

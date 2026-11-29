@@ -1459,6 +1459,8 @@ declare global {
       claudeProfilesList: () => Promise<ClaudeProfilesResult>
       claudeProfileSave: (request: { id?: string; name: string }) => Promise<ClaudeProfilesResult>
       claudeProfileSwitchInPlace?: (request: { shellId: string; profileId: string }) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>
+      agentChatRestartStatus?: (id: string) => Promise<{ success: true } | { success: false; error: string }>
+      agentChatRestart?: (id: string) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>
       onLocalAgentRequestOpened: (callback: (opened: { id: string; name: string; cwd: string; workspaceLabel: string }) => void) => () => void
       localProjectInspect: (folder: string) => Promise<({ success: true } & LocalProjectInfo) | { success: false; error: string }>
       localProjectDevelopmentTasks: (folder: string) => Promise<{ success: true; tasks: LocalDevelopmentTask[] } | { success: false; error: string }>

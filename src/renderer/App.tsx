@@ -1729,13 +1729,14 @@ function App() {
     toggleSessionLog(contextMenuTabId, tab ? (tab.title || `${tab.username}@${tab.host}`) : '')
   }
 
+  const contextTab = contextMenuTabId ? terminals.get(contextMenuTabId) : undefined
   const contextDevelopment = contextMenuTabId ? developmentRunsForTab(contextMenuTabId, developmentRuns) : []
   const developmentActions = contextDevelopment.flatMap(({ id, run }) => {
-    if (run.status === 'starting' || run.status === 'stopping') return []
+    const busy = run.status === 'starting' || run.status === 'stopping'
     const suffix = contextDevelopment.length > 1 ? ` · ${run.label}` : ''
     return [
-      { label: `재기동${suffix}`, action: 'restart' as const, onSelect: (): void => { void changeDevelopmentRun(id, run.taskId, 'restart') } },
-      ...(run.status === 'running' ? [{ label: `중지${suffix}`, action: 'stop' as const, onSelect: (): void => { void changeDevelopmentRun(id, run.taskId, 'stop') } }] : [])
+      { label: `재기동${suffix}`, action: 'restart' as const, disabled: busy, onSelect: (): void => { void changeDevelopmentRun(id, run.taskId, 'restart') } },
+      ...(run.status === 'running' || busy ? [{ label: `중지${suffix}`, action: 'stop' as const, disabled: busy, onSelect: (): void => { void changeDevelopmentRun(id, run.taskId, 'stop') } }] : [])
     ]
   })
 
@@ -2110,10 +2111,10 @@ function App() {
         onSplitHorizontal={handleContextSplitHorizontal}
         onSplitVertical={handleContextSplitVertical}
         isLogging={contextMenuTabId !== null && contextMenuTabId in sessionLogFiles}
-        isTerminal={!contextMenuTabId || isSshTab(terminals.get(contextMenuTabId))}
+        isTerminal={isSshTab(contextTab)}
         onToggleLog={handleContextToggleLog}
         onOpenLogFolder={openSessionLogFolder}
-        mergeChoices={contextMenuTabId ? mergeChoices(terminals, contextMenuTabId) : undefined}
+        mergeChoices={contextMenuTabId && contextTab && !contextTab.db && !contextTab.browser ? mergeChoices(terminals, contextMenuTabId) : undefined}
         onMergeInto={handleContextMergeInto}
         developmentActions={developmentActions}
       />

@@ -121,7 +121,7 @@ const page = `<!doctype html>
     max-height: calc(100% - 24px); overflow: auto;
     border: 1px solid var(--capture-border); border-radius: var(--capture-panel-radius); background: var(--capture-surface);
     box-shadow: 0 10px 25px #0005, 0 2px 6px #0004; }
-  #review:has(#review-comment[hidden]) { width: min(440px, calc(100% - 24px)); padding: 12px; }
+  #review:has(#review-comment[hidden]) { width: min(600px, calc(100% - 24px)); padding: 12px; }
   #review label { display: block; margin-bottom: 7px; font-weight: 600; }
   #review-comment { container-type: inline-size; line-height: 1.45; }
   .comment-field { display: grid; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--capture-border) 60%, var(--capture-surface)); }
@@ -146,15 +146,46 @@ const page = `<!doctype html>
   #review-comment #cancel { margin-right: auto; }
   #review-comment #work { font-weight: 600; }
   #work-description { margin: 7px 0 0; color: var(--capture-muted); text-align: right; font-size: 12px; }
-  :is(button, textarea, select):focus-visible { outline: 2px solid var(--capture-focus); outline-offset: 1px; }
-  :is(button, select):disabled { opacity: .55; cursor: default; }
-  #project { width: 100%; padding: 6px 8px; color: inherit; font: inherit;
+  :is(button, textarea, select, input):focus-visible { outline: 2px solid var(--capture-focus); outline-offset: 1px; }
+  :is(button, select, input):disabled { opacity: .55; cursor: default; }
+  /* The quick work picker: projects on the left, the chosen project's agents on the right (2026-11-29 user request) */
+  #picker { container-type: inline-size; }
+  .picker-head { display: block; margin-bottom: 8px; font-weight: 600; }
+  #recent { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 6px 8px;
+    border: 1px dashed var(--capture-border); border-radius: var(--capture-radius); }
+  #recent[hidden] { display: none; }
+  .recent-label { flex: none; color: var(--capture-muted); }
+  #recent-target { flex: 1; min-width: 0; }
+  #recent-target .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #recent-send { flex: none; min-width: 0; font-weight: 600; border-color: var(--capture-accent); background: var(--capture-accent); color: var(--capture-on-accent); }
+  .picker-cols { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 10px; align-items: start; }
+  @container (max-width: 460px) { .picker-cols { grid-template-columns: minmax(0, 1fr); } }
+  #project-search { width: 100%; margin-bottom: 6px; padding: 6px 8px; color: inherit; font: inherit;
     background: var(--capture-background); border: 1px solid var(--capture-border); border-radius: var(--capture-radius); }
+  #project-search::placeholder { color: var(--capture-muted); }
+  #projects { display: grid; gap: 4px; max-height: 262px; overflow: auto; padding: 2px; }
+  .project-row { position: relative; }
+  .project { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; width: 100%; min-width: 0;
+    padding: 6px 30px 6px 8px; text-align: left; }
+  .project[aria-pressed="true"] { border-color: var(--capture-accent); background: color-mix(in srgb, var(--capture-accent) 14%, var(--capture-background)); }
+  .project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .project-count { color: var(--capture-muted); font-size: 12px; white-space: nowrap; }
+  .project-path { grid-column: 1 / -1; color: var(--capture-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #picker .project-star { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; min-width: 0; width: 22px; height: 22px;
+    padding: 0; border-color: transparent; background: transparent; color: var(--capture-muted); }
+  #picker .project-star:hover { border-color: var(--capture-border); }
+  #picker .project-star[aria-pressed="true"] { color: var(--capture-accent); }
+  .project-star .icon { width: 15px; height: 15px; }
+  .project-star[aria-pressed="true"] .icon { fill: currentColor; }
+  .picker-empty { margin: 6px 2px; color: var(--capture-muted); }
+  .picker-empty[hidden] { display: none; }
   #project-path, .agent-path { display: block; color: var(--capture-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #project-path { margin-top: 4px; }
-  #agents { display: grid; gap: 5px; max-height: 202px; overflow: auto; }
-  #agents:not(:empty) { margin-top: 8px; padding: 2px; }
+  #project-path { margin: 0 2px 6px; font-size: 12px; }
+  #project-path:empty { display: none; }
+  #agents { display: grid; gap: 5px; max-height: 262px; overflow: auto; }
+  #agents:not(:empty) { padding: 2px; }
   .agent { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 7px 9px; }
+  .agent:hover:not(:disabled), .agent:focus-visible, .agent[data-retry] { border-color: var(--capture-accent); }
   .agent-info { min-width: 0; flex: 1; }
   .agent-head { display: flex; align-items: center; gap: 6px; }
   .agent-icon { flex: none; width: 15px; height: 15px; fill: currentColor; }
@@ -163,11 +194,15 @@ const page = `<!doctype html>
   .agent-icon[data-state="working"] { color: var(--capture-accent); }
   .agent-icon[data-state="blocked"] { color: var(--capture-danger); }
   .agent-title { display: block; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
-  .agent-send { flex: none; font-weight: 600; white-space: nowrap; }
-  #new-capture-session { margin-top: 8px; }
-  #new-capture-session summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
-  .new-capture-providers { display: flex; gap: 8px; }
-  .new-capture-providers button { flex: 1; gap: 6px; }
+  /* The whole row sends: 전송 shows on the row under the pointer or keyboard focus */
+  .agent-send { flex: none; font-weight: 600; white-space: nowrap; color: var(--capture-accent); visibility: hidden; }
+  .agent:is(:hover, :focus-visible, [data-retry]) .agent-send { visibility: visible; }
+  #new-capture-session { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 8px;
+    border-top: 1px solid color-mix(in srgb, var(--capture-border) 60%, var(--capture-surface)); }
+  .new-session-label { flex: 1; color: var(--capture-muted); white-space: nowrap; }
+  .new-capture-providers { display: flex; gap: 6px; }
+  .new-capture-providers button { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .picker-keys { margin-right: auto; align-self: center; color: var(--capture-muted); font-size: 12px; }
   #status { margin: 8px 0 0; color: var(--capture-muted); }
   #status[data-error] { color: var(--capture-danger); }
   #status:empty { display: none; }
@@ -235,6 +270,7 @@ const page = `<!doctype html>
   <symbol id="capture-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="9" height="10" rx="1.2"/><path d="M13 7V4H4v10h3"/></symbol>
   <symbol id="capture-send" viewBox="0 0 20 20"><path d="m3 9 14-5-4 13-3-5-7-3Zm7 3 7-8"/></symbol>
   <symbol id="capture-check" viewBox="0 0 20 20"><path d="m4 10 4 4 8-8"/></symbol>
+  <symbol id="capture-star" viewBox="0 0 20 20"><path d="m10 2.8 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7Z"/></symbol>
   <symbol id="capture-more" viewBox="0 0 20 20"><path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4m7-6v6m-3-3h6"/></symbol>
 </svg>
 <img id="snapshot" alt="" draggable="false">
@@ -305,20 +341,32 @@ const page = `<!doctype html>
     <p id="work-description">프로젝트와 에이전트를 선택해 캡처와 코멘트를 보냅니다.</p>
   </div>
   <div id="picker" hidden>
-    <div id="project-fields">
-      <label for="project">프로젝트 선택</label>
-      <select id="project" aria-describedby="project-path"></select>
-      <small id="project-path"></small>
-      <div id="agents" role="group" aria-label="전송할 에이전트"></div>
+    <span class="picker-head" id="picker-head">어디로 보낼까요?</span>
+    <div id="recent" hidden>
+      <span class="recent-label">최근</span>
+      <span id="recent-target" class="agent-head"></span>
+      <button id="recent-send" type="button">다시 보내기</button>
     </div>
-    <details id="new-capture-session">
-      <summary>새 세션에 요청</summary>
-      <div class="new-capture-providers">
-        <button type="button" data-kind="claude">Claude Code</button>
-        <button type="button" data-kind="codex">Codex</button>
+    <div class="picker-cols">
+      <div id="project-fields">
+        <input id="project-search" type="search" placeholder="프로젝트 찾기" aria-label="프로젝트 찾기" autocomplete="off" spellcheck="false">
+        <div id="projects" role="group" aria-label="프로젝트"></div>
+        <p id="projects-empty" class="picker-empty" hidden></p>
       </div>
-    </details>
-    <div class="actions"><button id="back" type="button">뒤로</button></div>
+      <div id="agent-fields">
+        <small id="project-path"></small>
+        <div id="agents" role="group" aria-label="전송할 에이전트"></div>
+        <p id="agents-empty" class="picker-empty" hidden>이 프로젝트에 열린 에이전트가 없습니다. 새 세션으로 보내세요.</p>
+        <div id="new-capture-session" role="group" aria-label="새 세션에 요청">
+          <span class="new-session-label">새 세션</span>
+          <div class="new-capture-providers">
+            <button type="button" data-kind="claude">Claude Code</button>
+            <button type="button" data-kind="codex">Codex</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="actions"><span class="picker-keys" aria-hidden="true">↑↓ 고르기 · ←→ 칸 옮기기 · Enter 전송</span><button id="back" type="button">뒤로</button></div>
   </div>
   <p id="status" role="status"></p>
 </form>
@@ -330,10 +378,15 @@ const page = `<!doctype html>
   const comment = document.querySelector('#comment')
   const reviewComment = document.querySelector('#review-comment')
   const picker = document.querySelector('#picker')
-  const projectFields = document.querySelector('#project-fields')
-  const project = document.querySelector('#project')
+  const projectSearch = document.querySelector('#project-search')
+  const projectList = document.querySelector('#projects')
+  const projectsEmpty = document.querySelector('#projects-empty')
   const projectPath = document.querySelector('#project-path')
   const agents = document.querySelector('#agents')
+  const agentsEmpty = document.querySelector('#agents-empty')
+  const recentRow = document.querySelector('#recent')
+  const recentTarget = document.querySelector('#recent-target')
+  const recentSend = document.querySelector('#recent-send')
   const newSession = document.querySelector('#new-capture-session')
   const newProviders = [...newSession.querySelectorAll('button')]
   const status = document.querySelector('#status')
@@ -373,6 +426,8 @@ const page = `<!doctype html>
     // The region cut from this screen, while that capture is in the run
     let selection
     let projects = []
+    // The project whose agents are shown on the right
+    let chosenFolder = ''
     let accept
     // When Esc was first pressed on several captures: a second press within 3 seconds throws them away
     let leaving = 0
@@ -477,40 +532,133 @@ const page = `<!doctype html>
       if (!list.length) return enterSelect()
       showShot(Math.min(index, list.length - 1))
     }
+    const pickerControls = () => [projectSearch, back, recentSend, ...projectList.querySelectorAll('button'), ...agents.children, ...newProviders]
     function sendRequest(destination, text) {
       if (!accept) return
-      for (const control of [project, back, ...agents.children, ...newProviders]) control.disabled = true
+      for (const control of pickerControls()) control.disabled = true
       message(text)
       submit({ ...destination, shots: editor.exportShots(true), comment: comment.value })
     }
-    newSession.ontoggle = placeReview
     for (const button of newProviders) {
       const kind = button.dataset.kind
       const logo = agentIcon(kind, button.textContent)
       logo.dataset.kind = kind
       button.prepend(logo)
-      button.onclick = () => sendRequest({ action: 'send-new', kind, folder: project.value }, '새 세션을 여는 중…')
+      button.onclick = () => sendRequest({ action: 'send-new', kind, folder: chosenFolder }, '새 세션을 여는 중…')
+    }
+    const chosenProject = () => projects.find(item => item.folder === chosenFolder)
+    const projectLabel = item => projects.some(other => other !== item && other.name === item.name) ? item.folder : item.name
+    function agentLabel(agent) {
+      const provider = agent.kind === 'codex' ? 'Codex' : 'Claude Code'
+      return { provider, who: [provider, agent.role, agent.id].filter(Boolean).join(' · '), title: [agent.role, agent.id].filter(Boolean).join(' · ') }
+    }
+    function agentLogo(agent, provider) {
+      const logo = agentIcon(agent.kind === 'codex' ? 'codex' : 'claude', provider)
+      logo.dataset.kind = agent.kind === 'codex' ? 'codex' : 'claude'
+      return logo
+    }
+    // Favorites first, then the rest in main's order; a search keeps the projects whose name or folder has the words
+    function visibleProjects() {
+      const words = projectSearch.value.trim().toLowerCase().split(/ +/).filter(Boolean)
+      const list = projects.filter(item => {
+        const text = (projectLabel(item) + ' ' + item.folder).toLowerCase()
+        return words.every(word => text.includes(word))
+      })
+      return [...list.filter(item => item.favorite), ...list.filter(item => !item.favorite)]
+    }
+    function focusProject(folder, part) {
+      const row = [...projectList.children].find(item => item.dataset.folder === folder)
+      row?.querySelector(part === 'star' ? '.project-star' : '.project')?.focus()
+    }
+    function chooseProject(folder, focus) {
+      chosenFolder = folder
+      message('')
+      renderProjects()
+      if (focus) focusProject(folder)
+    }
+    function toggleFavorite(item) {
+      // Main saves it; while it does, a second press waits (the page and main keep the same list)
+      if (!accept) return
+      item.favorite = !item.favorite
+      submit({ action: 'favorite', folder: item.folder, on: item.favorite })
+      renderProjects()
+      focusProject(item.folder, 'star')
+    }
+    function renderProjects(selectedAgent) {
+      const list = visibleProjects()
+      // While searching, the agents shown are those of a project still in the list
+      if (list.length && !list.some(item => item.folder === chosenFolder)) chosenFolder = list[0].folder
+      projectList.replaceChildren(...list.map(item => {
+        const row = document.createElement('div')
+        row.className = 'project-row'
+        row.dataset.folder = item.folder
+        const pick = document.createElement('button')
+        pick.type = 'button'
+        pick.className = 'project'
+        pick.setAttribute('aria-pressed', String(item.folder === chosenFolder))
+        const name = document.createElement('span')
+        name.className = 'project-name'
+        name.textContent = projectLabel(item)
+        const working = item.agents.filter(agent => agent.status === 'working').length
+        const count = document.createElement('span')
+        count.className = 'project-count'
+        count.textContent = item.agents.length ? item.agents.length + (working ? ' · 작업 중 ' + working : '') : '없음'
+        const folder = document.createElement('small')
+        folder.className = 'project-path'
+        folder.textContent = item.folder
+        pick.title = item.folder
+        pick.setAttribute('aria-label', projectLabel(item) + ' · 에이전트 ' + item.agents.length + (working ? ' · 작업 중 ' + working : ''))
+        pick.append(name, count, folder)
+        pick.onclick = () => chooseProject(item.folder, true)
+        const star = document.createElement('button')
+        star.type = 'button'
+        star.className = 'project-star'
+        star.setAttribute('aria-pressed', String(Boolean(item.favorite)))
+        star.title = item.favorite ? '즐겨찾기에서 빼기' : '즐겨찾기 (목록 맨 위에 둡니다)'
+        star.setAttribute('aria-label', projectLabel(item) + (item.favorite ? ' 즐겨찾기에서 빼기' : ' 즐겨찾기'))
+        star.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#capture-star"/></svg>'
+        star.onclick = () => toggleFavorite(item)
+        row.append(pick, star)
+        return row
+      }))
+      projectSearch.hidden = !projects.length
+      projectsEmpty.hidden = list.length > 0
+      projectsEmpty.textContent = projects.length ? '찾는 프로젝트가 없습니다.' : '열린 에이전트가 없습니다. 새 세션은 작업 폴더를 고른 뒤 열립니다.'
+      renderAgents(selectedAgent)
+    }
+    function renderRecent(recent) {
+      const place = recent && projects.find(item => item.folder === recent.folder)
+      const agent = place?.agents.find(item => item.id === recent.agentId)
+      recentRow.hidden = !agent
+      if (!agent) return recentTarget.replaceChildren()
+      const { provider, who, title } = agentLabel(agent)
+      const text = document.createElement('span')
+      text.className = 'agent-title'
+      text.textContent = projectLabel(place) + ' · ' + title
+      text.title = place.folder
+      recentTarget.replaceChildren(agentLogo(agent, provider), text)
+      recentSend.setAttribute('aria-label', who + '에 다시 보내기')
+      recentSend.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
     }
     function renderAgents(selectedAgent) {
-      const chosen = projects.find(item => item.folder === project.value)
+      const chosen = chosenProject()
       projectPath.textContent = projectPath.title = chosen?.folder ?? ''
+      agentsEmpty.hidden = !chosen || chosen.agents.length > 0
       const buttons = (chosen?.agents ?? []).map(agent => {
         const button = document.createElement('button')
         button.type = 'button'
         button.className = 'agent'
-        const provider = agent.kind === 'codex' ? 'Codex' : 'Claude Code'
-        const who = [provider, agent.role, agent.id].filter(Boolean).join(' · ')
+        const { provider, who, title: label } = agentLabel(agent)
         button.setAttribute('aria-label', who + '에 전송')
         const info = document.createElement('span')
         info.className = 'agent-info'
         // The tool shows as its logo and the state as an icon: the words stay in the accessible name and tooltip
         const head = document.createElement('span')
         head.className = 'agent-head'
-        const logo = agentIcon(agent.kind === 'codex' ? 'codex' : 'claude', provider)
-        logo.dataset.kind = agent.kind === 'codex' ? 'codex' : 'claude'
+        const logo = agentLogo(agent, provider)
         const title = document.createElement('span')
         title.className = 'agent-title'
-        title.textContent = [agent.role, agent.id].filter(Boolean).join(' · ')
+        title.textContent = label
         head.append(logo, title)
         const state = agentStates[agent.status]
         if (state) {
@@ -538,30 +686,74 @@ const page = `<!doctype html>
       message(text, true)
       return nextAction()
     }
-    window.chooseCaptureTarget = (options, error, selectedAgent) => {
-      const previous = project.value
-      projects = options
-      const prompt = new Option('프로젝트를 선택하세요', '', true, true)
-      prompt.disabled = true
-      project.replaceChildren(prompt, ...projects.map(item => {
-        const duplicate = projects.some(other => other !== item && other.name === item.name)
-        return new Option(duplicate ? item.folder : item.name, item.folder)
-      }))
-      if (projects.length === 1) project.value = projects[0].folder
-      else if (projects.some(item => item.folder === previous)) project.value = previous
-      projectFields.hidden = !projects.length
-      project.disabled = !projects.length
-      back.disabled = false
-      for (const button of newProviders) button.disabled = false
+    // The project chosen first: the one shown before (a retry, back and forth), the agent being retried, the
+    // project last sent to, the first favorite, else the first project
+    window.chooseCaptureTarget = (options, error, selectedAgent, recent) => {
+      projects = Array.isArray(options) ? options : []
+      const has = folder => projects.some(item => item.folder === folder)
+      const retried = projects.find(item => item.agents.some(agent => agent.id === selectedAgent))?.folder
+      chosenFolder = retried ?? (has(chosenFolder) ? chosenFolder : has(recent?.folder) ? recent.folder
+        : (projects.find(item => item.favorite) ?? projects[0])?.folder ?? '')
+      projectSearch.value = ''
       reviewComment.hidden = true
       picker.hidden = false
-      renderAgents(selectedAgent)
+      renderProjects(selectedAgent)
+      renderRecent(recent)
+      for (const control of pickerControls()) control.disabled = false
       message(error || '', Boolean(error))
-      const focus = agents.querySelector('[data-retry]') ?? (newSession.open ? newProviders[0]
-        : projects.length ? project : newSession.querySelector('summary'))
+      const focus = agents.querySelector('[data-retry]') ?? (projects.length ? projectSearch : newProviders[0])
       focus.focus()
       return nextAction()
     }
+    // After main saved a favorite, the picker goes on waiting as it was
+    window.waitCaptureTarget = () => nextAction()
+    projectSearch.addEventListener('input', () => renderProjects())
+    // ↑↓ within a column (the project list follows the focus), ←→ between the columns, Enter in the search box
+    // goes to the agents of the first project found
+    picker.addEventListener('keydown', event => {
+      if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+      const target = event.target
+      const projectButtons = [...projectList.querySelectorAll('.project')]
+      const agentButtons = [...agents.querySelectorAll('.agent'), ...newProviders].filter(button => !button.disabled)
+      const toAgents = () => {
+        if (!agentButtons.length) return false
+        agentButtons[0].focus()
+        return true
+      }
+      let handled = false
+      if (target === projectSearch) {
+        if (event.key === 'ArrowDown' && projectButtons.length) {
+          projectButtons[0].focus()
+          handled = true
+        } else if (event.key === 'Enter') {
+          // Never the form's own Enter (that would copy)
+          toAgents()
+          handled = true
+        }
+      } else if (target.classList.contains('project') || target.classList.contains('project-star')) {
+        const row = target.closest('.project-row')
+        const index = projectButtons.indexOf(row.querySelector('.project'))
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const next = projectButtons[index + (event.key === 'ArrowDown' ? 1 : -1)]
+          if (next) chooseProject(next.closest('.project-row').dataset.folder, true)
+          else if (event.key === 'ArrowUp') projectSearch.focus()
+          handled = true
+        } else if (event.key === 'ArrowRight') {
+          if (row.dataset.folder !== chosenFolder) chooseProject(row.dataset.folder)
+          handled = toAgents()
+        }
+      } else if (agentButtons.includes(target)) {
+        const index = agentButtons.indexOf(target)
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          agentButtons[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
+          handled = true
+        } else if (event.key === 'ArrowLeft' && projects.length) {
+          focusProject(chosenFolder)
+          handled = true
+        }
+      }
+      if (handled) event.preventDefault()
+    })
     function update(event) {
       const end = point(event)
       const left = Math.min(start.x, end.x)
@@ -683,7 +875,6 @@ const page = `<!doctype html>
       message('프로젝트를 불러오는 중…')
       submit({ action: 'targets' })
     }
-    project.onchange = () => { message(''); renderAgents() }
     back.onclick = () => {
       picker.hidden = true
       reviewComment.hidden = false

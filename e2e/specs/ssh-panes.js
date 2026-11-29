@@ -7,7 +7,7 @@ const { check, finish } = createChecks()
 
 ;(async () => {
   const driver = await connect()
-  const { js, send, until, move, openSubmenu, pick, shot, type, enter } = driver
+  const { js, send, until, move, click, openSubmenu, pick, shot, type, enter } = driver
 
   // Panes of the tab in front, in document order (main first, then split-N by id)
   const PANES = `[...(${PANEL}?.querySelectorAll('.terminal-split-container > .terminal-container[data-pane]') || [])]`
@@ -24,9 +24,14 @@ const { check, finish } = createChecks()
     await until(`(${PANES}.find(p => p.dataset.pane === ${JSON.stringify(pane)})?.querySelector('.xterm-rows')?.textContent || '').includes(${JSON.stringify(word)})`, 8000)
     await sleep(200)
   }
-  const splitMenu = async (pane) => {
+  const paneMenu = async (pane, split = true) => {
     const r = await rectOf(pane)
-    await openSubmenu(r[0] + r[2] / 2, r[1] + r[3] / 2, '분할')
+    const at = [r[0] + r[2] / 2, r[1] + r[3] / 2]
+    if (split) await openSubmenu(...at, '분할')
+    else {
+      await click(...at, 'right')
+      await until(`!!document.querySelector('.terminal-menu')`)
+    }
   }
   /** Shows the grip of a pane (pointer into its top edge) and starts dragging it */
   const startDrag = async (pane) => {
@@ -73,7 +78,7 @@ const { check, finish } = createChecks()
   check('the tab starts with one pane (main)', JSON.stringify(await ids()) === '["main"]', JSON.stringify(await ids()))
 
   // ---- Split ----
-  await splitMenu('main'); await pick('좌우 분할')
+  await paneMenu('main'); await pick('좌우 분할')
   check('좌우 분할 opens a second shell on the same connection', await shells(2), JSON.stringify(await ids()))
   const second = (await ids())[1]
   check('a new division draws its line and highlights the new pane',
@@ -84,7 +89,7 @@ const { check, finish } = createChecks()
   await mark(second, 'PANE-TWO')
   check('each pane is its own shell', /PANE-ONE/.test(await textOf('main')) && !/PANE-TWO/.test(await textOf('main')) && /PANE-TWO/.test(await textOf(second)) && !/PANE-ONE/.test(await textOf(second)))
 
-  await splitMenu(second); await pick('상하 분할')
+  await paneMenu(second); await pick('상하 분할')
   check('a split pane can be split again', await shells(3), JSON.stringify(await ids()))
   const third = (await ids())[2]
   await mark(third, 'PANE-THREE')
@@ -109,7 +114,12 @@ const { check, finish } = createChecks()
   check('a swapped pane still answers', /AFTER-SWAP/.test(await textOf(third)))
 
   // ---- Close a pane ----
-  await splitMenu(third); await pick('이 칸 닫기')
+  await paneMenu(third, false)
+  check('the SSH menu ends with separate pane and connection close actions', await js(`
+    [...document.querySelector('.terminal-menu').children].filter(row => row.matches('.terminal-menu-item, .terminal-menu-separator')).slice(-3)
+      .map(row => row.matches('.terminal-menu-separator') ? '|' : row.textContent.trim()).join(',') === '|,이 칸 닫기,연결 종료'
+  `))
+  await pick('이 칸 닫기')
   check('이 칸 닫기 removes the pane', await until(`${PANES}.length === 2`, 5000), JSON.stringify(await ids()))
   await sleep(500)
   check('the others keep their output', /PANE-ONE/.test(await textOf('main')) && /PANE-TWO/.test(await textOf(second)))
@@ -139,7 +149,7 @@ const { check, finish } = createChecks()
   check('the new tab shows that same shell (its earlier output is there)', /PANE-TWO/.test(await textOf('main')) && !/PANE-ONE/.test(await textOf('main')), (await textOf('main')).slice(-120))
   await mark('main', 'MOVED-ALIVE')
   check('and the shell still answers', /MOVED-ALIVE/.test(await textOf('main')))
-  check('it is an ordinary SSH tab (it can be split)', await (async () => { await splitMenu('main'); await pick('좌우 분할'); return shells(2) })())
+  check('it is an ordinary SSH tab (it can be split)', await (async () => { await paneMenu('main'); await pick('좌우 분할'); return shells(2) })())
   await shot('ssh-panes-2-moved')
 
   await js(`document.querySelectorAll('.terminal-tab')[0].click()`); await sleep(800)
@@ -159,7 +169,7 @@ const { check, finish } = createChecks()
   // ---- 이 칸 닫기 on the tab's first terminal: the other shell becomes the main one ----
   const other = (await ids()).find(id => id !== 'main')
   await mark(other, 'KEEP-ME')
-  await splitMenu('main'); await pick('이 칸 닫기')
+  await paneMenu('main', false); await pick('이 칸 닫기')
   check('closing the first terminal leaves the other shell as the only pane', await until(`${PANES}.length === 1`, 10000), JSON.stringify(await ids()))
   await sleep(800)
   check('the remaining pane shows the other shell', /KEEP-ME/.test(await textOf('main')) && !/AFTER-CLOSE/.test(await textOf('main')), (await textOf('main')).slice(-120))

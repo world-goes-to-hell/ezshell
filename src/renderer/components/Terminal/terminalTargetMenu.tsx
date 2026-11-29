@@ -8,7 +8,7 @@ import { shellQuote } from '../../lib/terminalFind'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { formatBytes } from '../../lib/mcpLabels'
 import { toast } from '../../stores/toastStore'
-import type { TerminalMenuItem } from './TerminalContextMenu'
+import { menuSections, type TerminalMenuAction, type TerminalMenuItem } from './TerminalContextMenu'
 import { fileZoneOf } from './terminalFileZone'
 
 /** A file or folder on the server that the right-clicked word names */
@@ -158,24 +158,23 @@ export function targetHint(target: TerminalTarget): string {
  * The menu items for a file or folder named in the terminal: the same actions as its row in the
  * SFTP list. `then` wraps an action so the keyboard goes back to the terminal afterwards.
  */
-export function targetItems(sessionId: string, sessionName: string, target: TerminalTarget, terminal: Terminal, then: (action: () => void) => () => void): TerminalMenuItem[] {
+export function targetItems(sessionId: string, sessionName: string, target: TerminalTarget, terminal: Terminal, then: (action: () => void) => () => void): TerminalMenuAction[] {
   const { folder } = splitPath(target.path)
   const copyPath: TerminalMenuItem = { label: '경로 복사', icon: RiFileCopyLine, onSelect: then(() => void copyToClipboard(target.path)) }
   if (target.isDirectory) {
-    return [
+    return menuSections<TerminalMenuItem>([
       { label: 'SFTP 에서 열기', icon: RiFolderOpenLine, onSelect: then(() => void openSftpAt(sessionId, target.path)) },
       // Typed into the input line, not run: the user presses Enter
-      { label: '이 폴더로 이동 (cd 입력)', icon: RiCornerDownRightLine, onSelect: then(() => terminal.paste(`cd ${shellQuote(target.path)}`)) },
-      copyPath
-    ]
+      { label: '이 폴더로 이동 (cd 입력)', icon: RiCornerDownRightLine, onSelect: then(() => terminal.paste(`cd ${shellQuote(target.path)}`)) }
+    ], [copyPath])
   }
   const open = (mode: 'preview' | 'edit' | 'tail') => () => void openRemoteFileWindow(sessionId, sessionName, folder, target.name, mode)
-  return [
+  return menuSections<TerminalMenuItem>([
     { label: '미리보기', icon: RiEyeLine, onSelect: open('preview') },
-    ...(target.size <= EDIT_MAX_BYTES ? [{ label: '편집', icon: RiFileEditLine, onSelect: open('edit') }] : []),
     ...(canFollowFile(target.name) ? [{ label: '실시간 보기', icon: RiPulseLine, onSelect: open('tail') }] : []),
+    { label: 'SFTP 에서 위치 열기', icon: RiFolderOpenLine, onSelect: then(() => void openSftpAt(sessionId, folder)) }
+  ], [
     { label: '다운로드', icon: RiDownloadLine, onSelect: then(() => void download(sessionId, target)) },
-    { label: 'SFTP 에서 위치 열기', icon: RiFolderOpenLine, onSelect: then(() => void openSftpAt(sessionId, folder)) },
     copyPath
-  ]
+  ], target.size <= EDIT_MAX_BYTES ? [{ label: '편집', icon: RiFileEditLine, onSelect: open('edit') }] : [])
 }

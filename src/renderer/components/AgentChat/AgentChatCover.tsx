@@ -19,7 +19,7 @@ import { LOCAL_PATH_LINK, renderChatMarkdown } from '../../lib/markdownRender'
 import { isWorkspaceWebDocument } from '../../lib/workspaceDetails'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { outputFileName } from '../../lib/terminalText'
-import { TerminalContextMenu, type TerminalMenuGroup, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
+import { menuSections, TerminalContextMenu, type TerminalMenuEntry, type TerminalMenuGroup, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import { webLinkItems } from '../Terminal/TerminalWebLinkMenu'
 import { chatTextForClipboard, diffLineKind, echoOutputId, isAgentChatProvider, sentImageKey, shellAgentOf, visibleSendTime, waitingItemIds, type SentChatImages } from '../../lib/agentChatItems'
 import { agentIdentityStatus } from '../../lib/agentIdentity'
@@ -47,6 +47,8 @@ import { useAgentScreenWatch } from './useAgentScreenWatch'
 import { ClaudeProfileMenu } from './ClaudeProfileMenu'
 import { CHAT_IMAGE_FILE, terminalDropText } from '../../lib/droppedFiles'
 import { dropPlatform, useFileDrop } from '../../hooks/useFileDrop'
+import { useAgentSessionRestart } from '../../hooks/useAgentSessionRestart'
+import type { PaneId } from '../../lib/splitTree'
 import type { ChatAppearance } from '../../themes/chatThemes'
 import { AgentMailBell } from './AgentMailBell'
 import './AgentChat.css'
@@ -401,14 +403,16 @@ interface AgentChatCoverProps {
   usageActions: HTMLSpanElement | null
   /** The tab of the pane (the inbox opens from it) */
   tabId: string
+  pane: PaneId
   /** The same pane actions as in terminal mode, sized to the pane when the menu opens. */
   getSplitMenu: () => TerminalMenuGroup | null
+  closePaneItem?: TerminalMenuItem
   /** Back to the terminal (the pane focuses its xterm) */
   onShowTerminal: () => void
   onFocusQuestion: () => void
 }
 
-export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSplitMenu, onShowTerminal, onFocusQuestion }: AgentChatCoverProps) {
+export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane, getSplitMenu, closePaneItem, onShowTerminal, onFocusQuestion }: AgentChatCoverProps) {
   const chat = useAgentChatStore(state => state.chats.get(shellId))
   const loadOlder = useAgentChatStore(state => state.loadOlder)
   const agent = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId))
@@ -495,6 +499,8 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
   const status = chat?.state === 'ended' ? 'ended'
     : chat?.approval ? 'blocked'
       : (antigravity ? chat?.status : agent?.status) ?? 'unknown'
+  const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && !!interactiveKind,
+    status, draftPending: !!draft || !!quotes.length || !!draftImages.images.length, sending: sending || pasting })
   // The same reply-wait status as the sidebar and pane indicator. Keep the CLI status for input decisions.
   const displayedStatus = agent ? agentIdentityStatus({ ...agent, status }).status : status
   // Claude's AskUserQuestion: answered on the chat's own card while its dialog shows (and while the card's
@@ -840,18 +846,20 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
   }
 
   const linkMenuItems = (menu: LinkMenu) => isFolderLink(menu)
-    ? [
+    ? menuSections([
         { label: '작업 공간에서 보기', icon: RiFolder3Line, onSelect: () => void openInApp(menu.href) },
-        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'app') },
+        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'app') }
+      ], [
         { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(menu.href) }
-      ]
+      ])
     : menu.isFile
-    ? [
+    ? menuSections([
         ...(isBrowserFileLink(menu.href) ? [{ label: '브라우저로 열기', icon: RiGlobalLine, onSelect: () => void openLink(menu.href, 'browser-tab') }] : []),
         { label: 'ezShell 에서 열기', icon: RiFileTextLine, onSelect: () => void openInApp(menu.href) },
-        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'explorer') },
+        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'explorer') }
+      ], [
         { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(menu.href) }
-      ]
+      ])
     : webLinkItems(menu.href, destination => void openLink(menu.href, destination === 'internal' ? 'browser-tab' : 'browser'))
 
   // `인계`: the answer shown in the hand-off card (ChatHandoff), or null while it is closed
@@ -1223,8 +1231,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
     }
   }
 
-  const contextItems: TerminalMenuItem[] = []
-  const contextGroups: TerminalMenuGroup[] = []
+  let contextItems: TerminalMenuEntry[] = []
   if (menu?.context) {
     const { selection, inComposer } = menu.context
     const canEditDraft = canReply && !sending && !pasting && !changingSpeed && Boolean(boxRef.current)
@@ -1242,7 +1249,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
       }
       selectChatLog()
     }
-    contextItems.push(
+    const clipboard: TerminalMenuItem[] = [
       { label: '복사', icon: RiFileCopyLine, disabled: !selection, onSelect: () => void copyToClipboard(selection) },
       {
         label: '붙여넣기', icon: RiClipboardLine, disabled: !canEditDraft || !window.electronAPI.agentChatReadClipboard,
@@ -1253,10 +1260,10 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
         label: conversationAction === 'copy' ? '채팅 복사 중…' : '채팅 전체 복사',
         icon: RiFileCopyLine, disabled: !canExport,
         onSelect: () => void exportConversation('copy')
-      },
-      { label: '터미널 모드', icon: RiTerminalBoxLine, onSelect: onShowTerminal }
-    )
-    if (!antigravity) contextItems.push(
+      }
+    ]
+    const navigation: TerminalMenuItem[] = [{ label: '터미널 모드', icon: RiTerminalBoxLine, onSelect: onShowTerminal }]
+    if (!antigravity) navigation.push(
       {
         label: unreadMail > 0 ? `메시지 (${unreadMail})` : '메시지',
         icon: RiMailLine, disabled: !mailAgent,
@@ -1276,8 +1283,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
       }
     )
     const split = getSplitMenu()
-    if (split) contextGroups.push(split)
-    contextGroups.push({
+    const utilities: TerminalMenuGroup = {
       label: '편의',
       icon: RiToolsLine,
       items: [
@@ -1291,7 +1297,14 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
           onSelect: () => readDraftFromMenu('files')
         }] : [])
       ]
-    })
+    }
+    contextItems = menuSections<TerminalMenuEntry>(
+      clipboard,
+      navigation,
+      interactiveKind ? [restartSession] : [],
+      [...(split ? [split] : []), utilities],
+      closePaneItem ? [closePaneItem] : []
+    )
   }
 
   return (
@@ -1535,7 +1548,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, getSp
           position={menu}
           target={menu.link && { name: linkName(menu.link.href, menu.link.isFile), hint: menu.link.isFile ? '이 PC' : '웹 주소', items: linkMenuItems(menu.link) }}
           top={contextItems}
-          groups={contextGroups}
+          groups={[]}
           onClose={() => {
             setMenu(null)
             const origin = menuFocusOrigin.current

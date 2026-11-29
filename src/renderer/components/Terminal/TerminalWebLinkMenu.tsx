@@ -2,15 +2,16 @@ import { useEffect, useState } from 'react'
 import { RiExternalLinkLine, RiFileCopyLine, RiGlobalLine } from 'react-icons/ri'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { toast } from '../../stores/toastStore'
-import { TerminalContextMenu } from './TerminalContextMenu'
+import { TerminalContextMenu, MENU_SEPARATOR, type TerminalMenuAction } from './TerminalContextMenu'
 import { TERMINAL_WEB_LINK_EVENT, type TerminalWebLink } from './terminalWebLinks'
 
 type Destination = 'internal' | 'external'
 
-export function webLinkItems(href: string, open: (destination: Destination) => void) {
+export function webLinkItems(href: string, open: (destination: Destination) => void): TerminalMenuAction[] {
   return [
     { label: 'ezShell 브라우저에서 열기', icon: RiGlobalLine, onSelect: () => open('internal') },
     { label: '브라우저에서 열기', icon: RiExternalLinkLine, onSelect: () => open('external') },
+    MENU_SEPARATOR,
     { label: '주소 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(href) }
   ]
 }

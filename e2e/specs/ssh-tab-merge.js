@@ -8,7 +8,7 @@ const { check, finish } = createChecks()
 
 ;(async () => {
   const driver = await connect()
-  const { js, until, move, click, center, openSubmenu, pick, shot, type, enter } = driver
+  const { js, until, move, click, center, pick, shot, type, enter } = driver
 
   const PANES = `[...(${PANEL}?.querySelectorAll('.terminal-split-container > .terminal-container[data-pane]') || [])]`
   const ids = () => js(`${PANES}.map(el => el.dataset.pane)`)
@@ -185,7 +185,7 @@ const { check, finish } = createChecks()
   check('with its screen', !!fromStrip && /TAB-THREE/.test(await textOf(fromStrip)), fromStrip ? (await textOf(fromStrip)).slice(-120) : 'no pane')
   check('and its shell still answers', !!fromStrip && await mark(fromStrip, 'STRIP-ALIVE'))
   const fr = await rectOf(fromStrip)
-  await openSubmenu(fr[0] + fr[2] / 2, fr[1] + fr[3] / 2, '분할'); await pick('이 칸 닫기')
+  await click(fr[0] + fr[2] / 2, fr[1] + fr[3] / 2, 'right'); await pick('이 칸 닫기')
   check('that pane closes again', await until(`${PANES}.length === 2`, 6000), JSON.stringify(await ids()))
   await sleep(600)
 
@@ -210,7 +210,7 @@ const { check, finish } = createChecks()
 
   // ---- Closing the merged pane, then the tab ----
   const r = await rectOf(refilled)
-  await openSubmenu(r[0] + r[2] / 2, r[1] + r[3] / 2, '분할'); await pick('이 칸 닫기')
+  await click(r[0] + r[2] / 2, r[1] + r[3] / 2, 'right'); await pick('이 칸 닫기')
   check('the merged pane closes like any pane', await until(`${PANES}.length === 1`, 6000), JSON.stringify(await ids()))
   await sleep(800)
   check('the tab it was merged into is still connected', await mark('main', 'END-ALIVE') && await js(`!document.querySelector('.connection-lost')`))

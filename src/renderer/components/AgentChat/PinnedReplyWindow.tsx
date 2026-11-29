@@ -7,7 +7,7 @@ import type { PinnedReply } from '../../types'
 import { usePopoutTheme } from '../../hooks/usePopoutTheme'
 import { LOCAL_PATH_LINK, renderChatMarkdown } from '../../lib/markdownRender'
 import { copyToClipboard } from '../../lib/terminalClipboard'
-import { TerminalContextMenu } from '../Terminal/TerminalContextMenu'
+import { menuSections, TerminalContextMenu } from '../Terminal/TerminalContextMenu'
 import { webLinkItems } from '../Terminal/TerminalWebLinkMenu'
 import { AGENT_PROVIDER_ICONS, AGENT_PROVIDER_NAMES } from '../ui/agentProviderIcons'
 import { useThemeStore } from '../../stores/themeStore'
@@ -93,16 +93,18 @@ export function PinnedReplyWindow() {
 
   const linkMenuItems = (menu: LinkMenu) => menu.isFile && /[\\/]$/.test(menu.href)
     // A folder (`docs/plan/`): main opens it in the file manager
-    ? [
-        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'app') },
+    ? menuSections([
+        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'app') }
+      ], [
         { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(menu.href) }
-      ]
+      ])
     : menu.isFile
-    ? [
+    ? menuSections([
         { label: 'ezShell 에서 열기', icon: RiFileTextLine, onSelect: () => void openLink(menu.href, 'app') },
-        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'explorer') },
+        { label: '파일 탐색기에서 열기', icon: RiFolderOpenLine, onSelect: () => void openLink(menu.href, 'explorer') }
+      ], [
         { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(menu.href) }
-      ]
+      ])
     : webLinkItems(menu.href, destination => void openLink(menu.href, destination === 'internal' ? 'browser-tab' : 'browser'))
 
   const kind = pin?.kind ?? null

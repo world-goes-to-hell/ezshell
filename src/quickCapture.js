@@ -1,5 +1,8 @@
+const fs = require('node:fs')
+const path = require('node:path')
 // Projects are named with their parent folder and gather a repository's worktrees (agentProjects.js)
-const { agentProjects: captureProjects } = require('./agentProjects.js')
+const { agentProjects: captureProjects, projectName } = require('./agentProjects.js')
+const { isLocalFilePath } = require('./localKeyPath.js')
 const { OVERLAY_URL, captureOverlayUrl, captureChipUrl } = require('./quickCaptureOverlay.js')
 // The overlay computes the same rectangles to draw its marks in and to stack several captures (quickCaptureEditor.js)
 const { pixelRegion, markedImage, stackLayout, composeStack, MAX_SHOTS } = require('./quickCaptureEditor.js')
@@ -14,6 +17,80 @@ const CHIP_HIDE_MS = 150
 const POINTER_HIDE_MS = 50
 const CHIP_SIZE = { width: 440, height: 48 }
 const TOO_BIG_TO_STACK = '캡처가 너무 커서 한 장으로 합쳐 복사할 수 없습니다. 바로작업으로 보내거나 캡처 수를 줄여 주세요.'
+
+// The quick work picker's favorite projects and the last place a capture went (2026-11-29 user request)
+const MAX_FAVORITES = 50
+const MAX_FOLDER = 4096
+const folderKey = folder => path.normalize(folder).toLowerCase()
+const validFolder = folder => typeof folder === 'string' && folder.length <= MAX_FOLDER && isLocalFilePath(folder) && path.isAbsolute(folder)
+const isFolder = folder => {
+  try { return fs.statSync(folder).isDirectory() } catch { return false }
+}
+
+function cleanTargetPrefs(raw) {
+  const favorites = []
+  const seen = new Set()
+  for (const folder of Array.isArray(raw?.favorites) ? raw.favorites : []) {
+    if (!validFolder(folder) || seen.has(folderKey(folder))) continue
+    seen.add(folderKey(folder))
+    favorites.push(folder)
+    if (favorites.length >= MAX_FAVORITES) break
+  }
+  const recent = raw?.recent
+  const agentId = typeof recent?.agentId === 'string' && /^[\w.-]{1,80}$/.test(recent.agentId) ? recent.agentId : null
+  return { favorites, recent: validFolder(recent?.folder) ? { folder: recent.folder, agentId } : null }
+}
+
+/**
+ * The picker's saved choices in a small JSON file of the user data folder. The page has no storage of its own
+ * (a data: page), so main keeps them and checks every folder the page names against the projects it was given.
+ */
+function createCaptureTargets(file, { exists = isFolder } = {}) {
+  let prefs = null
+  const read = () => {
+    if (!prefs) {
+      try { prefs = cleanTargetPrefs(JSON.parse(fs.readFileSync(file, 'utf8'))) } catch { prefs = cleanTargetPrefs(null) }
+    }
+    return prefs
+  }
+  const write = next => {
+    prefs = cleanTargetPrefs(next)
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const temp = file + '.tmp'
+      fs.writeFileSync(temp, JSON.stringify(prefs))
+      fs.renameSync(temp, file)
+    } catch {
+      // Kept for this run; the next start reads the last file written
+    }
+  }
+  const favoriteKeys = () => new Set(read().favorites.map(folderKey))
+  return {
+    /**
+     * The projects with their favorite mark, and favorite folders with no agent open now (still on disk) so a new
+     * session can start there; the folder to choose first and the agent to send to again.
+     */
+    annotate(projects) {
+      const favorites = favoriteKeys()
+      const listed = new Set(projects.map(project => folderKey(project.folder)))
+      const extra = read().favorites.filter(folder => !listed.has(folderKey(folder)) && exists(folder))
+        .map(folder => ({ folder, name: projectName(folder), agents: [] }))
+      const all = [...projects, ...extra].map(project => ({ ...project, favorite: favorites.has(folderKey(project.folder)) }))
+      const recent = read().recent
+      const place = recent && all.find(project => folderKey(project.folder) === folderKey(recent.folder))
+      const agent = place && recent.agentId ? place.agents.find(item => item.id === recent.agentId) : null
+      return { projects: all, recent: place ? { folder: place.folder, agentId: agent?.id ?? null } : null }
+    },
+    favorite(folder, on) {
+      const rest = read().favorites.filter(item => folderKey(item) !== folderKey(folder))
+      write({ ...read(), favorites: on ? [...rest, folder] : rest })
+    },
+    remember(folder, agentId) {
+      if (validFolder(folder)) write({ ...read(), recent: { folder, agentId: agentId ?? null } })
+    },
+    prefs: () => JSON.parse(JSON.stringify(read()))
+  }
+}
 
 /**
  * The marks the overlay drew on a capture. Main keeps them between captures only to give them back to the next
@@ -56,7 +133,7 @@ function resolveShots(list, earlierCount, imageSize) {
 function createQuickCapture({
   desktopCapturer, clipboard, ClipboardItem, BrowserWindow, getDisplay, isAvailable, nativeImage = null,
   listAgents = () => [], repoFolders = async () => [], storeAttachment, sendCapture, sendNewCapture, focusWindow = () => {},
-  onSent = () => {}, onError = () => {}, pausePointerEffects = () => null, appWindowRects = () => [],
+  onSent = () => {}, onError = () => {}, pausePointerEffects = () => null, appWindowRects = () => [], targets: captureTargets = null,
   delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 }) {
   let active = null
@@ -238,7 +315,10 @@ function createQuickCapture({
       win.focus()
       focusWindow(win)
       let projects = []
+      let recent = null
       let targets = new Map()
+      // The projects, the place to choose first and the agent to send to again, given to the picker
+      const offer = (error, agentId) => action(`window.chooseCaptureTarget(${JSON.stringify(projects)}, ${JSON.stringify(error ?? '')}, ${JSON.stringify(agentId ?? null)}, ${JSON.stringify(recent)})`)
       // The stored files of the images last sent: a retry reuses them unless the marks changed meanwhile
       let stored = null
       while (available()) {
@@ -253,8 +333,19 @@ function createQuickCapture({
         if (capture.action === 'targets') {
           projects = await wait(captureProjects(listAgents(), repoFolders))
           if (!available()) return false
+          if (captureTargets) ({ projects, recent } = captureTargets.annotate(projects))
           targets = new Map(projects.flatMap(project => project.agents.map(agent => [agent.id, agent])))
-          next = action(`window.chooseCaptureTarget(${JSON.stringify(projects)})`)
+          next = offer()
+          continue
+        }
+        // A star in the picker: only a listed project, and the page goes on waiting where it was
+        if (capture.action === 'favorite') {
+          const project = projects.find(item => item.folder === capture.folder)
+          if (project && typeof capture.on === 'boolean') {
+            project.favorite = capture.on
+            captureTargets?.favorite(project.folder, capture.on)
+          }
+          next = action('window.waitCaptureTarget()')
           continue
         }
         const shots = resolveShots(capture.shots, earlier.length, image.getSize())
@@ -317,6 +408,8 @@ function createQuickCapture({
               : sendCapture(agent, capture.comment, attachments, available, aboutApp))
             if (!available()) return false
             if (result.ok) {
+              const place = newSession ? folder : projects.find(item => item.agents.includes(agent))?.folder
+              if (place) captureTargets?.remember(place, newSession ? result.agentId : agent.id)
               if (newSession) onSent({ id: result.agentId }, true)
               else onSent(agent)
               outcome = 'done'
@@ -328,7 +421,7 @@ function createQuickCapture({
           }
         }
         if (!available()) return false
-        next = action(`window.chooseCaptureTarget(${JSON.stringify(projects)}, ${JSON.stringify(error)}, ${JSON.stringify(capture.agentId)})`)
+        next = offer(error, capture.agentId)
       }
       return false
     } catch (error) {
@@ -349,4 +442,4 @@ function createQuickCapture({
   return { start, cancel, cancelCapture, setTheme, pending: () => session?.captures.length ?? 0 }
 }
 
-module.exports = { createQuickCapture, pixelRegion, captureProjects, resolveShots, cleanMarks }
+module.exports = { createQuickCapture, createCaptureTargets, cleanTargetPrefs, pixelRegion, captureProjects, resolveShots, cleanMarks }

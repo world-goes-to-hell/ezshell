@@ -52,6 +52,20 @@ describe('links in an agent\'s answer', () => {
     expect(linkKeysIn('[plan](docs/plan.md) [r](D:/proj/README.md:9)', 'win32', 'D:\\proj')).toEqual(['d:\\proj\\docs\\plan.md', 'd:\\proj\\readme.md'])
   })
 
+  it('matches the exact destination of a bare address in formatted prose', () => {
+    const address = 'http://127.0.0.1:47294/ezshell/file-owners.html'
+    expect(linkKeysIn(`**${address}**\n\n(${address}?view=(all))`)).toEqual([address, `${address}?view=(all)`])
+  })
+
+  it('authorizes link destinations without counting URL examples, image sources or nested labels', () => {
+    const text = '`https://example.com/code`\n\n```sh\n[code](https://example.com/fenced)\n```\n\n'
+      + '![image](https://example.com/img) [https://example.com/label](https://example.com/destination)\n\n'
+      + '[`docs/inside.md`](docs/destination.md) and [reference][ref]\n\n[ref]: https://example.com/reference'
+    expect(linkKeysIn(text, 'win32', 'D:\\proj')).toEqual([
+      'https://example.com/destination', 'd:\\proj\\docs\\destination.md', 'https://example.com/reference'
+    ])
+  })
+
   it('finds a path written as inline code, as the chat draws it (2026-11-23 user report)', () => {
     const text = '파일 위치: `D:\\DEV\\work\\db\\rsrc-mng-role-existing-emp.sql`\n- `src/ipc/a.js:12` · `docs/plan/` · `../b.md`'
     expect(linkKeysIn(text, 'win32', 'D:\\proj')).toEqual([

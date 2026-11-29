@@ -975,14 +975,7 @@ export function SessionList({ tabsBySession, search = NO_SEARCH, onQuickConnect,
                 <RiFolderAddLine size={16} />
                 <span>하위 폴더 추가</span>
               </div>
-              <div className="context-menu-item" onClick={handleRenameFolder}>
-                <RiEditLine size={16} />
-                <span>이름 변경</span>
-              </div>
-              <div className="context-menu-item" onClick={handleChangeFolderColor}>
-                <RiPaletteLine size={16} />
-                <span>색상 변경</span>
-              </div>
+              <div className="context-menu-divider" role="separator" />
               <div className="context-menu-item" onClick={() => handleCopyShareText(false)}>
                 <RiShareLine size={16} />
                 <span>폴더 연결 정보 복사</span>
@@ -991,7 +984,16 @@ export function SessionList({ tabsBySession, search = NO_SEARCH, onQuickConnect,
                 <RiKey2Line size={16} />
                 <span>비밀번호 포함 복사…</span>
               </div>
-              <div className="context-menu-divider" />
+              <div className="context-menu-divider" role="separator" />
+              <div className="context-menu-item" onClick={handleRenameFolder}>
+                <RiEditLine size={16} />
+                <span>이름 변경</span>
+              </div>
+              <div className="context-menu-item" onClick={handleChangeFolderColor}>
+                <RiPaletteLine size={16} />
+                <span>색상 변경</span>
+              </div>
+              <div className="context-menu-divider" role="separator" />
               <div className="context-menu-item danger" onClick={handleDeleteFolder}>
                 <RiDeleteBinLine size={16} />
                 <span>삭제</span>
@@ -1000,6 +1002,22 @@ export function SessionList({ tabsBySession, search = NO_SEARCH, onQuickConnect,
           )}
           {contextMenu.type === 'session' && (
             <>
+              <MoveToFolderSubmenu
+                folders={folders}
+                currentFolderId={getCurrentSessionFolder()}
+                onMove={handleMoveToFolder}
+              />
+              {contextMenu.targetId && <LinkToProjectSubmenu sessionId={contextMenu.targetId} />}
+              <div className="context-menu-divider" role="separator" />
+              <div className="context-menu-item" onClick={() => handleCopyShareText(false)}>
+                <RiShareLine size={16} />
+                <span>연결 정보 복사</span>
+              </div>
+              <div className="context-menu-item" onClick={() => handleCopyShareText(true)}>
+                <RiKey2Line size={16} />
+                <span>비밀번호 포함 복사…</span>
+              </div>
+              <div className="context-menu-divider" role="separator" />
               <div className="context-menu-item" onClick={handleEditSession}>
                 <RiEditLine size={16} />
                 <span>수정</span>
@@ -1010,25 +1028,10 @@ export function SessionList({ tabsBySession, search = NO_SEARCH, onQuickConnect,
                   <span>복제</span>
                 </div>
               )}
-              <div className="context-menu-item" onClick={() => handleCopyShareText(false)}>
-                <RiShareLine size={16} />
-                <span>연결 정보 복사</span>
-              </div>
-              <div className="context-menu-item" onClick={() => handleCopyShareText(true)}>
-                <RiKey2Line size={16} />
-                <span>비밀번호 포함 복사…</span>
-              </div>
               <div className="context-menu-item" onClick={handleChangeSessionColor}>
                 <RiPaletteLine size={16} />
                 <span>색상 변경</span>
               </div>
-              <MoveToFolderSubmenu
-                folders={folders}
-                currentFolderId={getCurrentSessionFolder()}
-                onMove={handleMoveToFolder}
-              />
-              {contextMenu.targetId && <LinkToProjectSubmenu sessionId={contextMenu.targetId} />}
-              <div className="context-menu-divider" />
               <div
                 className="context-menu-item"
                 role="menuitemcheckbox"
@@ -1039,7 +1042,7 @@ export function SessionList({ tabsBySession, search = NO_SEARCH, onQuickConnect,
                 <span>MCP 접근 허용</span>
                 {isMcpAllowedForMenuTarget && <RiCheckLine size={16} className="context-menu-check" />}
               </div>
-              <div className="context-menu-divider" />
+              <div className="context-menu-divider" role="separator" />
               <div className="context-menu-item danger" onClick={handleDeleteSession}>
                 <RiDeleteBinLine size={16} />
                 <span>삭제</span>

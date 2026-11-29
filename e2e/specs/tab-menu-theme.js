@@ -35,6 +35,11 @@ const { check, finish } = createChecks()
       const [x, y] = await center("document.querySelector('.terminal-tab')")
       await click(x, y, 'right')
       await until("document.querySelector('.tab-context-menu') && getComputedStyle(document.querySelector('.tab-context-menu')).opacity === '1'")
+      check(`${id} ${surface} groups the local tab actions with closing last`, await js(`
+        [...document.querySelector('.tab-context-menu').children].filter(row => row.matches('.menu-item, .menu-separator'))
+          .map(row => row.matches('.menu-separator') ? '|' : row.textContent.trim()).join(',') ===
+          '가로 분할,세로 분할,다른 탭의 칸으로 병합,|,탭 이름 변경,|,탭 닫기,다른 탭 닫기,왼쪽 탭 닫기,오른쪽 탭 닫기'
+      `))
       const measured = await js(`(() => {
         const menu = document.querySelector('.tab-context-menu')
         const item = menu.querySelector('.menu-item')
@@ -69,7 +74,7 @@ const { check, finish } = createChecks()
         ? measured.opacity < 255 && measured.blur.includes('blur')
         : measured.opacity === 255 && measured.blur === 'none', JSON.stringify(measured))
       await shot(`tab-menu-${id}-${surface}`)
-      await js("document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))")
+      await press({ key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
       await until("!document.querySelector('.tab-context-menu')")
     }
   } finally {

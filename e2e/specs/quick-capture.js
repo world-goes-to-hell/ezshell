@@ -159,11 +159,10 @@ const { check, finish } = createChecks()
         contrast(input.outlineColor, panel.backgroundColor), contrast(work.backgroundColor, panel.backgroundColor))
     }
   })()`
-  const chooseProject = (overlay, folder) => overlay.js(`(() => {
-    const select = document.querySelector('#project')
-    select.value = ${JSON.stringify(folder)}
-    select.dispatchEvent(new Event('change'))
-  })()`)
+  // The picker's project list (2026-11-29: projects on the left, the chosen one's agents on the right)
+  const projectRow = folder => `[...document.querySelectorAll('.project-row')].find(row => row.dataset.folder === ${JSON.stringify(folder)})`
+  const chooseProject = (overlay, folder) => overlay.js(`${projectRow(folder)}?.querySelector('.project').click()`)
+  const projectNames = `[...document.querySelectorAll('.project-name')].map(name => name.textContent).join('|')`
   const openChat = async (project, agent) => {
     await main.send('Page.bringToFront')
     await pickTabGroup(main, project)
@@ -450,10 +449,42 @@ const { check, finish } = createChecks()
   await overlay.shot('quick-capture-toolbar')
   await overlay.shot('quick-capture-marks')
   await clickButton(overlay, '#work')
-  check('quick work lists two projects without submitting a capture', await overlay.until(`
-    Array.from(document.querySelector('#project').options).map(option => option.text).join('|') === ${JSON.stringify(`프로젝트를 선택하세요|${path.basename(profile)} / service|${path.basename(profile)} / tools`)} &&
-    !document.querySelector('.agent')
-  `) && !read('codex-1-chat-sent') && !read('claude-2-chat-sent'), await overlay.js(`Array.from(document.querySelector('#project').options).map(option => option.text).join('|') + ' agents=' + document.querySelectorAll('.agent').length`))
+  const serviceName = `${path.basename(profile)} / service`
+  const toolsName = `${path.basename(profile)} / tools`
+  check('quick work lists both projects and shows the first project agent without submitting a capture', await overlay.until(`
+    ${projectNames} === ${JSON.stringify(`${serviceName}|${toolsName}`)} &&
+    ${projectRow(service)}?.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
+    document.querySelectorAll('.agent').length === 1 && document.querySelector('.agent-title').textContent === 'codex-1' &&
+    document.activeElement === document.querySelector('#project-search') && document.querySelector('#recent').hidden
+  `) && !read('codex-1-chat-sent') && !read('claude-2-chat-sent'), await overlay.js(`${projectNames} + ' agents=' + document.querySelectorAll('.agent').length`))
+  await overlay.js(`(() => {
+    const search = document.querySelector('#project-search')
+    search.value = 'TOOLS'
+    search.dispatchEvent(new Event('input'))
+  })()`)
+  check('searching the projects keeps the matching one and shows its agents', await overlay.until(`
+    ${projectNames} === ${JSON.stringify(toolsName)} &&
+    document.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
+    document.querySelector('.agent-title')?.textContent.endsWith('claude-2')
+  `))
+  await overlay.js(`(() => {
+    const search = document.querySelector('#project-search')
+    search.value = 'no such project'
+    search.dispatchEvent(new Event('input'))
+  })()`)
+  check('a search with no match says so', await overlay.until(`
+    !document.querySelector('.project') && document.querySelector('#projects-empty').textContent === '찾는 프로젝트가 없습니다.'
+  `))
+  await overlay.js(`(() => {
+    const search = document.querySelector('#project-search')
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+  })()`)
+  await overlay.click(...await overlay.center(`${projectRow(tools)}.querySelector('.project-star')`))
+  check('a starred project moves to the top and main keeps it', await overlay.until(`
+    ${projectNames} === ${JSON.stringify(`${toolsName}|${serviceName}`)} &&
+    ${projectRow(tools)}.querySelector('.project-star').getAttribute('aria-pressed') === 'true'
+  `) && await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').favorites?.[0] === tools), read('quick-capture-targets.json'))
   await chooseProject(overlay, tools)
   const claudeTarget = `Claude Code · ${claudeRole} · claude-2`
   check('the chosen project shows its agent with the role in the title and accessible name', await overlay.until(`
@@ -578,6 +609,15 @@ const { check, finish } = createChecks()
   await second.shot('quick-capture-text-mosaic')
   await clickButton(second, '#work')
   await second.until('!document.querySelector("#picker").hidden')
+  check('the next quick work keeps the star and offers the agent last sent to', await second.until(`
+    ${projectNames} === ${JSON.stringify(`${toolsName}|${serviceName}`)} &&
+    ${projectRow(service)}.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
+    !document.querySelector('#recent').hidden && document.querySelector('#recent-target').textContent.endsWith('codex-1')
+  `))
+  await second.click(...await second.center(`${projectRow(tools)}.querySelector('.project-star')`))
+  check('the star comes off again', await second.until(`
+    ${projectNames} === ${JSON.stringify(`${serviceName}|${toolsName}`)}
+  `) && await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').favorites?.length === 0))
   await chooseProject(second, tools)
   await clickButton(second, '.agent')
   check('choosing Claude submits the capture through its composer', await waitFor(() => {
@@ -721,10 +761,10 @@ const { check, finish } = createChecks()
   const newCapture = await openCapture('새 세션에서 이 화면을 확인해 주세요.')
   await clickButton(newCapture, '#work')
   check('capture offers a new session even with no existing projects or agents', await newCapture.until(`
-    !document.querySelector('#picker').hidden && document.querySelector('#project-fields').hidden &&
-    document.querySelector('#new-capture-session summary').textContent === '새 세션에 요청'
+    !document.querySelector('#picker').hidden && !document.querySelector('.project') && !document.querySelector('#projects-empty').hidden &&
+    document.querySelector('#project-search').hidden && document.querySelector('.new-session-label').textContent === '새 세션' &&
+    document.activeElement === document.querySelector('.new-capture-providers [data-kind="claude"]')
   `))
-  await clickButton(newCapture, '#new-capture-session summary')
   check('capture offers both agents for a new session', await newCapture.js(`
     [...document.querySelectorAll('.new-capture-providers button')].map(button => button.dataset.kind).join(',') === 'claude,codex'
   `))
@@ -749,7 +789,7 @@ const { check, finish } = createChecks()
   fs.writeFileSync(file('test-agent-request-folder'), codexFolder)
   const codexCapture = await openCapture('Codex에서 이 캡처를 확인해 주세요.')
   await clickButton(codexCapture, '#work')
-  await clickButton(codexCapture, '#new-capture-session summary')
+  await codexCapture.until('!document.querySelector("#picker").hidden')
   await clickClosing(codexCapture, '.new-capture-providers [data-kind="codex"]')
   const codexAgent = `window.electronAPI.agentMessagesSnapshot().then(({ agents }) => agents.find(agent =>
     agent.kind === 'codex' && agent.mcpConnected && agent.cwd === ${JSON.stringify(codexFolder)}))`

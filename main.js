@@ -683,24 +683,26 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
     .filter(agent => agent.active && agent.kind !== 'antigravity' && localShells?.chatAgentId(agent.shellId) === agent.id)
     .map(({ id, shellId, kind, cwd, role, status }) => ({ id, shellId, kind, cwd, role, status })),
   repoFolders: localGit.repoFolders,
+  // The picker's favorite projects and the last place a capture went (2026-11-29 user request)
+  targets: require('./src/quickCapture.js').createCaptureTargets(path.join(userDataPath, 'quick-capture-targets.json')),
   storeAttachment: image => ({ preview: imagePreview(image), file: localTerminalClipboard.storeImage(image) }),
-  // A capture of ezShell itself carries a few lines of its state: versions, agents, recent errors
-  // (docs/plan/2026-11-28-diagnostics.md). The windows are measured before the capture overlay opens.
+  // A capture of ezShell itself keeps a few lines of its state (versions, agents, recent errors) in the log folder
+  // for a bug report (설정 > 진단 정보), not in the request: the chat does not need it (2026-11-28 user request).
+  // The windows are measured before the capture overlay opens.
   appWindowRects: () => BrowserWindow.getAllWindows().filter(win => !win.isDestroyed() && win.isVisible() && !win.isMinimized())
     .map(win => win.getBounds()),
   sendCapture: async (target, comment, attachments, available, aboutApp) => {
-    const state = aboutApp ? await captureState() : null;
-    const text = state ? [comment.trim() || '첨부한 화면을 확인해 주세요.', state].join('\n\n') : comment;
-    return agentChatIpc.sendCapture(target, text, attachments, available);
+    if (aboutApp) keepCaptureState();
+    return agentChatIpc.sendCapture(target, comment, attachments, available);
   },
   sendNewCapture: async (kind, folder, parent, current, comment, attachments, aboutApp) => {
-    const state = aboutApp ? await captureState() : null;
+    if (aboutApp) keepCaptureState();
     return openAgentRequest({
       kind, folder, parent, current,
       codexMode: 'bypass',
       request: () => ({
         text: ['캡처 화면에 대한 요청입니다.', comment.trim(), '첨부한 화면 파일을 열어 확인해 주세요.',
-          attachments().map(({ file }) => file).join('\n'), state].filter(Boolean).join('\n\n')
+          attachments().map(({ file }) => file).join('\n')].filter(Boolean).join('\n\n')
       })
     });
   },
@@ -1194,9 +1196,10 @@ const diagnostics = require('./src/ipc/diagnostics.js').createDiagnostics({
 });
 // The CLI versions take a few seconds the first time: ask early so a capture does not wait for them
 setTimeout(() => { void diagnostics.cliVersion('claude'); void diagnostics.cliVersion('codex'); }, 20_000).unref();
-// At most 1.5 seconds: a capture request goes out without the state rather than late
-function captureState() {
-  return Promise.race([diagnostics.summary().catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
+// A capture of ezShell itself: its state then goes to the log folder (diagnostics.recordCapture), the request does
+// not wait for it
+function keepCaptureState() {
+  void diagnostics.recordCapture().catch(() => {});
 }
 // Also while locked (a lock screen problem is reported too): the report then leaves the agents out
 const diagnosticsAllowed = event => fromMainWindow(event) && Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame;
@@ -1431,6 +1434,10 @@ const agentChats = require('./src/agentChat/chats.js').createAgentChats({
 const agentChatPins = require('./src/agentChat/pins.js').createPins({ createWindow: createPinnedReplyWindow, chats: agentChats });
 const agentChatIpc = require('./src/agentChat/ipc.js').registerAgentChatIpc({
   ipcMain, fromMainWindow, isLocked: () => isAppLocked, chats: agentChats, shells: () => localShells,
+  restartCodexSession: agentId => {
+    const hookId = agentMessages.hookSessionOf(agentId);
+    return hookId ? (codexUsageWatcher.fileOf(agentId, hookId) ? hookId : null) : codexUsageWatcher.verifiedSessionOf(agentId);
+  },
   clipboard: localTerminalClipboard,
   notifyCapture: capture => sendToLocalWindow('agent-chat-capture', capture),
   selectImages: () => selectAgentImages('채팅에 이미지 첨부'),

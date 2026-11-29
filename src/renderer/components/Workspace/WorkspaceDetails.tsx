@@ -5,7 +5,7 @@ import { RiArrowDownSLine, RiArrowRightSLine, RiFileLine, RiFileTextLine, RiFold
 import type { WorkspaceDirectoryEntry, WorkspaceDirectorySearchResult, WorkspaceGitDiff } from '../../types'
 import { toast } from '../../stores/toastStore'
 import { isMediaFile, isWorkspaceWebDocument, joinRelative, diffLineKind, revealStep, splitPath } from '../../lib/workspaceDetails'
-import { TerminalContextMenu } from '../Terminal/TerminalContextMenu'
+import { menuSections, TerminalContextMenu } from '../Terminal/TerminalContextMenu'
 import './WorkspaceDetails.css'
 
 const fileIcons = { directory: RiFolderLine, file: RiFileLine, link: RiLinksLine }
@@ -54,11 +54,12 @@ export function useWorkspaceFileMenu(root: string, relative: string, openFile: (
     }
   }
   const menu = position && (
-    <TerminalContextMenu key={`${position.x}:${position.y}`} position={position} groups={[]} onClose={() => setPosition(null)} top={[
+    <TerminalContextMenu key={`${position.x}:${position.y}`} position={position} groups={[]} onClose={() => setPosition(null)} top={menuSections([
       ...(canOpenInBrowser ? [{ label: '브라우저로 열기', icon: RiGlobalLine, onSelect: () => void openInBrowser() }] : []),
-      { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, disabled: !reveal, onSelect: () => void revealFile() },
       ...(openFile ? [{ label: 'ezShell로 열기', icon: RiFileTextLine, onSelect: openFile }] : [])
-    ]} />
+    ], [
+      { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, disabled: !reveal, onSelect: () => void revealFile() }
+    ])} />
   )
   return { openMenu, menu }
 }

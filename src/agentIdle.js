@@ -10,6 +10,7 @@
 // background command would die with it).
 
 const { execFile } = require('child_process')
+const { readFile } = require('node:fs/promises')
 
 const TICK_MS = 30 * 1000
 const MAX_MINUTES = 24 * 60
@@ -99,10 +100,11 @@ const KEPT = {
 function launchFlags(kind, commandLine) {
   const kept = KEPT[kind]
   if (!kept) return []
-  const all = words(commandLine)
+  const all = Array.isArray(commandLine) ? commandLine : words(commandLine)
   const out = []
   for (let index = 0; index < all.length; index++) {
     const word = all[index]
+    if (word === '--') break
     const [name, inline] = word.startsWith('--') && word.includes('=') ? [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)] : [word, undefined]
     if (kept.flags.includes(name) && inline === undefined) {
       if (!out.includes(name)) out.push(name)
@@ -145,6 +147,48 @@ function processCommandLine(pid, { platform = process.platform, run = execFile }
     : ['/bin/ps', ['-o', 'args=', '-p', String(pid)]]
   return new Promise(resolve => {
     run(file, args, { timeout: 5000, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout) => resolve(error ? '' : String(stdout).trim()))
+  })
+}
+
+/** The OS's argument boundaries, or null when only display text from ps is available. */
+async function processArguments(pid, { platform = process.platform, run = execFile } = {}) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  if (platform === 'linux') {
+    const raw = await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')
+    return raw.endsWith('\0') ? raw.slice(0, -1).split('\0').slice(1) : null
+  }
+  if (platform !== 'win32') return null
+  const file = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
+  const script = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$line = (Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine
+if (!$line) { exit 1 }
+Add-Type -Namespace EzShell -Name ProcessArguments -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+public static extern System.IntPtr CommandLineToArgvW(string line, out int count);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern System.IntPtr LocalFree(System.IntPtr address);
+'@
+$count = 0
+$vector = [EzShell.ProcessArguments]::CommandLineToArgvW($line, [ref]$count)
+if ($vector -eq [IntPtr]::Zero) { exit 1 }
+try {
+  $arguments = @(for ($i = 1; $i -lt $count; $i++) {
+    $part = [Runtime.InteropServices.Marshal]::ReadIntPtr($vector, $i * [IntPtr]::Size)
+    [Runtime.InteropServices.Marshal]::PtrToStringUni($part)
+  })
+  ConvertTo-Json -InputObject $arguments -Compress
+} finally { [void][EzShell.ProcessArguments]::LocalFree($vector) }
+`
+  return new Promise(resolve => {
+    run(file, ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 5000, windowsHide: true, maxBuffer: 64 * 1024 }, (error, stdout) => {
+      if (error) return resolve(null)
+      try {
+        const args = JSON.parse(String(stdout).trim())
+        resolve(Array.isArray(args) && args.every(value => typeof value === 'string') ? args : null)
+      } catch { resolve(null) }
+    })
   })
 }
 
@@ -224,4 +268,4 @@ function createAgentIdle({
   }
 }
 
-module.exports = { createAgentIdle, launchFlags, resumeCommand, runsCommand, descendants, trimWorkingSets, processCommandLine, processList, elapsedSeconds, words }
+module.exports = { createAgentIdle, launchFlags, resumeCommand, runsCommand, descendants, trimWorkingSets, processArguments, processCommandLine, processList, elapsedSeconds, words }

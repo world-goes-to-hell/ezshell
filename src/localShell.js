@@ -11,7 +11,7 @@ const { getProcessTree } = require('./ipc/agentProcessParents.js');
 const { createAgentHookState, exportAgentHookState, restoreAgentHookState, hookStatus, applyAgentHook, reconcileAgentHook,
   endAgentHookHandoff } = require('./ipc/agentHookState.js');
 const { POWERSHELL_CODEX_HOOK_ARGS, injectCodexHooks, quoteCodexHookArgs, codexProjectHooksPossible, observeCodexHookReview } = require('./ipc/codexHookLaunch.js');
-const { processCommandLine, processList, resumeCommand, words } = require('./agentIdle.js');
+const { descendants, launchFlags, processArguments, processCommandLine, processList, resumeCommand, words } = require('./agentIdle.js');
 const { antigravityBrainRoot, openAntigravityTranscript } = require('./agentChat/antigravitySessions.js');
 const { developmentAddress, stopDevelopmentProcess: stopDeveloperTree, waitDevelopmentPort: waitDeveloperPort } = require('./ipc/developmentProcess.js');
 const { createLogDecoder, windowsConsoleEncoding } = require('./ipc/developmentEncoding.js');
@@ -310,7 +310,7 @@ exit $?
 
 const CODEX_BYPASS = '--dangerously-bypass-approvals-and-sandbox';
 
-function shellArgs(shell, agent, platform, withMessaging, resume, codexHooks, restoring, claudeProfile, codexMode) {
+function shellArgs(shell, agent, platform, withMessaging, resume, codexHooks, restoring, claudeProfile, codexMode, restartFlags) {
   const resumed = resumeArgs(agent, resume);
   if (agent === undefined) {
     if (platform !== 'win32' || !/^(?:powershell|pwsh)(?:\.exe)?$/i.test(path.win32.basename(shell.file))) return shell.args;
@@ -336,7 +336,8 @@ else { Write-Host 'Antigravity CLI를 찾을 수 없습니다.' }
   // A shared Codex server starts MCP outside this terminal and may reuse another session's
   // configuration. Check for the flag so older versions can still start normally.
   const useLocalCodex = withMessaging && agent === 'codex';
-  const bypass = agent === 'codex' && codexMode === 'bypass' && !resume && !restoring;
+  const bypass = agent === 'codex' && codexMode === 'bypass' && (!resume || restartFlags) && !restoring;
+  const kept = restartFlags?.length ? ` ${restartFlags.join(' ')}` : '';
   if (platform !== 'win32') {
     const options = !withMessaging ? '' : agent === 'codex'
       ? codexConfig.map((value, index) => ` -c "${value}${index === 0 ? '$EZSHELL_CLI_EXE' : ''}"`).join('')
@@ -345,10 +346,10 @@ else { Write-Host 'Antigravity CLI를 찾을 수 없습니다.' }
     const noDaemon = useLocalCodex ? 'case "$help" in *--no-daemon*) set -- --no-daemon "$@" ;; esac; ' : '';
     const bypassFlag = String.raw`if printf "%s\n" "$help" | grep -Eq "^[[:space:]]*${CODEX_BYPASS}([=[:space:]]|$)"; then set -- ${CODEX_BYPASS} "$@"; fi; `;
     const launch = bypass
-      ? `exec /bin/sh -c 'help=$(codex --help 2>/dev/null); ${noDaemon}${bypassFlag}exec codex "$@"' ezshell-codex${options}${hooks}`
+      ? `exec /bin/sh -c 'help=$(codex --help 2>/dev/null); ${noDaemon}${bypassFlag}exec codex${resumed} "$@"' ezshell-codex${kept}${options}${hooks}`
       : useLocalCodex
-      ? `exec /bin/sh -c 'case "$(codex --help 2>/dev/null)" in *--no-daemon*) exec codex${resumed} --no-daemon "$@" ;; *) exec codex${resumed} "$@" ;; esac' ezshell-codex${options}${hooks}`
-      : `exec ${claudeProfile ? posixClaudeProfile : ''}${agent}${resumed}${options}`;
+      ? `exec /bin/sh -c 'case "$(codex --help 2>/dev/null)" in *--no-daemon*) exec codex${resumed} --no-daemon "$@" ;; *) exec codex${resumed} "$@" ;; esac' ezshell-codex${kept}${options}${hooks}`
+      : `exec ${claudeProfile ? posixClaudeProfile : ''}${agent}${resumed}${kept}${options}`;
     return [...shell.args, '-i', '-c', launch];
   }
   // Prefer installed .exe and .cmd launchers, including npm's launcher on PowerShell systems.
@@ -363,7 +364,7 @@ else { Write-Host 'Antigravity CLI를 찾을 수 없습니다.' }
     ? String.raw`if ($ezCodexHelp -match '^\s*${CODEX_BYPASS}(?:[=\s]|$)') { $ezShellArgs += '${CODEX_BYPASS}' }; `
     : '';
   const hooks = codexHooks ? `${POWERSHELL_CODEX_HOOK_ARGS}\n$ezShellArgs += @(Get-EzShellCodexHookArgs $cli ${restoring ? '$true' : '$false'}); ` : '';
-  const launch = `$cli = Get-Command ${agent}.exe,${agent}.cmd,${agent} -ErrorAction SilentlyContinue | Select-Object -First 1; if (!$cli) { Write-Host '${agent} CLI를 찾을 수 없습니다.'; exit 127 }; ${codexHelp}${localFlag}${bypassFlag}${hooks}& $cli${resumed}${useLocalCodex || bypass ? ' @ezShellArgs' : ''}${options}; exit $LASTEXITCODE`;
+  const launch = `$cli = Get-Command ${agent}.exe,${agent}.cmd,${agent} -ErrorAction SilentlyContinue | Select-Object -First 1; if (!$cli) { Write-Host '${agent} CLI를 찾을 수 없습니다.'; exit 127 }; ${codexHelp}${localFlag}${bypassFlag}${hooks}& $cli${resumed}${useLocalCodex || bypass ? ' @ezShellArgs' : ''}${kept}${options}; exit $LASTEXITCODE`;
   return [...shell.args, '-Command', (claudeProfile ? powershellClaudeProfile : '') + launch];
 }
 
@@ -677,6 +678,7 @@ function createLocalShells({
   spawn, send, agents, shell = defaultShell(), cwd = os.homedir(), env = process.env,
   platform = process.platform, processTree = () => getProcessTree(platform), processAlive = isProcessAlive,
   timedProcessTree = () => processList({ platform }), commandLine = pid => processCommandLine(pid, { platform }),
+  readArguments = pid => processArguments(pid, { platform }),
   readClaudeSessions, claudeProfileRoot = () => undefined, onInboxDraftBlocked, antigravityRoot = antigravityBrainRoot(),
   killTrees = pids => killProcessTreesSync(pids, platform),
   // The session host (src/sessionHost/client.js): shells opened there outlive an app restarting for an update
@@ -1203,8 +1205,8 @@ function createLocalShells({
       if (shells.get(id) !== entry || entry.exited || entry.sleeping || entry.pty.pid !== ptyPid || !processAlive(session.pid)) continue;
       const managedId = entry.registration?.env?.EZSHELL_AGENT_ID;
       if (managedId && entry.agent === 'claude') {
-        if (entry.managedClaudePid && entry.managedClaudePid !== session.pid) continue;
-        entry.managedClaudePid = session.pid;
+        if (entry.managedClaudeSession && entry.managedClaudeSession.pid !== session.pid) continue;
+        entry.managedClaudeSession = session;
         agents?.setVerifiedSession?.(managedId, session.sessionId);
         continue;
       }
@@ -1231,7 +1233,8 @@ function createLocalShells({
   }
 
   // Launch mode is supplied by the main process, outside the options received over local-shell-open.
-  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile } = {}, { codexMode } = {}) {
+  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile } = {},
+    { codexMode, restartFlags } = {}) {
     const previous = replacementFor === undefined ? undefined : shells.get(replacementFor);
     if (replacementFor !== undefined) {
       if (!previous || !resume) throw new Error('바꿀 셸을 찾지 못했습니다.');
@@ -1255,8 +1258,8 @@ function createLocalShells({
     const tabDirectory = directory !== undefined || claudeProfileId !== undefined ? workingDirectory : null;
     const id = `local:${nextId++}`;
     const automatic = restoring === true;
-    const codexHooks = agent === 'codex' && injectCodexHooks(agents?.codexHookMode?.(), automatic);
-    const args = shellArgs(shell, agent, platform, Boolean(agents), resume, codexHooks, automatic, Boolean(configDir), codexMode);
+    const codexHooks = agent === 'codex' && injectCodexHooks(agents?.codexHookMode?.(), automatic || Boolean(restartFlags));
+    const args = shellArgs(shell, agent, platform, Boolean(agents), resume, codexHooks, automatic, Boolean(configDir), codexMode, restartFlags);
     const columns = previous?.cols ?? size(cols, 80);
     const lines = previous?.rows ?? size(rows, 24);
     const shellEnv = localTerminalEnvironment(env, platform);
@@ -1272,7 +1275,7 @@ function createLocalShells({
     const registeredAgent = agent === 'antigravity' ? undefined : agent;
     const resumeId = resume && SESSION_ID.test(resume) ? resume.toLowerCase() : null;
     const registration = registeredAgent && agents?.register(registeredAgent, id, workingDirectory, shellEnv, resumeId,
-      ...(profileId ? [profileId] : []));
+      ...(restartFlags ? [profileId, { preparingRestart: true }] : profileId ? [profileId] : []));
     // The shell's own token authenticates status reports from a CLI started inside it.
     const shellUsageEnv = agents?.registerShell?.(id) ?? {};
     const openedAt = Date.now();
@@ -1308,7 +1311,7 @@ function createLocalShells({
       reportStatus: status => reportShellStatus(entry, registration?.setStatus, status),
       backlog: '', modes: {}, modeTail: '', exited: false, exitCode: null, titleStatus: 'unknown', reportedStatus: null, screenApproval: false, chatInterrupts: 0, oscTail: '',
       // Last sign of work (status, typing, a line sent to the agent) and the sleep it may be in (agentIdle.js)
-      activeAt: openedAt, openedAt, sleeping: null, resumeId, claudeProfileId: profileId
+      activeAt: openedAt, openedAt, sleeping: null, resumeId, claudeProfileId: profileId, codexMode
     };
     const nonce = shellUsageEnv.EZSHELL_CODEX_HOOK_NONCE;
     if (!agent && platform === 'win32' && nonce) {
@@ -1322,6 +1325,75 @@ function createLocalShells({
     shells.set(id, entry);
     listen(id, entry);
     return { id, name: shell.name, ...(tabDirectory && { cwd: tabDirectory }) };
+  }
+
+  function restartTarget(id, codexSessionOf) {
+    const entry = shells.get(id);
+    if (!hasAgent(entry) || entry.sleeping || !['claude', 'codex'].includes(entry.agent)) {
+      return { error: '실행 중인 Claude 또는 Codex 세션이 필요합니다.' };
+    }
+    const status = agentStatus(entry);
+    if (status !== 'idle') return { error: status === 'working' || status === 'blocked'
+      ? '작업이나 확인 요청을 마친 뒤 다시 시작할 수 있습니다.'
+      : '에이전트가 준비된 뒤 다시 시작할 수 있습니다.' };
+    const agentId = entryAgentId(entry);
+    const claude = entry.agent === 'claude' ? entry.externalAgent?.claudeSession ?? entry.managedClaudeSession : null;
+    const sessionId = entry.agent === 'codex' ? codexSessionOf(agentId)
+      : entry.hookState?.sessionId ?? claude?.sessionId ?? entry.resumeId;
+    if (!SESSION_ID.test(sessionId ?? '')) return { error: '대화 ID를 아직 확인하지 못했습니다.' };
+    const cwd = claude?.cwd ?? entry.launchDirectory;
+    if (!isLocalFilePath(cwd)) return { error: '이 PC의 대화 폴더를 확인할 수 없습니다.' };
+    return { entry, agentId, sessionId: sessionId.toLowerCase(), cwd };
+  }
+
+  async function restartAgent(id, codexSessionOf, canUse) {
+    const target = restartTarget(id, codexSessionOf);
+    if (target.error) throw new Error(target.error);
+    const { entry, agentId, sessionId, cwd } = target;
+    const kind = entry.agent;
+    const directPid = entry.externalAgent?.pid ?? entry.managedClaudeSession?.pid;
+    // Managed launches may exec the CLI or start it under the PTY's shell. Only read flags from
+    // the verified CLI or a matching executable under this PTY, never from the containing shell line.
+    const processes = !directPid && entry.pty.pid > 0 ? await readTimedProcesses().catch(() => null) : null;
+    const pid = directPid ?? (processes && descendants(processes, entry.pty.pid)
+      .find(child => processName(processes.get(child)?.name ?? '') === kind));
+    const argv = pid ? await readArguments(pid).catch(() => null) : null;
+    const flags = argv ? launchFlags(kind, argv) : [];
+    const checkOriginal = () => {
+      if (!canUse()) throw new Error('잠금 해제 후 본창에서 이용할 수 있습니다.');
+      const current = restartTarget(id, codexSessionOf);
+      if (current.error) throw new Error(current.error);
+      if (current.entry !== entry || current.agentId !== agentId || current.sessionId !== sessionId || current.cwd !== cwd) {
+        throw new Error('칸의 대화가 바뀌었습니다. 다시 시도해 주세요.');
+      }
+    };
+    checkOriginal();
+    const opened = open({ agent: kind, cwd, resume: sessionId, replacementFor: id,
+      claudeProfileId: entry.claudeProfileId }, { restartFlags: flags, codexMode: argv ? undefined : entry.codexMode });
+    const replacement = shells.get(opened.id);
+    try {
+      // A hosted PTY is only a proxy at first. Even after spawn the CLI may reject --resume and exit.
+      for (const until = Date.now() + 15_000; Date.now() < until; await delay(80)) {
+        checkOriginal();
+        if (shells.get(opened.id) !== replacement || replacement.exited) throw new Error('새 에이전트가 시작 중에 종료됐습니다.');
+        if (replacement.screenApproval || replacement.codexReview?.review) {
+          throw new Error('새 세션을 열려면 CLI의 시작 확인이 필요합니다.');
+        }
+        const reportedSession = replacement.hookState?.sessionId ?? replacement.managedClaudeSession?.sessionId;
+        if (reportedSession && reportedSession.toLowerCase() !== sessionId) throw new Error('새 에이전트가 다른 대화를 열었습니다.');
+        if (replacement.pty.pid > 0 && replacement.inbox?.composerState()) {
+          const restoreRoles = agents?.captureRoles?.(agentId);
+          replacement.registration?.completeRestart?.();
+          const newAgentId = entryAgentId(replacement);
+          if (newAgentId) restoreRoles?.(newAgentId);
+          return opened;
+        }
+      }
+      throw new Error('새 에이전트가 준비되지 않았습니다.');
+    } catch (error) {
+      close(opened.id);
+      throw error;
+    }
   }
 
   function listen(id, entry) {
@@ -2153,8 +2225,10 @@ function createLocalShells({
     },
     chatAgentId(id) {
       const entry = shells.get(id);
-      return hasAgent(entry) ? entry.externalAgent?.id ?? entry.registration?.env?.EZSHELL_AGENT_ID : null;
+      return hasAgent(entry) ? entryAgentId(entry) : null;
     },
+    restartAgentStatus: (id, codexSessionOf) => restartTarget(id, codexSessionOf).error ?? null,
+    restartAgent,
     claudeProfileOf: id => shells.get(id)?.claudeProfileId,
     claudeRootOf: id => claudeProfileRoot(shells.get(id)?.claudeProfileId),
     codexSpeedOf(id) {

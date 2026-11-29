@@ -8,33 +8,60 @@ export interface TerminalMenuItem {
   icon: IconType
   onSelect: () => void
   disabled?: boolean
+  dimmed?: boolean
+  title?: string
 }
 
-/** A divider between the categories of a submenu */
+/** A divider between groups of actions */
 export const MENU_SEPARATOR = 'separator' as const
+export type TerminalMenuAction = TerminalMenuItem | typeof MENU_SEPARATOR
 
 export interface TerminalMenuGroup {
   label: string
   icon: IconType
-  items: Array<TerminalMenuItem | typeof MENU_SEPARATOR>
+  items: TerminalMenuAction[]
+}
+
+export type TerminalMenuEntry = TerminalMenuAction | TerminalMenuGroup
+
+export function menuSections<T>(...sections: readonly (readonly T[])[]): Array<T | typeof MENU_SEPARATOR> {
+  const entries: Array<T | typeof MENU_SEPARATOR> = []
+  for (const section of sections) {
+    if (!section.length) continue
+    if (entries.length) entries.push(MENU_SEPARATOR)
+    entries.push(...section)
+  }
+  return entries
+}
+
+/** Keep only separators with an item on both sides, including inside submenus. */
+function menuRows<T extends TerminalMenuEntry>(items: readonly T[]): T[] {
+  const rows: T[] = []
+  for (const item of items) {
+    if (typeof item === 'object' && 'items' in item && !item.items.some(action => action !== MENU_SEPARATOR)) continue
+    if (item !== MENU_SEPARATOR || (rows.length && rows[rows.length - 1] !== MENU_SEPARATOR)) rows.push(item)
+  }
+  if (rows[rows.length - 1] === MENU_SEPARATOR) rows.pop()
+  return rows
 }
 
 interface TerminalContextMenuProps {
   position: { x: number; y: number }
   /** The file or folder the pointer is on: its name, what it is, and its actions, above everything else */
-  target?: { name: string; hint: string; items: TerminalMenuItem[] }
-  /** Shown directly in the menu, above the groups */
-  top: TerminalMenuItem[]
+  target?: { name: string; hint: string; items: TerminalMenuAction[] }
+  top: TerminalMenuEntry[]
   /** Each opens a submenu to the side */
-  groups: TerminalMenuGroup[]
+  groups?: TerminalMenuGroup[]
+  variant?: 'tab'
   onClose: () => void
 }
 
-function Item({ item }: { item: TerminalMenuItem }) {
+function Item({ item, tab }: { item: TerminalMenuItem; tab: boolean }) {
+  const content = <><item.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" /><span>{item.label}</span></>
   return (
-    <DropdownMenu.Item className="terminal-menu-item" disabled={item.disabled} onSelect={item.onSelect}>
-      <item.icon size={15} className="terminal-menu-icon" aria-hidden="true" />
-      <span>{item.label}</span>
+    <DropdownMenu.Item className={`terminal-menu-item${tab ? ' menu-item' : ''}${item.dimmed ? ' is-dimmed' : ''}`}
+      disabled={item.disabled} title={item.title} onSelect={item.onSelect} asChild={tab}>
+      {tab ? <button type="button">{content}</button> : content}
     </DropdownMenu.Item>
   )
 }
@@ -44,7 +71,11 @@ function Item({ item }: { item: TerminalMenuItem }) {
  * point there), so submenus, keyboard use and staying inside the window come from Radix.
  * Not modal: a right-click elsewhere in the terminal moves the menu instead of only closing it.
  */
-export function TerminalContextMenu({ position, target, top, groups, onClose }: TerminalContextMenuProps) {
+export function TerminalContextMenu({ position, target, top, groups = [], variant, onClose }: TerminalContextMenuProps) {
+  const tab = variant === 'tab'
+  const contentClass = tab ? 'terminal-menu tab-context-menu' : 'terminal-menu'
+  const separatorClass = tab ? 'terminal-menu-separator menu-separator' : 'terminal-menu-separator'
+  const entries = menuRows(menuSections<TerminalMenuEntry>(target?.items ?? [], top, groups))
   return (
     <DropdownMenu.Root open modal={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
       <DropdownMenu.Trigger asChild>
@@ -52,7 +83,7 @@ export function TerminalContextMenu({ position, target, top, groups, onClose }: 
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          className="terminal-menu"
+          className={contentClass}
           side="bottom"
           align="start"
           sideOffset={0}
@@ -61,34 +92,30 @@ export function TerminalContextMenu({ position, target, top, groups, onClose }: 
           onCloseAutoFocus={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         >
-          {target && (
-            <>
-              <DropdownMenu.Label className="terminal-menu-target" title={target.name}>
-                <span className="terminal-menu-target-name">{target.name}</span>
-                <span className="terminal-menu-target-hint">{target.hint}</span>
-              </DropdownMenu.Label>
-              {target.items.map(item => <Item key={item.label} item={item} />)}
-              <DropdownMenu.Separator className="terminal-menu-separator" />
-            </>
-          )}
-          {top.map(item => <Item key={item.label} item={item} />)}
-          {top.length > 0 && groups.length > 0 && <DropdownMenu.Separator className="terminal-menu-separator" />}
-          {groups.map(group => (
-            <DropdownMenu.Sub key={group.label}>
-              <DropdownMenu.SubTrigger className="terminal-menu-item">
-                <group.icon size={15} className="terminal-menu-icon" aria-hidden="true" />
-                <span>{group.label}</span>
-                <RiArrowRightSLine size={15} className="terminal-menu-more" aria-hidden="true" />
-              </DropdownMenu.SubTrigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.SubContent className="terminal-menu" sideOffset={4} collisionPadding={8}>
-                  {group.items.map((item, index) => item === MENU_SEPARATOR
-                    ? <DropdownMenu.Separator key={`separator-${index}`} className="terminal-menu-separator" />
-                    : <Item key={`${index}:${item.label}`} item={item} />)}
-                </DropdownMenu.SubContent>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Sub>
-          ))}
+          {target && <DropdownMenu.Label className="terminal-menu-target" title={target.name}>
+            <span className="terminal-menu-target-name">{target.name}</span>
+            <span className="terminal-menu-target-hint">{target.hint}</span>
+          </DropdownMenu.Label>}
+          {entries.map((entry, index) => {
+            if (entry === MENU_SEPARATOR) return <DropdownMenu.Separator key={index} className={separatorClass} />
+            if ('onSelect' in entry) return <Item key={`${index}:${entry.label}`} item={entry} tab={tab} />
+            return (
+              <DropdownMenu.Sub key={entry.label}>
+                <DropdownMenu.SubTrigger className={tab ? 'terminal-menu-item menu-item' : 'terminal-menu-item'}>
+                  <entry.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" />
+                  <span>{entry.label}</span>
+                  <RiArrowRightSLine size={15} className="terminal-menu-more" aria-hidden="true" />
+                </DropdownMenu.SubTrigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.SubContent className={contentClass} sideOffset={4} collisionPadding={8}>
+                    {menuRows(entry.items).map((item, index) => item === MENU_SEPARATOR
+                      ? <DropdownMenu.Separator key={index} className={separatorClass} />
+                      : <Item key={`${index}:${item.label}`} item={item} tab={tab} />)}
+                  </DropdownMenu.SubContent>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Sub>
+            )
+          })}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

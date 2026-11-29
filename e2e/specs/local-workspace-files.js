@@ -50,11 +50,12 @@ const { check, finish } = createChecks()
   const { js, until } = driver
   const setSearch = (label, query) => js(`(${SET})(document.querySelector('input[aria-label="${label}"]'), ${JSON.stringify(query)})`)
   const clearSearch = () => js(`document.querySelector('.workspace-search button')?.click()`)
-  const fileMenu = `Array.from(document.querySelectorAll('.terminal-menu-item'), item => item.textContent.trim()).join(',')`
+  const fileMenu = `Array.from(document.querySelectorAll('.terminal-menu > .terminal-menu-item, .terminal-menu > .terminal-menu-separator'),
+    item => item.classList.contains('terminal-menu-separator') ? '|' : item.textContent.trim()).join(',')`
   const rightClickFile = async (selector, web = false) => {
     await js(`(${selector}).scrollIntoView({ block: 'nearest' })`)
     await driver.click(...await driver.center(selector), 'right')
-    return until(`${fileMenu} === '${web ? '브라우저로 열기,' : ''}파일 탐색기로 열기,ezShell로 열기'`, 5000)
+    return until(`${fileMenu} === '${web ? '브라우저로 열기,' : ''}ezShell로 열기,|,파일 탐색기로 열기'`, 5000)
   }
   try {
     await unlock(driver)

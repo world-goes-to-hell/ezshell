@@ -21,6 +21,12 @@ const { check, finish } = createChecks()
       await js(`document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
       return null
     }
+    if (name === 'old.txt' && label === '미리보기') {
+      const groups = await js(`[...document.querySelectorAll('.sftp-context-menu .context-menu-label, .sftp-context-menu [role="separator"]')]
+        .map(row => row.matches('[role="separator"]') ? '|' : row.textContent.trim()).join(',')`)
+      check('remote file menu groups open, transfer, edit and delete actions',
+        groups === '미리보기,실시간 보기,|,다운로드,|,편집,이름 바꾸기,새 폴더,|,삭제', groups)
+    }
     await js(`${item}.click()`)
     const target = await findPage((t) => t.url.includes('remoteFileMode') && !known.has(t.id), 15000)
     return target ? connect((t) => t.id === target.id) : null
