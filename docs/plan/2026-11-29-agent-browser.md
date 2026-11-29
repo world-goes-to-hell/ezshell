@@ -6,15 +6,16 @@
 ## 속도 원칙 (2026-11-29 사용자: 기존 브라우저 MCP 는 느렸고, Aside 브라우저의 MCP 가 빠르고 정확했다)
 느린 이유의 대부분은 동작마다 모델이 한 번씩 응답하는 왕복과, 매번 돌려주는 큰 페이지 결과다. Aside(`aside guide repl`)를 본떠:
 1. **한 번에 여러 동작**: `browser_do` 의 단계 목록으로 입력·클릭·기다리기·읽기를 한 호출에 묶는다 (Aside 는 Playwright 스크립트를 한 번에 보냄. 우리는 main 에서 남의 스크립트를 돌리지 않으려고 정해진 단계 목록으로 같은 효과를 낸다).
-2. **짧은 읽기 + 바뀐 것만**: 접근성 트리를 줄인 글(역할·이름·ref `e12`), `interactive` 거르기, 화면 밖 요소 포함(스크롤 불필요). 동작 뒤에는 전체가 아니라 **diff** 를 돌려준다. 새 읽기마다 ref 를 새로 매긴다.
+2. **짧은 읽기 + 바뀐 것만**: 접근성 트리를 줄인 글(역할·이름·ref `e12`), `interactive` 거르기, 화면 밖 요소 포함(스크롤 불필요). 동작 뒤에는 **diff**를 돌려준다. 같은 문서에서 살아 있는 요소는 같은 ref를 쓴다.
 3. **저절로 기다림**: 열기·클릭·입력 뒤 로딩과 DOM 변화가 멎을 때까지만 기다린다(고정 sleep 없음).
 4. 캡처는 확인용 마지막 수단. ref 상자를 그린 캡처(`annotated`)를 둔다.
 
 ## 도구 (ezshell-cli-mcp, `src/ipc/agentMessageMcp.js` 에 더함)
 - `browser_open({ url })` → `{ tabId, groupId, primary, openedBy, snapshot }`: 페이지를 열고 기다린 뒤 짧은 읽기. http(s) 만.
 - `browser_tabs()` → 이 에이전트가 쓸 수 있는 탭 목록.
-- `browser_snapshot({ tabId, interactive?, ref?, selector? })` → `{ tree }`: 짧은 접근성 트리(제목·주소·iframe·화면 밖 포함, 길이 제한).
-- `browser_do({ tabId, steps: [...] })` → `{ done, failedAt?, error?, diff, tree? }`: 단계를 차례로 하고 실패하면 그 자리에서 멈춘다. 단계: `click {ref}`, `type {ref, text, submit?}`, `fill {ref, text}`, `select {ref, value}`, `press {key}`, `navigate {url | back | forward | reload}`, `wait {text | ref | gone | url, timeoutMs ≤ 30000}`, `snapshot {interactive?}`. 끝에 바뀐 것(diff)을 돌려주고, 마지막 단계가 snapshot 이면 트리도.
+- `browser_snapshot({ tabId, interactive?, ref?, selector?, scope?, offset? })` → `{ tree, nextRef?, nextOffset? }`: 짧은 접근성 트리(제목·주소·iframe·화면 밖 포함, 길이 제한).
+- `browser_do({ tabId, steps: [...] })` → `{ done, failedAt?, error?, diff, tree? }`: 입력·클릭·선택·이동·대기·검증을 차례로 하고 실패한 단계에서 멈춘다. 마지막 단계가 `snapshot`이거나 `expect`에서 실패했을 때 트리도 반환한다.
+- `browser_survey({ tabId, urls | links: { within, max } })` → `{ label, pages, failedAt?, error? }`: 같은 탭으로 최대 30페이지를 둘러보고 페이지마다 제목·최종 URL·제목 요소·상태 점검을 짧게 반환한다.
 - `browser_screenshot({ tabId, annotated? })` → 이미지(MCP image content, 크기 제한).
 - `browser_console({ tabId })` → 최근 콘솔 오류·경고와 실패한 요청.
 - 임의 스크립트 실행 도구는 두지 않는다 (사용자 로그인이 살아 있는 세션이라).
@@ -51,12 +52,22 @@
 
 - 일반 입력칸, 검색칸, 여러 줄 입력과 콤보 상자의 현재 값을 `value="…"`로 최대 160자까지 싣는다. 비밀번호와 접근성 보호 입력, 자동완성으로 지정된 카드번호·보안코드·일회용 코드 입력은 가린다. 민감 입력으로 확인한 요소는 같은 문서에서 유형이 바뀌어도 스냅샷·텍스트 대기·캡처에서 가린다. 캡처에서는 내장 프레임도 가린다. `selector`는 태그·ID·클래스·구조 결합자를 받는다.
 - 스냅샷의 120줄·12,000자 제한과 diff의 추가 60줄 제한에 걸리면 생략된 줄 수와 좁혀 읽는 방법을 표시한다. 페이지 주소가 바뀌거나 사라진 줄이 8줄을 넘으면 사라진 내용은 줄 수로 요약한다.
+- 긴 `StaticText`는 최대 2,000 UTF-16 단위까지 미리 보여 주고 남은 글자 수, 읽기 전용 `ref`, 이어 읽을 `offset`을 표시한다. `browser_snapshot({ tabId, ref, offset })`으로 최대 4,000 단위씩 읽는다. 이어지는 분량이 있으면 새 `nextRef`와 `nextOffset`을 반환한다.
+- `browser_snapshot({ tabId, scope: "dialog" })`은 주 문서에서 앞쪽의 열린 네이티브 대화 상자 또는 보이는 `dialog`·`alertdialog` 역할이나 `aria-modal="true"` 요소를 읽는다. `scope`, `ref`, `selector` 중 하나를 사용한다.
+- 네이티브 선택 상자의 `select`는 정확한 옵션 값, 화면에 보이는 이름, 공백을 정리한 이름 순으로 찾는다. 스냅샷의 네이티브 옵션 `ref`를 `click`해도 선택이 바뀌고 `input`과 `change`가 발생한다. 찾지 못하면 선택 가능한 이름을 최대 5개 안내한다. 민감 입력에는 이 안내를 제공하지 않는다.
 
 ### 사용자 도움 요청
 
 - `browser_ask_user`가 사용자에게 한 단계를 요청하면 브라우저 탭 머리에 **도움 요청**이 나타난다. 위쪽 작업 띠와 에이전트의 채팅·터미널 칸에는 에이전트, 작업, 막힌 단계, 요청, 요청 사이트를 표시한다. 긴 문구는 줄이고 툴팁에서 전문을 보여 준다. 브라우저의 현재 페이지가 요청한 페이지와 다르면 이를 띠에 표시한다.
 - 사용자는 대기 중인 페이지를 바로 조작할 수 있다. 에이전트 칸의 **브라우저 보기**는 요청한 페이지를 현재 화면에 표시한다. 추가 탭에서 도움을 요청하면 바깥 탭의 작업 띠에서도 요청한 페이지를 열 수 있다. 대기 중에는 경고색을 쓰고 조작 모션을 멈춘다.
 - `browser_ask_user({ tabId, task, blockedAt, request })`는 묶음을 일시 중지한 뒤 즉시 `{ waiting: true, message }`를 반환한다. 에이전트는 현재 턴을 끝낸다. **다 됐어요, 다시 맡기기** 또는 **작업 취소**를 선택하면 ezShell이 요청한 에이전트의 받은편지함에 결과를 넣고 기존 경로로 깨운다. 이어서 작업할 때는 새 스냅샷을 읽는다. 취소는 묶음의 조작 권한을 해제한다.
+
+## 속도 2단계
+
+- `click`, `type`, `fill`, `select`, `wait` 단계는 `ref` 대신 `locator: { role, name }`, `{ label }`, `{ text }`를 받는다. 입력에는 라벨을, 클릭에는 역할과 이름 또는 버튼에 보이는 글을 쓴다. 공백을 정리한 뒤 정확히 비교하고, `exact: false`이면 부분 일치로 비교한다. 여러 요소가 맞으면 후보의 역할과 이름을 최대 5개 표시한다. 순서가 필요한 경우 `nth: 1`부터 지정한다. 요소가 나타날 때까지 기본 5초, 최대 30초 기다린다.
+- `expect` 단계에 `text`, `role`과 `name`, 또는 `url`을 넣으면 페이지 상태를 확인한다. `not: true`는 조건이 사라질 때까지 기다린다. 텍스트와 URL 조건은 부분 일치다. 검증에 실패하면 뒤 단계를 멈추고 조작 가능한 요소의 스냅샷을 최대 24줄까지 반환한다.
+- `browser_survey`는 주소 목록을 받거나 `links: { within: "nav", max: 30 }`처럼 현재 페이지의 영역에서 보이는 링크를 모은다. 같은 탭에서 순서대로 이동하며 각 페이지와 리디렉션에 기존 사이트 허락을 적용한다. 허락을 거절하면 그 지점에서 멈추고 지금까지 확인한 결과를 반환한다. 제목·최종 공개 URL·리디렉션 출발지·제목 요소와 표 행·목록 항목·빈 목록·깨진 이미지·콘솔 오류 수를 반환한다. 로딩 상태와 읽을 수 있는 HTTP 상태도 표시한다. 사이트 전환이나 앱 잠금은 기존 중지 경로를 따른다.
+- 조작 요소가 같은 문서에 남아 있으면 범위를 달리 읽어도 같은 `ref`를 쓴다. 삭제되거나 문서가 바뀌면 이전 요소 참조는 사라진다. 텍스트 이어 읽기는 별도의 참조를 쓴다. 링크 행에는 같은 사이트면 경로, 다른 사이트면 origin과 경로를 표시한다. URL의 쿼리와 fragment는 결과에서 제외한다. 주소가 바뀌면 새 페이지의 행을 diff에 표시해 이전 페이지와 이름이 같은 요소도 확인할 수 있게 한다.
 
 ## 추가 탭 열
 

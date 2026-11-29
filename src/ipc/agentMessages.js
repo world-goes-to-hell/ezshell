@@ -596,7 +596,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       }
       case 'inspect-agent': return inspectAgent(request.id).state
       case 'browser-open': case 'browser-tabs': case 'browser-snapshot': case 'browser-do': case 'browser-screenshot': case 'browser-console':
-      case 'browser-ask-user': {
+      case 'browser-ask-user': case 'browser-survey': {
         const allowed = () => !isLocked() && agentOfToken(request.token) === from && Boolean(browserAgent(from)) && !socket.destroyed
         if (!browserAgentTool || !allowed()) throw new Error('연결된 에이전트만 브라우저 도구를 이용할 수 있습니다.')
         socket.setTimeout(105_000)

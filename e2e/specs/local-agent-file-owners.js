@@ -115,9 +115,18 @@ async function run() {
       ${row('shared.txt')}.querySelector('.workspace-git-owners').title.includes('claude-1') &&
       ${row('shared.txt')}.querySelector('.workspace-git-owners').title.includes('claude-2')
     `))
-    await shot('local-agent-file-owners')
-
     const pickButton = `document.querySelector('.workspace-commit-agents')`
+    const freezeButton = `document.querySelector('.workspace-freeze-open')`
+    check('the agent picker and freeze button sit next to each other above the message', await until(`(() => {
+      const pick = ${pickButton}?.getBoundingClientRect()
+      const freeze = ${freezeButton}?.getBoundingClientRect()
+      const message = document.querySelector('.workspace-commit-message')?.getBoundingClientRect()
+      if (!pick?.width || !freeze?.width || !message?.width) return false
+      const gap = freeze.left - pick.right
+      return Math.abs(pick.top - freeze.top) <= 1 && Math.abs(pick.left - message.left) <= 1 &&
+        gap >= 0 && gap <= 8 && message.top > freeze.bottom
+    })()`))
+    await shot('local-agent-file-owners')
     await click(...await center(pickButton))
     const agentItem = id => `[...document.querySelectorAll('.workspace-commit-agent')].find(item => item.textContent.startsWith(${JSON.stringify(id)}))`
     check('에이전트로 고르기 lists both agents with their files and overlaps', await until(`
@@ -134,7 +143,7 @@ async function run() {
 
     // Freezing (2026-11-28 user decision): nothing is blocked, the other agents of the repository are told to stop
     await mcp('claude-2', 'read_inbox')
-    await click(...await center(`document.querySelector('.workspace-freeze-open')`))
+    await click(...await center(freezeButton))
     await until(`!!document.querySelector('.workspace-freeze-form select')`)
     await js(`(() => {
       const select = document.querySelector('.workspace-freeze-form select')

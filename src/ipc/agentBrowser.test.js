@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createAgentBrowser, validRequest } from './agentBrowser.js'
 import { browserAgentUrl, publicBrowserUrl, createBrowserAgentAccess } from './agentBrowserAccess.js'
-import { agentTree, createAgentBrowserPage, fieldValues, imageLayout, LABEL, treeDiff } from './agentBrowserPage.js'
+import { agentTree, createAgentBrowserPage, fieldValues, imageLayout, LABEL, locateNodes, optionByName, treeDiff } from './agentBrowserPage.js'
 
 const origins = { local: 'http://localhost:1234', outside: 'https://example.com', redirect: 'https://example.org' }
 const dirs = []
@@ -34,6 +34,7 @@ function fixture() {
   const deliverHelp = vi.fn()
   const makePage = vi.fn(() => ({
     settle: vi.fn(), perform: vi.fn(), clear: vi.fn(), detach: vi.fn(),
+    locate: vi.fn(), matches: vi.fn(), survey: vi.fn(async check => { check(); return { title: 'Fixture', status: 200 } }),
     snapshot: vi.fn(async check => { check(); return { tree: LABEL, rows: [] } })
   }))
   const createTab = (workspace = false, current = origins.local) => {
@@ -283,6 +284,73 @@ describe('browser agent permissions', () => {
     expect(validRequest({ method: 'browser-do', tabId: 'tab-1', steps: [{ type: 'evaluate', script: '1+1' }] })).toBe(false)
     expect(validRequest({ method: 'browser-do', tabId: 'tab-1', steps: [{ type: 'navigate', back: true, url: origins.local }] })).toBe(false)
     expect(validRequest({ method: 'browser-snapshot', tabId: 'tab-1', ref: 'e1', selector: 'body' })).toBe(false)
+    const snapshot = { method: 'browser-snapshot', tabId: 'tab-1' }
+    expect(validRequest({ ...snapshot, scope: 'dialog' })).toBe(true)
+    expect(validRequest({ ...snapshot, scope: 'dialog', ref: 'e1' })).toBe(false)
+    expect(validRequest({ ...snapshot, scope: 'body' })).toBe(false)
+    expect(validRequest({ ...snapshot, offset: 2000 })).toBe(false)
+    expect(validRequest({ ...snapshot, ref: 'e1', offset: -1 })).toBe(false)
+    expect(validRequest({ ...snapshot, ref: 'e1', offset: 2000 })).toBe(true)
+    const batch = { method: 'browser-do', tabId: 'tab-1' }
+    const login = { role: 'button', name: 'Sign in' }
+    expect(validRequest({ ...batch, steps: [{ type: 'click', locator: login }, { type: 'expect', ...login }] })).toBe(true)
+    expect(validRequest({ ...batch, steps: [{ type: 'click', locator: login, ref: 'e1' }] })).toBe(false)
+    expect(validRequest({ ...batch, steps: [{ type: 'click', locator: { ...login, label: 'Unexpected' } }] })).toBe(false)
+    expect(validRequest({ ...batch, steps: [{ type: 'wait', locator: { ...login, nth: 0 } }] })).toBe(false)
+    expect(validRequest({ ...batch, steps: [{ type: 'expect', ...login, url: '/target' }] })).toBe(false)
+    const survey = { method: 'browser-survey', tabId: 'tab-1' }
+    expect(validRequest({ ...survey, links: { within: 'nav > .links', max: 30 } })).toBe(true)
+    expect(validRequest({ ...survey, links: { within: '[value=secret]', max: 30 } })).toBe(false)
+    expect(validRequest({ ...survey, urls: [origins.local], links: { within: 'nav', max: 30 } })).toBe(false)
+    expect(validRequest({ ...survey, urls: Array(31).fill(origins.local) })).toBe(false)
+  })
+
+  it('stops a survey at a denied origin, preserving existing summaries and the authorized page', async () => {
+    const { browser, tool, tabs, createTab } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const own = origins.local + '/own?secret=hidden#other'
+    const tour = tool('codex-1', { method: 'browser-survey', tabId, urls: [own, origins.outside, origins.local + '/never'] })
+    await vi.waitFor(() => expect(browser.access.permissions()).toHaveLength(1))
+    expect(browser.access.decide({ id: browser.access.permissions()[0].id, decision: 'deny' })).toBe(true)
+    const result = await tour
+    expect(result).toMatchObject({ failedAt: 1, pages: [{ url: origins.local + '/own', status: 200 }] })
+    expect(tabs.get(tabId).contents.loadURL.mock.calls).toEqual([[own]])
+  })
+
+  it('does not expose hidden URL parts through survey redirects or navigation diffs', async () => {
+    const { browser, tool, tabs, createTab, makePage } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const address = origins.local + '/path'
+    const contents = tabs.get(tabId).contents
+    contents.current = address + '?hidden=one'
+    contents.loadURL.mockImplementation(async () => { contents.current = address + '?hidden=two#fragment' })
+    const page = makePage.mock.results[0].value
+    page.snapshot.mockResolvedValue({ tree: LABEL, rows: [{ text: 'button "Visible"' }] })
+    await tool('codex-1', { method: 'browser-snapshot', tabId })
+    const result = await tool('codex-1', { method: 'browser-do', tabId, steps: [{ type: 'navigate', url: address }] })
+    expect(result.diff).toBe(LABEL)
+    const survey = await tool('codex-1', { method: 'browser-survey', tabId, urls: [address] })
+    expect(survey.pages).toEqual([{ url: address, title: 'Fixture', status: 200, consoleErrors: 0 }])
+  })
+
+  it('waits for an action locator and includes a short tree only when expect fails', async () => {
+    const { browser, createTab, makePage, tool } = fixture()
+    const tabId = createTab()
+    browser.assign(tabId, 'codex-1')
+    const page = makePage.mock.results[0].value
+    const target = { id: 42, role: 'button', name: 'Submit', contextId: 1 }
+    page.locate.mockResolvedValueOnce(null).mockResolvedValueOnce(target).mockResolvedValue(null)
+    const request = { method: 'browser-do', tabId, steps: [
+      { type: 'click', locator: { role: 'button', name: 'Submit' } },
+      { type: 'expect', role: 'heading', name: 'Received', timeoutMs: 1 },
+      { type: 'press', key: 'Enter' }
+    ] }
+    expect(await tool('codex-1', request)).toMatchObject({ done: 1, failedAt: 1, tree: LABEL })
+    expect(page.locate).toHaveBeenCalledTimes(3)
+    expect(page.perform).toHaveBeenCalledExactlyOnceWith(expect.any(Function), request.steps[0], target)
+    expect(page.snapshot).toHaveBeenCalledExactlyOnceWith(expect.any(Function), { interactive: true, maxRows: 24 })
   })
 })
 
@@ -412,6 +480,42 @@ describe('compact browser tree', () => {
     const before = [{ text: 'button "Login"', ref: 'e1' }, { text: 'StaticText "Waiting"' }]
     const after = [{ text: 'button "Login"', ref: 'e11' }, { text: 'StaticText "Done"' }]
     expect(treeDiff(before, after).split('\n')).toEqual([LABEL, '- StaticText "Waiting"', '+ StaticText "Done"'])
+    expect(treeDiff(before, after, true)).toContain('+ button "Login" [e11]')
+  })
+
+  it('resolves normalized labels and text but never names below protected or foreign AX nodes', () => {
+    const nodes = [node(1, 'RootWebArea', '', { childIds: ['2', '3', '4', '5'] }),
+      node(2, 'textbox', 'Project   title', { parentId: '1' }),
+      node(3, 'group', '', { parentId: '1', childIds: ['6'] }),
+      node(4, 'button', 'Save now', { parentId: '1', name: { value: 'Save now', sources: [{ type: 'contents', value: value('Save now') }] } }),
+      node(5, 'button', 'Save abroad', { parentId: '1', frameId: 'other' }),
+      node(6, 'button', 'Save privately', { parentId: '3' })]
+    const fields = new Map([[3, { masked: true }]])
+    expect(locateNodes(nodes, fields, 'main', { label: 'Project title' }, 'fill')).toMatchObject([{ id: 2 }])
+    expect(locateNodes(nodes, fields, 'main', { role: 'button', name: 'Save', exact: false }, 'click')).toMatchObject([{ id: 4 }])
+    expect(locateNodes(nodes, fields, 'main', { text: 'Save now' }, 'click')).toMatchObject([{ id: 4 }])
+    expect(locateNodes(nodes, fields, 'main', { label: 'Save now' }, 'click')).toEqual([])
+  })
+
+  it('shows a continuation before a surrogate pair and omits protected text entirely', () => {
+    const start = 'x'.repeat(1999)
+    const makeRef = vi.fn(() => 'e1')
+    const nodes = [node(1, 'RootWebArea', '', { childIds: ['2', '3'] }),
+      node(2, 'StaticText', start + '🙂\nend'), node(3, 'StaticText', 'private'.repeat(600))]
+    const rows = agentTree(nodes, { fields: new Map([[3, { concealed: true }]]) }, makeRef)
+    expect(rows[1]).toEqual({ text: `  StaticText "${start}" …(6자 더) (offset=1999)`, ref: 'e1' })
+    expect(makeRef).toHaveBeenCalledExactlyOnceWith(2, { nodeId: '2' })
+    expect(rows).toHaveLength(2)
+  })
+
+  it('prefers an exact option value, then a visible label and then a whitespace-normalized name', () => {
+    const a = { value: 'raw-a', label: 'Oldest first', text: 'First', visible: true }
+    const b = { value: 'Oldest first', label: 'Latest', text: '  Recently   updated  ', visible: true }
+    const c = { value: 'raw-c', label: 'Hidden', text: 'Invisible', visible: false }
+    expect(optionByName([a, b, c], 'Oldest first')).toBe(b)
+    expect(optionByName([a, b, c], 'Latest')).toBe(b)
+    expect(optionByName([a, b, c], ' Recently updated ')).toBe(b)
+    expect(optionByName([a, b, c], 'Hidden')).toBeUndefined()
   })
 
   it('reads regular input values and masks password, card and verification fields from the same document', () => {

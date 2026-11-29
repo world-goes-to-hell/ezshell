@@ -718,10 +718,20 @@
 }
 .workspace-git-owners + .workspace-git-lines { margin-inline-start: auto; }
 
-/* The commit box's "에이전트로 고르기" */
-.workspace-commit-agents {
+.workspace-change-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 8px 0;
+}
+
+.workspace-change-actions + .workspace-commit-box { margin-top: 6px; }
+
+.workspace-commit-agents,
+.workspace-freeze-open {
   display: inline-flex;
-  align-self: flex-start;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
@@ -731,32 +741,18 @@
   color: var(--text-secondary);
   font: inherit;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 .workspace-commit-agents:hover:not(:disabled),
-.workspace-commit-agents[data-state="open"] { background: var(--bg-modifier-hover); color: var(--text-primary); }
+.workspace-commit-agents[data-state="open"],
+.workspace-freeze-open:hover { background: var(--bg-modifier-hover); color: var(--text-primary); }
 .workspace-commit-agents:disabled { opacity: .6; cursor: default; }
 .workspace-commit-agent-menu { min-width: 220px; }
 .workspace-commit-agent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .workspace-commit-agent-count { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: 12px; color: var(--text-muted); font-size: 11px; }
 
-/* Freezing the repository (RepoFreeze): a button, its small form, and the band while frozen */
-.workspace-freeze-open {
-  display: inline-flex;
-  align-self: flex-end;
-  align-items: center;
-  gap: 4px;
-  margin: 6px 8px 0;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.workspace-freeze-open:hover { background: var(--bg-modifier-hover); color: var(--text-primary); }
+/* Freezing the repository (RepoFreeze): the form and the band while frozen */
 .workspace-freeze-form {
   display: grid;
   gap: 6px;

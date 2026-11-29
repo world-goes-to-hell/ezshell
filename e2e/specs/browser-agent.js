@@ -16,6 +16,7 @@ const tool = callAgentTool.bind(null, 'codex-1')
 async function serve(host) {
   const redirects = new Map()
   const documents = new Map()
+  const statuses = new Map()
   const visits = new Set()
   const server = http.createServer((request, response) => {
     visits.add(request.url)
@@ -25,7 +26,7 @@ async function serve(host) {
       response.end()
       return
     }
-    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.writeHead(statuses.get(request.url) ?? 200, { 'Content-Type': 'text/html; charset=utf-8' })
     response.end(documents.get(request.url) ?? `<!doctype html><html lang="ko"><meta charset="utf-8"><title>브라우저 에이전트 시험</title>
       <h1>시험 로그인</h1>
       <form id="login">
@@ -52,7 +53,7 @@ async function serve(host) {
     server.once('error', reject)
     server.listen(0, host, resolve)
   })
-  return { server, origin: `http://${host}:${server.address().port}`, redirects, documents, visits }
+  return { server, origin: `http://${host}:${server.address().port}`, redirects, documents, statuses, visits }
 }
 
 function elementRef(tree, role, label) {
@@ -60,6 +61,117 @@ function elementRef(tree, role, label) {
   const ref = line?.match(/\[(e\d+)\]/)?.[1]
   if (!ref) throw new Error(`Missing ${role} ${label} in the compact browser snapshot`)
   return ref
+}
+
+async function exerciseBrowserBatch(local, outside, main) {
+  const login = '/batch-sign-in'
+  const menu = '/batch-menu'
+  const form = '/batch-form'
+  const complete = '/batch-complete'
+  const tours = Array.from({ length: 8 }, (_, index) => '/batch-tour-' + (index + 1))
+  local.documents.set(login, `<!doctype html><meta charset="utf-8"><title>Batch login</title>
+    <form onsubmit="event.preventDefault();location.href='${menu}'"><label>User name <input required></label>
+      <label>Secret phrase <input required type="password"></label><button>Sign in</button></form>`)
+  local.documents.set(menu, `<!doctype html><meta charset="utf-8"><title>Batch menu</title>
+    <nav><a href="${form}">Open request form</a></nav>`)
+  local.documents.set(form, `<!doctype html><meta charset="utf-8"><title>Batch form</title>
+    <form onsubmit="event.preventDefault();location.href='${complete}'"><label>Note <textarea required></textarea></label>
+      <label>Priority <select><option value="">Pick</option><option value="soon">This week</option></select></label>
+      <button>Submit request</button></form>`)
+  local.documents.set(complete, `<!doctype html><meta charset="utf-8"><title>Batch complete</title>
+    <h1>Request received</h1><button id="stable-ref">Stay put</button>
+    <button>Repeated choice</button><button onclick="this.textContent='Second chosen'">Repeated choice</button>
+    <div id="protected-batch" autocomplete="one-time-code"><button>Private batch action</button></div>
+    <a href="${outside.origin}/public?secret=never-print#hidden">External resources</a>
+    <nav>${tours.map((route, index) => `<a href="${route}?query=fixture#anchor">Tour ${index + 1}</a>`).join('')}
+      <a href="#details">Page anchor</a><a href="${complete}?private=anchor#details">Explicit page anchor</a>
+      <a hidden href="/do-not-visit">Hidden link</a><div autocomplete="one-time-code"><a href="/sensitive-tour">Private link</a></div>
+    </nav>`)
+  for (const [index, route] of tours.entries()) {
+    local.documents.set(route + '?query=fixture', `<!doctype html><meta charset="utf-8"><title>Tour ${index + 1}</title>
+      <h1>Tour heading ${index + 1}</h1><button>Stay put</button><ul><li>One item</li></ul>
+      ${index === 1 ? '<img src="/batch-missing-image"><ul></ul><table><tr><td>Row</td></tr></table><p>Loading...</p><script>console.error("private console text")</script>' : ''}`)
+  }
+  local.statuses.set('/batch-missing-image', 404)
+  local.statuses.set('/batch-not-found', 404)
+  local.documents.set('/batch-not-found', '<!doctype html><title>Missing tour</title><h1>Missing</h1>')
+  local.redirects.set(tours[5] + '?query=fixture', '/batch-tour-redirected?private=secret')
+  local.documents.set('/batch-tour-redirected?private=secret', '<!doctype html><title>Redirected tour</title><h2>Destination</h2>')
+
+  const { tabId } = await tool('browser_open', { url: local.origin + login })
+  const run = steps => tool('browser_do', { tabId, steps })
+  try {
+    const began = performance.now()
+    const batch = await run([
+      { type: 'fill', locator: { label: 'User name' }, text: fixtureUser },
+      { type: 'fill', locator: { label: 'Secret phrase' }, text: fixturePassword },
+      { type: 'click', locator: { text: 'Sign in' } },
+      { type: 'expect', url: menu },
+      { type: 'click', locator: { role: 'link', name: 'Open request', exact: false } },
+      { type: 'wait', locator: { role: 'button', name: 'Submit request' } },
+      { type: 'type', locator: { label: 'Note' }, text: 'Batch test' },
+      { type: 'select', locator: { label: 'Priority' }, value: 'This week' },
+      { type: 'click', locator: { role: 'button', name: 'Submit request' } },
+      { type: 'expect', role: 'heading', name: 'Request received' },
+      { type: 'expect', text: 'Sign in', not: true }
+    ])
+    check('locator steps sign in, open the menu and submit a form without a preliminary read',
+      batch.done === 11 && !batch.tree && !JSON.stringify(batch).includes(fixturePassword),
+      `1 call, ${Math.round(performance.now() - began)} ms${batch.error ? ', ' + batch.error : ''}`)
+    const failed = await run([{ type: 'expect', text: 'Expected contents are absent', timeoutMs: 200 },
+      { type: 'click', locator: { role: 'button', name: 'Stay put' } }])
+    check('a failed expect stops subsequent steps and includes a redacted interactive snapshot',
+      failed.failedAt === 0 && failed.done === 0 && failed.tree?.includes('button "Stay put"') && !failed.tree.includes('Private batch action'))
+    const ambiguous = await run([{ type: 'click', locator: { role: 'button', name: 'Repeated choice' } }])
+    check('a non-unique locator reports public candidates without choosing one', ambiguous.failedAt === 0 &&
+      ambiguous.error?.includes('2개') && ambiguous.error.includes('button "Repeated choice"'))
+    const nth = await run([{ type: 'click', locator: { role: 'button', name: 'Repeated choice', nth: 2 } },
+      { type: 'expect', text: 'Second chosen' }])
+    check('a one-based nth locator can select the intended repeated control', nth.done === 2)
+
+    const initial = await tool('browser_snapshot', { tabId })
+    const stay = elementRef(initial.tree, 'button', 'Stay put')
+    check('link rows expose the path and optionally origin, without query or fragment',
+      initial.tree.includes('href="/batch-tour-1"') && initial.tree.includes(`href="${outside.origin}/public"`) &&
+      !/never-print|query=fixture|#anchor/.test(initial.tree))
+    await tool('browser_snapshot', { tabId, selector: 'nav', interactive: true })
+    const clicked = await run([{ type: 'click', ref: stay }])
+    const latest = await tool('browser_snapshot', { tabId })
+    check('a surviving node keeps its ref through scoped and full reads',
+      clicked.done === 1 && elementRef(latest.tree, 'button', 'Stay put') === stay)
+    const removed = await connect(target => target.url === local.origin + complete, { focus: false })
+    try {
+      await removed.js("document.querySelector('#protected-batch').append(document.querySelector('#stable-ref'))")
+      check('a live ref cannot act after the element moves under protection',
+        (await run([{ type: 'click', ref: stay }])).failedAt === 0)
+      await removed.js("document.querySelector('#stable-ref').remove()")
+    } finally { removed.close() }
+    await tool('browser_snapshot', { tabId })
+    check('a removed node invalidates its ref', (await run([{ type: 'click', ref: stay }])).failedAt === 0)
+
+    const tourStart = performance.now()
+    const toured = await tool('browser_survey', { tabId, links: { within: 'nav', max: 10 } })
+    const elapsed = Math.round(performance.now() - tourStart)
+    check('one survey call visits eight visible links and returns page-health summaries', toured.pages?.length === 8 &&
+      toured.pages[1].headings?.includes('Tour heading 2') && toured.pages[1].brokenImages === 1 && toured.pages[1].emptyLists === 1 &&
+      toured.pages[1].rows === 1 && toured.pages[1].loading && toured.pages[1].consoleErrors >= 1 &&
+      toured.pages[5].redirectedFrom === local.origin + tours[5] && toured.pages[5].url === local.origin + '/batch-tour-redirected' &&
+      !/query=fixture|private=secret|private console text/.test(JSON.stringify(toured)) &&
+      !local.visits.has('/do-not-visit') && !local.visits.has('/sensitive-tour') && !local.visits.has(complete + '?private=anchor'),
+      `1 call, ${elapsed} ms, ${Buffer.byteLength(JSON.stringify(toured))} UTF-8 bytes`)
+    const listed = await tool('browser_survey', { tabId, urls: [local.origin + '/batch-not-found', local.origin + tours[0] + '?query=fixture'] })
+    check('survey accepts an address list and records HTTP status for error pages',
+      listed.pages?.length === 2 && listed.pages[0].status === 404 && listed.pages[1].status === 200)
+    await tool('browser_snapshot', { tabId })
+    const navigated = await run([{ type: 'navigate', url: local.origin + tours[2] + '?query=fixture' }])
+    check('a navigation diff includes a control whose name also appeared on the preceding page',
+      /^\+\s+button "Stay put"/m.test(navigated.diff))
+  } finally {
+    await main.js(`window.electronAPI.browserReviewClose(${quote(tabId)})`)
+    if (!await main.until(`window.electronAPI.browserReviewState(${quote(tabId)}).then(state => !state?.group)`)) {
+      throw new Error('Browser batch fixture did not close')
+    }
+  }
 }
 
 async function captureLivePage(main, page, viewport, name = 'browser-agent-live-page') {
@@ -249,6 +361,92 @@ async function run() {
     await requireState(`${group}.then(group => !group)`)
     check('closing the app tab releases its hidden pages', (await tool('browser_tabs')).tabs.length === 0 &&
       (await otherTool('browser_tabs')).tabs.length === 0)
+
+    const payload = JSON.stringify({ entries: 'sample 🙂 '.repeat(800), end: 'last entry' })
+    const toolPageUrl = local.origin + '/browser-tool-readability'
+    local.documents.set('/browser-tool-readability', `<!doctype html><meta charset="utf-8"><title>Browser tools</title>
+      <pre id="payload">${payload}</pre>
+      <label>Sort <select id="sort"><option value="recent">Newest</option><option value="old-key">Oldest first</option></select></label>
+      <output>Selection pending</output>
+      <label>Security field <select autocomplete="one-time-code"><option value="secret-key">Private option name</option></select></label>
+      <div id="select-host"></div>
+      ${'<button>Background item</button>'.repeat(130)}
+      <div role="dialog" style="position:fixed;inset:60px;z-index:1;background:white"><button>Rear action</button></div>
+      <div aria-modal="true" style="position:fixed;inset:80px;z-index:2;background:white"><button>Front action</button></div>
+      <div role="alertdialog" hidden><button>Hidden action</button></div>
+      <dialog><button>Native action</button></dialog>
+      <script>
+        const sort = document.querySelector('#sort')
+        let inputs = 0, changes = 0
+        const report = () => { document.querySelector('output').textContent = 'Selection ' + sort.value + ' ' + inputs + '/' + changes }
+        sort.addEventListener('input', () => { inputs++; report() })
+        sort.addEventListener('change', () => { changes++; report() })
+        document.querySelector('#select-host').attachShadow({ mode: 'open' }).innerHTML =
+          '<label>Shadow sort <select><option value="shadow-key">Shadow option name</option></select></label>'
+      </script>`)
+    const { tabId: toolPageId } = await tool('browser_open', { url: toolPageUrl })
+    const scoped = options => tool('browser_snapshot', { tabId: toolPageId, ...options })
+    const act = steps => tool('browser_do', { tabId: toolPageId, steps })
+    const full = await scoped({})
+    const textPreview = full.tree.split('\n').find(line => line.includes('StaticText') && line.includes('offset='))
+    const cursor = textPreview?.match(/\(offset=(\d+)\) \[(e\d+)\]/)
+    const chunkText = line => JSON.parse(line.match(/StaticText ("(?:\\.|[^"\\])*")/)[1])
+    check('a long JSON row advertises continuation before the global tree limit', !!cursor && full.tree.includes('잘림'))
+    if (!cursor) throw new Error('Missing text continuation ref in the compact browser snapshot')
+    const readOnly = await act([{ type: 'click', ref: cursor[2] }])
+    check('a continuation ref cannot click page elements', readOnly.done === 0 && Boolean(readOnly.error))
+    let combined = chunkText(textPreview)
+    let next = { nextRef: cursor[2], nextOffset: Number(cursor[1]) }
+    for (let i = 0; next.nextRef && i < 4; i++) {
+      next = await scoped({ ref: next.nextRef, offset: next.nextOffset })
+      combined += chunkText(next.tree)
+    }
+    check('bounded continuation reconstructs the entire JSON, preserving Unicode', combined === payload && !next.nextRef)
+
+    const readSort = () => scoped({ selector: '#sort', interactive: true })
+    const select = elementRef((await readSort()).tree, 'combobox', 'Sort')
+    const choices = await act([{ type: 'select', ref: select, value: 'missing' }])
+    check('an unknown option suggests visible names without exposing raw keys', choices.done === 0 &&
+      choices.error?.includes('Oldest first') && !choices.error.includes('old-key'))
+    const byName = await act([{ type: 'select', ref: select, value: ' Oldest   first ' }])
+    check('select accepts a normalized visible label and fires input and change', byName.done === 1 && byName.diff.includes('Selection old-key 1/1'))
+    const newest = elementRef((await readSort()).tree, 'option', 'Newest')
+    const byClick = await act([{ type: 'click', ref: newest }])
+    check('clicking a native option ref chooses it and dispatches both events', byClick.done === 1 && byClick.diff.includes('Selection recent 2/2'))
+    const privateSelect = await scoped({ interactive: true })
+    const protectedRef = privateSelect.tree.split('\n').find(line => line.includes('combobox ••••'))?.match(/\[(e\d+)\]/)?.[1]
+    const privateChoice = await act([{ type: 'select', ref: protectedRef, value: 'Private option name' }])
+    check('protected select names are absent and cannot be guessed via select', !privateSelect.tree.includes('Private option name') &&
+      privateChoice.done === 0 && !privateChoice.error?.includes('Private option name'))
+    const dialog = await scoped({ scope: 'dialog' })
+    check('dialog scope reads the front dialog behind a truncated main tree', dialog.tree.includes('Front action') &&
+      !/Rear action|Hidden action|Native action|Background item/.test(dialog.tree))
+    page = await connect(target => target.url === toolPageUrl, { focus: false })
+    await page.js("document.querySelector('dialog').showModal()")
+    const nativeDialog = await scoped({ scope: 'dialog' })
+    check('dialog scope prefers a native modal in the browser top layer', nativeDialog.tree.includes('Native action') &&
+      !/Rear action|Front action|Background item/.test(nativeDialog.tree))
+    await page.js("document.querySelector('dialog').close()")
+
+    const shadowRef = elementRef((await scoped({ interactive: true })).tree, 'combobox', 'Shadow sort')
+    await page.js("document.querySelector('#select-host').setAttribute('autocomplete', 'one-time-code')")
+    const newlyProtected = await act([{ type: 'select', ref: shadowRef, value: 'Shadow option name' }])
+    await page.js("document.querySelector('#select-host').removeAttribute('autocomplete')")
+    const stillProtected = await act([{ type: 'select', ref: shadowRef, value: 'missing' }])
+    check('select preserves protection across a shadow host even after its metadata changes',
+      newlyProtected.done === 0 && stillProtected.done === 0 && !stillProtected.error?.includes('Shadow option name'))
+
+    const staleText = (await scoped({ selector: '#payload' })).tree.match(/\(offset=(\d+)\) \[(e\d+)\]/)
+    await page.js("document.querySelector('#payload').setAttribute('autocomplete', 'one-time-code')")
+    const deniedText = await tool('browser_snapshot', { tabId: toolPageId, ref: staleText[2], offset: Number(staleText[1]) }, true)
+    check('a text cursor stops reading after its source moves under protection', Boolean(deniedText.error) &&
+      !deniedText.error.includes('sample'))
+    page.close()
+    page = undefined
+    await js(`window.electronAPI.browserReviewClose(${quote(toolPageId)})`)
+    await requireState(`window.electronAPI.browserReviewState(${quote(toolPageId)}).then(state => !state?.group)`)
+
+    await exerciseBrowserBatch(local, outside, main)
 
     const loginUrl = local.origin + '/login'
     const opened = await tool('browser_open', { url: loginUrl })

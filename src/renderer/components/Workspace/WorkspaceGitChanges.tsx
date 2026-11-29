@@ -13,7 +13,7 @@ import { checkState, isSelectable, selectablePaths, toggleOne, togglePaths, type
 import { gitCommitFilesKey, gitStatusKey } from '../../lib/gitReadCache'
 import { draftOf, useGitCommitStore } from '../../stores/gitCommitStore'
 import { GitDiffBlock, openWorkspaceFile, useWorkspaceFileMenu } from './WorkspaceDetails'
-import { GitCommitBox } from './GitCommitBox'
+import { GitCommitAgentPicker, GitCommitBox } from './GitCommitBox'
 import { loadGitStatus } from '../../lib/workspaceGitReads'
 import { useCachedGitRead } from './useCachedGitRead'
 
@@ -231,9 +231,10 @@ export function ChangeList({ folder, revision, label, onCommitted }: { folder: s
   }
   return (
     <div className="workspace-changes" data-refreshing={stale || undefined} aria-busy={stale || undefined}>
-      <RepoFreeze key={top} top={top} freeze={freeze} onChanged={reloadOwners} />
-      {count > 0 && <GitCommitBox top={top} paths={chosen} waiting={stale} onCommitted={onCommitted}
-        agents={agents} onPickAgent={paths => setSelected(top, new Set(paths))} />}
+      <RepoFreeze key={top} top={top} freeze={freeze} onChanged={reloadOwners}>
+        {agents.length > 0 && <GitCommitAgentPicker agents={agents} disabled={busy} onPick={paths => setSelected(top, new Set(paths))} />}
+      </RepoFreeze>
+      {count > 0 && <GitCommitBox top={top} paths={chosen} waiting={stale} onCommitted={onCommitted} />}
       <section className="workspace-uncommitted" data-empty={count === 0 || undefined} aria-label="커밋하지 않은 변경">
         <div className="workspace-uncommitted-head">
           {count > 0 && <CheckBox state={checkState(selectable, selected)} disabled={busy || selectable.length === 0}

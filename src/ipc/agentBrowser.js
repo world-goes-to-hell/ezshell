@@ -1,10 +1,11 @@
 const { setTimeout: delay } = require('node:timers/promises')
 const { randomUUID } = require('node:crypto')
 const { browserAgentUrl, publicBrowserUrl, createBrowserAgentAccess } = require('./agentBrowserAccess.js')
-const { createAgentBrowserPage, treeDiff, LABEL, KEYS, BrowserAgentError } = require('./agentBrowserPage.js')
+const { createAgentBrowserPage, treeDiff, LABEL, KEYS, STRUCTURAL_SELECTOR, BrowserAgentError } = require('./agentBrowserPage.js')
 
 const TIMEOUT = 100_000
 const MAX_STEPS = 24
+const MAX_SURVEY_PAGES = 30
 const MAX_TABS = 16
 const MAX_PER_AGENT = 6
 const MAX_TEXT = 4000
@@ -18,20 +19,21 @@ const FAILURE = '페이지 조작에 실패했습니다. 브라우저 탭과 현
 const HELP_WAITING = '사용자 도움을 기다리고 있습니다. 다시 맡기면 받은편지함으로 알려 드립니다.'
 const HELP_FIELDS = { task: 240, blockedAt: 160, request: 600 }
 const STEP_LABELS = { click: '클릭', type: '입력', fill: '입력', select: '선택', press: '키 입력',
-  navigate: '페이지 이동', wait: '페이지 응답 대기', snapshot: '페이지 읽기' }
+  navigate: '페이지 이동', wait: '페이지 응답 대기', expect: '페이지 상태 검증', snapshot: '페이지 읽기' }
 const TOOL_LABELS = { 'browser-open': '페이지 열기', 'browser-snapshot': '페이지 읽기',
-  'browser-screenshot': '화면 캡처', 'browser-console': '콘솔 확인', 'browser-do': '페이지 상태 확인' }
+  'browser-screenshot': '화면 캡처', 'browser-console': '콘솔 확인', 'browser-do': '페이지 상태 확인', 'browser-survey': '페이지 둘러보기' }
 
 function stepLabel(step, rows) {
   if (step.type !== 'click') return STEP_LABELS[step.type]
   const row = rows.find(item => item.ref === step.ref)
   const match = row?.text.match(/^\s*(\S+)\s+("(?:\\.|[^"\\])*")/)
-  if (!match) return `클릭: ${step.ref}`
+  if (!match) return step.ref ? `클릭: ${step.ref}` : STEP_LABELS.click
   const name = JSON.parse(match[2]).slice(0, 80)
   return `클릭: ${name}${match[1] === 'button' ? ' 버튼' : ''}`
 }
 
 const error = message => { throw new BrowserAgentError(message) }
+const surveyAddress = value => value.length > 220 ? value.slice(0, 219) + '…' : value
 const string = (value, max, allowEmpty = false) => typeof value === 'string' && value.length <= max && (allowEmpty || value.length > 0)
 const helpText = value => value.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()
 const ref = value => string(value, 13) && REF.test(value)
@@ -42,18 +44,34 @@ const oneOf = (value, validators) => {
   const supplied = Object.keys(validators).filter(key => value[key] !== undefined)
   return supplied.length === 1 && validators[supplied[0]](value[supplied[0]])
 }
+const boundedInteger = (value, max) => Number.isInteger(value) && value >= 1 && value <= max
+const timeout = step => step.timeoutMs === undefined || boundedInteger(step.timeoutMs, 30_000)
+const query = value => string(value, 1000) && !!helpText(value)
+const locatorOptions = value => bool(value.exact) && (value.nth === undefined || boundedInteger(value.nth, 1000))
+const roleName = value => string(value.role, 40) && /^[a-zA-Z][a-zA-Z0-9]*$/.test(value.role) && query(value.name)
+const locator = value => object(value) && locatorOptions(value) &&
+  (value.role !== undefined || value.name !== undefined
+    ? roleName(value) && value.label === undefined && value.text === undefined
+    : oneOf(value, { label: query, text: query }))
+const element = step => oneOf(step, { ref, locator }) && timeout(step)
+
+function validExpect(step) {
+  if (!timeout(step) || !bool(step.not) || !locatorOptions(step)) return false
+  if (step.role !== undefined || step.name !== undefined) return roleName(step) && step.text === undefined && step.url === undefined
+  return step.nth === undefined && step.exact === undefined && oneOf(step, { text: query, url: query })
+}
 
 function validStep(step) {
   if (!object(step)) return false
   switch (step.type) {
-    case 'click': return ref(step.ref)
-    case 'type': return ref(step.ref) && string(step.text, MAX_TEXT) && bool(step.submit)
-    case 'fill': return ref(step.ref) && string(step.text, MAX_TEXT, true)
-    case 'select': return ref(step.ref) && string(step.value, MAX_TEXT, true)
+    case 'click': return element(step)
+    case 'type': return element(step) && string(step.text, MAX_TEXT) && bool(step.submit)
+    case 'fill': return element(step) && string(step.text, MAX_TEXT, true)
+    case 'select': return element(step) && string(step.value, MAX_TEXT, true)
     case 'press': return KEYS.has(step.key)
     case 'navigate': return oneOf(step, { url, back: value => value === true, forward: value => value === true, reload: value => value === true })
-    case 'wait': return (step.timeoutMs === undefined || (Number.isInteger(step.timeoutMs) && step.timeoutMs > 0 && step.timeoutMs <= 30_000))
-      && oneOf(step, { text: value => string(value, 1000), ref, gone: ref, url: value => string(value, 1000) })
+    case 'wait': return timeout(step) && oneOf(step, { text: query, ref, gone: ref, url: query, locator })
+    case 'expect': return validExpect(step)
     case 'snapshot': return bool(step.interactive)
     default: return false
   }
@@ -65,9 +83,16 @@ function validRequest(request) {
     case 'browser-tabs': return true
     case 'browser-snapshot': return string(request.tabId, 100) && bool(request.interactive)
       && (request.ref === undefined || ref(request.ref)) && (request.selector === undefined || string(request.selector, 500))
-      && !(request.ref && request.selector)
+      && (request.scope === undefined || request.scope === 'dialog')
+      && [request.ref, request.selector, request.scope].filter(value => value !== undefined).length <= 1
+      && (request.offset === undefined || (request.ref !== undefined && Number.isSafeInteger(request.offset) && request.offset >= 0))
     case 'browser-do': return string(request.tabId, 100)
       && Array.isArray(request.steps) && request.steps.length > 0 && request.steps.length <= MAX_STEPS && request.steps.every(validStep)
+    case 'browser-survey': return string(request.tabId, 100) && oneOf(request, {
+      urls: values => Array.isArray(values) && boundedInteger(values.length, MAX_SURVEY_PAGES) && values.every(url),
+      links: options => object(options) && string(options.within, 500) && STRUCTURAL_SELECTOR.test(options.within) &&
+        boundedInteger(options.max, MAX_SURVEY_PAGES)
+    })
     case 'browser-screenshot': return string(request.tabId, 100) && bool(request.annotated)
     case 'browser-console': return string(request.tabId, 100)
     case 'browser-ask-user': return string(request.tabId, 100) &&
@@ -317,6 +342,8 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
     const source = browserAgentUrl(sourceId)
     if (!source || source.origin !== browserAgentUrl(tab.contents.getURL())?.origin) return
     // Arbitrary page console text can contain user credentials without any recognizable prefix.
+    const survey = byContents.get(tab.contents.id)?.operation?.survey
+    if (survey && level === 'error') survey.consoleErrors++
     record(tab, source, { level, ...(Number.isSafeInteger(lineNumber) && lineNumber > 0 ? { lineNumber } : {}) })
   }
 
@@ -355,11 +382,11 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       if (!ok || !access.permits(dest, control.once)) error(DENIED)
     }
     const read = async options => {
-      const result = await control.page.snapshot(check, options)
+      const { rows, ...snapshot } = await control.page.snapshot(check, options)
       check()
-      control.rows = result.rows
-      control.rowsUrl = control.contents.getURL()
-      return result.tree
+      control.rows = rows
+      control.rowsUrl = publicBrowserUrl(control.contents.getURL())
+      return snapshot
     }
     const settle = () => control.page.settle(check, signal, () => control.pendingNavigation > 0, viewport)
     const navigate = async step => {
@@ -396,14 +423,46 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       check()
       await settle()
     }
-    const wait = async step => {
+    const poll = async (step, test) => {
       const until = Date.now() + (step.timeoutMs ?? 5000)
       do {
         check()
-        if (await control.page.matches(check, step)) return
+        const result = await test()
+        if (result) return result
+        if (Date.now() >= until) break
         await delay(Math.min(80, Math.max(0, until - Date.now())), undefined, { signal })
       } while (Date.now() < until)
-      error('기다리던 페이지 상태가 시간 안에 나타나지 않았습니다.')
+      return null
+    }
+    const wait = async step => {
+      const target = step.role ? step : step.locator
+      const matches = async () => target ? Boolean(await control.page.locate(check, target)) : control.page.matches(check, step)
+      const passed = await poll(step, async () => await matches() !== (step.not === true))
+      if (!passed) error(step.type === 'expect' ? '페이지 상태가 예상과 다릅니다.' : '기다리던 페이지 상태가 시간 안에 나타나지 않았습니다.')
+    }
+    const survey = async () => {
+      if (request.links) await settle()
+      const addresses = request.urls ?? await control.page.survey(check, request.links.within, request.links.max)
+      const pages = []
+      for (const [index, address] of addresses.entries()) {
+        operation.step = `페이지 둘러보기 (${index + 1}/${addresses.length})`
+        operation.survey = { consoleErrors: 0 }
+        control.tab.publish()
+        const requested = publicBrowserUrl(address)
+        try {
+          await navigate({ url: address })
+          const summary = await control.page.survey(check, null, 0)
+          const current = publicBrowserUrl(control.contents.getURL())
+          pages.push({ url: surveyAddress(current), ...(current !== requested ? { redirectedFrom: surveyAddress(requested) } : {}),
+            ...summary, consoleErrors: operation.survey.consoleErrors })
+        } catch (cause) {
+          if (!valid()) throw cause
+          const message = safeError(cause, operation)
+          if (message === DENIED) return { label: LABEL, pages, failedAt: index, error: message }
+          pages.push({ url: surveyAddress(requested), error: message })
+        }
+      }
+      return { label: LABEL, pages }
     }
 
     const stopOnCancel = () => {
@@ -418,10 +477,11 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       }
       if (startUrl) {
         await navigate({ url: startUrl.href })
-        return { tree: await read({ interactive: true }) }
+        return read({ interactive: true })
       }
       await allow(location(control))
-      if (request.method === 'browser-snapshot') { await settle(); return { tree: await read(request) } }
+      if (request.method === 'browser-snapshot') { await settle(); return read(request) }
+      if (request.method === 'browser-survey') return survey()
       if (request.method === 'browser-screenshot') {
         await settle()
         return await control.page.screenshot(check, request.annotated)
@@ -434,7 +494,7 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       }
 
       const before = control.rows
-      const beforeUrl = control.rowsUrl ?? control.contents.getURL()
+      const beforeUrl = control.rowsUrl ?? publicBrowserUrl(control.contents.getURL())
       const diff = () => treeDiff(before, control.rows, beforeUrl !== control.rowsUrl)
       let done = 0
       let tree
@@ -445,10 +505,12 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
           operation.step = stepLabel(step, control.rows)
           control.tab.publish()
           if (step.type === 'navigate') await navigate(step)
-          else if (step.type === 'wait') await wait(step)
-          else if (step.type === 'snapshot') tree = await read(step)
+          else if (step.type === 'wait' || step.type === 'expect') await wait(step)
+          else if (step.type === 'snapshot') tree = (await read(step)).tree
           else {
-            await control.page.perform(check, step)
+            const target = step.locator ? await poll(step, () => control.page.locate(check, step.locator, step.type)) : undefined
+            if (step.locator && !target) error('조건에 맞는 요소를 시간 안에 찾을 수 없습니다.')
+            await control.page.perform(check, step, target)
             await settle()
           }
           done++
@@ -462,11 +524,17 @@ function createAgentBrowser({ directory, isLocked, getAgent, getTab, createTab, 
       } catch (cause) {
         const message = safeError(cause, operation)
         let partialDiff = treeDiff([], [])
-        if (done && valid() && !operation.navigationError && canRead(control)) {
-          try { await read({}); partialDiff = diff() } catch {}
+        const failedExpect = request.steps[done]?.type === 'expect'
+        let failureTree
+        if ((done || failedExpect) && valid() && !operation.navigationError && canRead(control)) {
+          try {
+            const snapshot = await read(failedExpect ? { interactive: true, maxRows: 24 } : {})
+            partialDiff = diff()
+            if (failedExpect) failureTree = snapshot.tree
+          } catch {}
         }
         return { done, ...(done < request.steps.length ? { failedAt: done } : {}),
-          error: message, diff: partialDiff }
+          error: message, diff: partialDiff, ...(failureTree === undefined ? {} : { tree: failureTree }) }
       }
     }
     try {
