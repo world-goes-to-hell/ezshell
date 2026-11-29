@@ -485,6 +485,23 @@ const { check, finish } = createChecks()
     ${projectNames} === ${JSON.stringify(`${toolsName}|${serviceName}`)} &&
     ${projectRow(tools)}.querySelector('.project-star').getAttribute('aria-pressed') === 'true'
   `) && await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').favorites?.[0] === tools), read('quick-capture-targets.json'))
+  // 2026-11-29 user report: "PERSONAL / my-ssh-cli…" was cut in the 210px column
+  check('project names show in full, wrapping clear of the star', await overlay.js(`(() => {
+    const names = [...document.querySelectorAll('.project-row')].map(row => {
+      const name = row.querySelector('.project-name')
+      const keep = name.textContent
+      name.textContent = 'VERY-LONG-PARENT-FOLDER / very-long-project-folder-name'
+      const star = row.querySelector('.project-star').getBoundingClientRect()
+      const rects = [...name.getClientRects()]
+      const range = document.createRange()
+      range.selectNodeContents(name)
+      const ok = name.scrollWidth <= name.clientWidth && range.getClientRects().length > 1 &&
+        [...range.getClientRects()].every(line => line.right <= star.left || line.top >= star.bottom)
+      name.textContent = keep
+      return ok && rects.length > 0
+    })
+    return names.length > 0 && names.every(Boolean)
+  })()`))
   await chooseProject(overlay, tools)
   const claudeTarget = `Claude Code · ${claudeRole} · claude-2`
   check('the chosen project shows its agent with the role in the title and accessible name', await overlay.until(`

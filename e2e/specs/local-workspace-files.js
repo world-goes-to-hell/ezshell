@@ -55,7 +55,7 @@ const { check, finish } = createChecks()
   const rightClickFile = async (selector, web = false) => {
     await js(`(${selector}).scrollIntoView({ block: 'nearest' })`)
     await driver.click(...await driver.center(selector), 'right')
-    return until(`${fileMenu} === '${web ? '브라우저로 열기,' : ''}ezShell로 열기,|,파일 탐색기로 열기'`, 5000)
+    return until(`${fileMenu} === '${web ? '브라우저로 열기,' : ''}ezShell로 열기,|,파일 탐색기로 열기,경로 복사'`, 5000)
   }
   try {
     await unlock(driver)
@@ -70,18 +70,20 @@ const { check, finish } = createChecks()
     const row = name => `[...document.querySelectorAll('.workspace-tree-row')].find(r => r.textContent.trim() === ${JSON.stringify(name)})`
     check('the tree lists the folder and the file at the top', await until(`!!${row('src')} && !!${row('README.md')}`, 15000))
 
-    // A folder row only offers the file explorer (not picked: that would open a real Explorer window)
+    await js(`navigator.clipboard.writeText = async text => { window.copiedWorkspacePath = text }`)
+    const copiedPath = absolute => until(`window.copiedWorkspacePath === ${JSON.stringify(absolute)} && !document.querySelector('.terminal-menu')`)
     await driver.click(...await driver.center(row('src')), 'right')
-    check('a folder in the tree offers Open in File Explorer only', await until(`${fileMenu} === '파일 탐색기로 열기'`, 5000))
-    for (const type of ['rawKeyDown', 'keyUp']) {
-      await driver.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    }
-    await until(`!document.querySelector('.terminal-menu-item')`)
-    check('right-clicking a folder does not open it', await js(`${row('src')}.getAttribute('aria-expanded') === 'false'`))
+    check('a folder in the tree offers Open in File Explorer and Copy Path', await until(`${fileMenu} === '파일 탐색기로 열기,경로 복사'`, 5000))
+    await driver.pick('경로 복사')
+    check('copying a folder puts its absolute path on the clipboard without opening it', await copiedPath(path.join(repo, 'src')) &&
+      await js(`${row('src')}.getAttribute('aria-expanded') === 'false'`))
 
     await js(`${row('mockups')}.click()`)
     await until(`!!${row(htmlName)}`)
     check('an HTML file in the tree offers Open in Browser', await rightClickFile(row(htmlName), true))
+    await driver.shot('workspace-file-copy-path')
+    await driver.pick('경로 복사')
+    check('copying a nested file keeps its full path, spaces and Korean file name', await copiedPath(htmlFile))
     const fileSearch = `document.querySelector('input[aria-label="파일·폴더 검색"]')`
     await driver.click(...await driver.center(fileSearch))
     await driver.type('미리보기')

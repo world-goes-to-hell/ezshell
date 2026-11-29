@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffLineKind, isMediaFile, joinRelative, relativeInside, revealStep, splitPath } from './workspaceDetails'
+import { diffLineKind, isMediaFile, joinRelative, relativeInside, revealStep, splitPath, workspaceAbsolutePath } from './workspaceDetails'
 
 describe('workspace details', () => {
   it('opens images and PDFs in the preview, the rest in the editor', () => {
@@ -29,6 +29,13 @@ describe('workspace details', () => {
   it('joins relative paths with forward slashes', () => {
     expect(joinRelative('', 'src')).toBe('src')
     expect(joinRelative('src', 'a.ts')).toBe('src/a.ts')
+  })
+
+  it('makes a native absolute path for the clipboard, preserving spaces and file names', () => {
+    expect(workspaceAbsolutePath('D:/Dev/My Project/', 'docs/미리보기 #1.HTML')).toBe('D:\\Dev\\My Project\\docs\\미리보기 #1.HTML')
+    expect(workspaceAbsolutePath('D:\\', 'src')).toBe('D:\\src')
+    expect(workspaceAbsolutePath('/home/me/My Project/', 'docs/file.txt')).toBe('/home/me/My Project/docs/file.txt')
+    expect(workspaceAbsolutePath('/', 'tmp')).toBe('/tmp')
   })
 
   it('tells the kinds of diff lines apart', () => {

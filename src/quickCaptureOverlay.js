@@ -165,12 +165,14 @@ const page = `<!doctype html>
   #project-search::placeholder { color: var(--capture-muted); }
   #projects { display: grid; gap: 4px; max-height: 262px; overflow: auto; padding: 2px; }
   .project-row { position: relative; }
+  /* The name has the first line to itself and wraps instead of being cut (2026-11-29 user request); the count
+     goes beside the path, which may still be cut since the right column shows the chosen folder in full */
   .project { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; width: 100%; min-width: 0;
-    padding: 6px 30px 6px 8px; text-align: left; }
+    padding: 6px 8px; text-align: left; }
   .project[aria-pressed="true"] { border-color: var(--capture-accent); background: color-mix(in srgb, var(--capture-accent) 14%, var(--capture-background)); }
-  .project-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .project-count { color: var(--capture-muted); font-size: 12px; white-space: nowrap; }
-  .project-path { grid-column: 1 / -1; color: var(--capture-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .project-name { grid-column: 1 / -1; grid-row: 1; padding-right: 22px; font-weight: 600; overflow-wrap: anywhere; }
+  .project-count { grid-column: 2; grid-row: 2; color: var(--capture-muted); font-size: 12px; white-space: nowrap; }
+  .project-path { grid-column: 1; grid-row: 2; color: var(--capture-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #picker .project-star { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; min-width: 0; width: 22px; height: 22px;
     padding: 0; border-color: transparent; background: transparent; color: var(--capture-muted); }
   #picker .project-star:hover { border-color: var(--capture-border); }

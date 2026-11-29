@@ -1,11 +1,12 @@
 // The parts of the workspace panel that open things (docs/plan/2026-11-19-workspace-files-and-git-details.md):
 // the folder tree that expands in place and opens files in the file window, and the diff of one file.
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
-import { RiArrowDownSLine, RiArrowRightSLine, RiFileLine, RiFileTextLine, RiFolderLine, RiFolderOpenLine, RiGlobalLine, RiLinksLine } from 'react-icons/ri'
+import { RiArrowDownSLine, RiArrowRightSLine, RiFileCopyLine, RiFileLine, RiFileTextLine, RiFolderLine, RiFolderOpenLine, RiGlobalLine, RiLinksLine } from 'react-icons/ri'
 import type { WorkspaceDirectoryEntry, WorkspaceDirectorySearchResult, WorkspaceGitDiff } from '../../types'
 import { toast } from '../../stores/toastStore'
-import { isMediaFile, isWorkspaceWebDocument, joinRelative, diffLineKind, revealStep, splitPath } from '../../lib/workspaceDetails'
-import { menuSections, TerminalContextMenu } from '../Terminal/TerminalContextMenu'
+import { isMediaFile, isWorkspaceWebDocument, joinRelative, diffLineKind, revealStep, splitPath, workspaceAbsolutePath } from '../../lib/workspaceDetails'
+import { copyToClipboard } from '../../lib/terminalClipboard'
+import { menuSections, TerminalContextMenu, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import './WorkspaceDetails.css'
 
 const fileIcons = { directory: RiFolderLine, file: RiFileLine, link: RiLinksLine }
@@ -25,7 +26,7 @@ export async function openWorkspaceFile(root: string, relative: string, label: s
   }
 }
 
-/** The right-click menu of a tree row. A folder (`openFile` null) only shows it in the file explorer */
+/** The right-click menu of a workspace file or folder row. */
 export function useWorkspaceFileMenu(root: string, relative: string, openFile: (() => void) | null) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
   const reveal = window.electronAPI.localFileReveal
@@ -54,11 +55,12 @@ export function useWorkspaceFileMenu(root: string, relative: string, openFile: (
     }
   }
   const menu = position && (
-    <TerminalContextMenu key={`${position.x}:${position.y}`} position={position} groups={[]} onClose={() => setPosition(null)} top={menuSections([
+    <TerminalContextMenu key={`${position.x}:${position.y}`} position={position} groups={[]} onClose={() => setPosition(null)} top={menuSections<TerminalMenuItem>([
       ...(canOpenInBrowser ? [{ label: '브라우저로 열기', icon: RiGlobalLine, onSelect: () => void openInBrowser() }] : []),
       ...(openFile ? [{ label: 'ezShell로 열기', icon: RiFileTextLine, onSelect: openFile }] : [])
     ], [
-      { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, disabled: !reveal, onSelect: () => void revealFile() }
+      { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, disabled: !reveal, onSelect: () => void revealFile() },
+      { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(workspaceAbsolutePath(root, relative)) }
     ])} />
   )
   return { openMenu, menu }

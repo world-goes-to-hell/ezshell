@@ -44,6 +44,12 @@ export function splitPath(file: string): { name: string; folder: string } {
 
 const isWindowsPath = (value: string) => /^[a-zA-Z]:[\\/]?/.test(value) || value.startsWith('\\\\')
 
+/** Join the panel's absolute root and a listed path using the root's native separators. */
+export function workspaceAbsolutePath(root: string, relative: string): string {
+  if (isWindowsPath(root)) return `${root.replace(/[\\/]+$/, '')}\\${relative}`.replace(/\//g, '\\')
+  return `${root.replace(/\/+$/, '')}/${relative}`
+}
+
 /**
  * `target` relative to `root` with forward slashes ('' for the root itself), or null when it is not
  * below it. The names come from `target`, as main read them from the disk.
