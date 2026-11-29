@@ -1367,6 +1367,7 @@ app.on('will-quit', () => {
 });
 const localProjectIpc = require('./src/ipc/localProjects.js').registerLocalProjectIpc({
   ipcMain, fromMainWindow, isLocked: () => isAppLocked, roots: localRoots, git: localGit,
+  onSlow: (channel, took) => errorLog.record('slow', `${channel} 응답에 ${took}ms`),
   gitCommit: require('./src/localFiles/gitCommit.js'), fileOwners: agentFileOwners,
   openDevelopmentTask: (task, size, allowed) => getLocalShells().openDevelopmentTask(task, size, allowed),
   changeDevelopmentTask: (id, taskId, action, allowed) => runPresets.changeFromShell(id, taskId, action, allowed),

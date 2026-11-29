@@ -51,42 +51,48 @@ async function realDirectory(value) {
  * `repoFolders(folder)` gives the repository top and its worktrees for a folder ([] outside Git).
  */
 function createLocalRoots({ knownFolders, repoFolders, now = Date.now }) {
-  // A folder's repository and worktrees, asked of Git at most every 10 seconds (each request checks)
+  // A folder's repository and worktrees, asked of Git at most every 10 seconds. A question still running
+  // is shared: the panel opens with several requests at once (docs/fix/2026-11-29-workspace-root-check-slow.md)
   const repoCache = new Map()
-  async function repoFoldersOf(folder, refresh) {
+  function repoFoldersOf(folder, refresh) {
     const cached = repoCache.get(folder)
-    if (!refresh && cached && now() - cached.at < REPO_CACHE_MS) return cached.list
-    const list = await repoFolders(folder).catch(() => [])
-    repoCache.set(folder, { at: now(), list })
+    if (cached && (cached.running || (!refresh && now() - cached.at < REPO_CACHE_MS))) return cached.list
+    const entry = { at: now(), running: true, list: null }
+    entry.list = Promise.resolve().then(() => repoFolders(folder)).catch(() => []).finally(() => {
+      entry.running = false
+      entry.at = now()
+    })
+    repoCache.delete(folder)
+    repoCache.set(folder, entry)
     if (repoCache.size > 50) repoCache.delete(repoCache.keys().next().value)
-    return list
+    return entry.list
   }
 
-  /** The known folders and, separately, their repositories (top folders and worktrees) */
-  async function collect(refresh = false) {
-    const folders = new Set()
-    const repos = new Set()
-    for (const folder of await knownFolders()) {
-      if (typeof folder !== 'string' || !isLocalFilePath(folder)) continue
-      const real = await fs.promises.realpath(folder).catch(() => null)
-      if (!real) continue
-      folders.add(real)
-      for (const extra of await repoFoldersOf(real, refresh)) {
-        const resolved = await fs.promises.realpath(extra).catch(() => null)
-        if (resolved) repos.add(resolved)
-      }
-    }
-    return { folders: [...folders, ...repos], repos: [...repos] }
+  /** The real paths of the open shells' folders: no Git needed */
+  async function shellFolders() {
+    const listed = new Set((await knownFolders()).filter(folder => typeof folder === 'string' && isLocalFilePath(folder)))
+    const real = await Promise.all([...listed].map(folder => fs.promises.realpath(folder).catch(() => null)))
+    return [...new Set(real.filter(Boolean))]
   }
-  const allowed = async (refresh = false) => (await collect(refresh)).folders
+
+  /** The repositories (top folders and worktrees) of the shell folders, all asked at the same time */
+  async function repositoriesOf(folders, refresh = false) {
+    const lists = await Promise.all(folders.map(folder => repoFoldersOf(folder, refresh)))
+    const extras = [...new Set(lists.flat())]
+    const real = await Promise.all(extras.map(extra => fs.promises.realpath(extra).catch(() => null)))
+    return [...new Set(real.filter(Boolean))]
+  }
 
   /** The real path of an accepted root; a LocalPathError otherwise */
   async function resolveRoot(root, { refreshWorktreesOnMiss = false } = {}) {
     const real = await realDirectory(root)
     const within = folder => sameOrInside(key(folder), key(real))
-    if ((await allowed()).some(within)) return real
+    const folders = await shellFolders()
+    // Most requests are a shell's folder or below it: answered without starting Git
+    if (folders.some(within)) return real
+    if ((await repositoriesOf(folders)).some(within)) return real
     // A just-created worktree can appear in Git's picker before this cache expires.
-    if (refreshWorktreesOnMiss && (await allowed(true)).some(within)) return real
+    if (refreshWorktreesOnMiss && (await repositoriesOf(folders, true)).some(within)) return real
     throw new LocalPathError(MESSAGES.root)
   }
 
@@ -120,7 +126,7 @@ function createLocalRoots({ knownFolders, repoFolders, now = Date.now }) {
    */
   async function resolveRepoRoot(root) {
     const real = await resolveRoot(root)
-    if ((await collect()).repos.some(repo => sameOrInside(key(repo), key(real)))) return real
+    if ((await repositoriesOf(await shellFolders())).some(repo => sameOrInside(key(repo), key(real)))) return real
     throw new LocalPathError(MESSAGES.repo)
   }
 

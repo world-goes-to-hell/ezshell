@@ -77,9 +77,10 @@ function clearReadRepoCache() {
 
 /** The repository top and its worktrees, for the roots main accepts */
 async function repoFolders(folder) {
-  const top = await repoTop(folder)
+  // Both at once: `worktree list` gives the same list from any folder of the repository (a pair took
+  // about 360ms one after the other on Windows, docs/fix/2026-11-29-workspace-root-check-slow.md)
+  const [top, list] = await Promise.all([repoTop(folder), run(folder, ['worktree', 'list', '--porcelain', '-z']).catch(() => '')])
   if (!top) return []
-  const list = await run(top, ['worktree', 'list', '--porcelain', '-z']).catch(() => '')
   const trees = list.split('\0').filter(field => field.startsWith('worktree ')).map(field => path.normalize(field.slice(9)))
   return [top, ...trees]
 }

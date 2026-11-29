@@ -13,6 +13,7 @@ const { git: gitOffline } = require('./nestedGit.js')
 
 const exec = promisify(execFile)
 const DIRECTORY_LIMIT = 1000
+const SLOW_REQUEST_MS = 2000
 const COMMIT_LIMIT = 100
 const WORKSPACE_REPOSITORIES = { directoryLimit: 512, skip: name => name === '.git' || name === 'node_modules' }
 // Three levels (2026-11-27 user request: repositories like group/team/service were missed at two). The
@@ -291,7 +292,8 @@ function requireSearchQuery(value) {
  * src/localFiles/git.js. Requests name a root and a path relative to it.
  */
 function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = null, git: localGit = null, gitCommit = null, fileOwners = null,
-  openDevelopmentTask, changeDevelopmentTask, openFolder = null, confirmNestedGit, nestedRepositoryTrustFile, confirmNestedRepositoryTrust }) {
+  openDevelopmentTask, changeDevelopmentTask, openFolder = null, confirmNestedGit, nestedRepositoryTrustFile, confirmNestedRepositoryTrust,
+  onSlow = null, now = Date.now }) {
   registerNestedRepositoryIpc({ ipcMain, fromMainWindow, isLocked, discover: root => nestedRepositoriesOf(root, true),
     worktrees: listWorktrees, confirmSettings: confirmNestedGit, trustFile: nestedRepositoryTrustFile,
     confirmTrust: confirmNestedRepositoryTrust })
@@ -304,11 +306,19 @@ function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = nu
   const handle = (channel, fallback, run) => {
     ipcMain.handle(channel, async (event, input) => {
       if (!fromMainWindow(event) || isLocked()) return { success: false, error: '잠금 해제 후 본창에서 이용할 수 있습니다.' }
+      const started = now()
       try {
         return { success: true, ...await run(input) }
       } catch (error) {
         const detail = error.stderr?.trim() || (error.code ? '' : error.message)
         return { success: false, error: detail ? detail.slice(0, 500) : fallback }
+      } finally {
+        // A slow panel request goes to the diagnostics, so the next "it is slow" names its step
+        // (docs/fix/2026-11-29-workspace-root-check-slow.md). Only the channel and the time: no path.
+        const took = now() - started
+        if (took >= SLOW_REQUEST_MS) {
+          try { onSlow?.(channel, took) } catch { /* the record must not break the answer */ }
+        }
       }
     })
   }

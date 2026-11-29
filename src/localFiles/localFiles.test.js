@@ -77,6 +77,53 @@ describe('roots', { timeout: 30000 }, () => {
     await expect(roots.resolveRepoRoot(elsewhere)).rejects.toThrow('커밋')
     void g
   })
+
+  // docs/fix/2026-11-29-workspace-root-check-slow.md: every panel request passes this gate first
+  it('accepts a folder inside a shell folder without asking Git', async () => {
+    const { top } = repo()
+    const repoFolders = vi.fn(git.repoFolders)
+    const roots = createLocalRoots({ knownFolders: () => [top], repoFolders })
+    expect(await roots.resolveRoot(top)).toBe(top)
+    expect((await roots.resolveInside(path.join(top, 'src'), '')).path).toBe(path.join(top, 'src'))
+    expect(repoFolders).not.toHaveBeenCalled()
+  })
+
+  it('asks Git about every shell folder at once and shares a question already asked', async () => {
+    temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-localfiles-')))
+    const [first, second, worktree] = ['first', 'second', 'worktree'].map(name => path.join(temp, name))
+    for (const folder of [first, second, worktree]) fs.mkdirSync(folder)
+    const pending = new Map()
+    const repoFolders = vi.fn(folder => new Promise(resolve => pending.set(folder, resolve)))
+    const roots = createLocalRoots({ knownFolders: () => [first, second], repoFolders })
+    const requests = [roots.resolveRoot(worktree), roots.resolveInside(worktree, ''), roots.resolveRoot(worktree)]
+    await vi.waitFor(() => expect(repoFolders).toHaveBeenCalledTimes(2))
+    // Both folders asked before either answered, and only once for the three requests
+    expect(repoFolders.mock.calls.map(([folder]) => folder).sort()).toEqual([first, second])
+    pending.get(first)([first, worktree])
+    pending.get(second)([])
+    const [root, inside, again] = await Promise.all(requests)
+    expect([root, inside.path, again]).toEqual([worktree, worktree, worktree])
+    expect(repoFolders).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses a folder outside the shell folders when Git cannot answer', async () => {
+    temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-localfiles-')))
+    const [shell, other] = ['shell', 'other'].map(name => path.join(temp, name))
+    for (const folder of [shell, other]) fs.mkdirSync(folder)
+    const roots = createLocalRoots({ knownFolders: () => [shell], repoFolders: async () => { throw new Error('git failed') } })
+    await expect(roots.resolveRoot(other)).rejects.toThrow('열 수 없습니다')
+    await expect(roots.resolveRoot(other, { refreshWorktreesOnMiss: true })).rejects.toThrow('열 수 없습니다')
+  })
+
+  it('lists the repository top and its worktrees from a folder inside it', async () => {
+    const { top, g } = repo()
+    const worktree = path.join(temp, 'feature')
+    g('worktree', 'add', '-q', '-b', 'feature', worktree)
+    const listed = (await git.repoFolders(path.join(top, 'src'))).map(folder => fs.realpathSync(folder))
+    expect(listed[0]).toBe(top)
+    expect(listed).toContain(worktree)
+    expect(await git.repoFolders(fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-plain-')))).toEqual([])
+  })
 })
 
 describe('localRead', () => {
@@ -276,6 +323,23 @@ describe('git status line counts', { timeout: 30000 }, () => {
     } finally {
       marker.mockRestore()
     }
+  })
+
+  it('records a panel request slower than two seconds, by channel and time only', async () => {
+    const { top } = repo()
+    const handlers = new Map()
+    let clock = 0
+    const onSlow = vi.fn()
+    registerLocalProjectIpc({
+      ipcMain: { handle: (name, callback) => handlers.set(name, callback) }, fromMainWindow: () => true, isLocked: () => false,
+      roots: { resolveRoot: async () => top, resolveInside: async () => { clock += 2500; return { path: top } } },
+      onSlow, now: () => clock
+    })
+    expect((await handlers.get('workspace-directory-list')({}, { root: top, path: '' })).success).toBe(true)
+    expect(onSlow).toHaveBeenCalledWith('workspace-directory-list', 2500)
+    onSlow.mockClear()
+    await handlers.get('workspace-git-log')({}, top)
+    expect(onSlow).not.toHaveBeenCalled()
   })
 
   it('returns an IPC error for a stalled scan and retries it on the next authorized request', async () => {

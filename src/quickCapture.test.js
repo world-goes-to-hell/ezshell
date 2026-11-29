@@ -5,6 +5,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { captureProjects, cleanMarks, cleanTargetPrefs, createCaptureTargets, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
 import { captureThemeCss } from './quickCaptureOverlay.js'
+import { preferredProject } from './agentProjects.js'
 
 const selection = { left: 0.25, top: 0.5, width: 0.5, height: 0.25 }
 // What the overlay returns for one capture cut from the screen it shows (the older one-region form is turned into it)
@@ -222,6 +223,30 @@ describe('the quick screen capture', () => {
       { folder: repo, name: `${parent} / service`, agents: agents.slice(0, 2) },
       { folder: tools, name: `${parent} / tools`, agents: agents.slice(2) }
     ])
+  })
+
+  // 2026-11-29: mbris-new/backend is a repository of its own inside mbris-new. The sidebar lists its agents
+  // under mbris-new, so the picker does too (it showed one agent of five under mbris-new)
+  it('puts the agents of a repository nested in a listed repository under the outer one', async () => {
+    const outer = path.resolve('mbris', 'mbris-new')
+    const backend = path.join(outer, 'backend')
+    const frontend = path.join(outer, 'frontend')
+    const plain = path.resolve('notes')
+    const inPlain = path.join(plain, 'tool')
+    const agents = [outer, backend, path.join(backend, 'src'), frontend, plain, inPlain].map((cwd, index) => ({ id: `claude-${index + 1}`, cwd }))
+    const folders = cwd => cwd === plain ? [] : cwd === inPlain ? [inPlain] : cwd.startsWith(backend) ? [backend, backend] : cwd === frontend ? [frontend] : [outer, outer]
+    const projects = await captureProjects(agents, folders)
+    expect(projects.map(project => [project.folder, project.agents.map(agent => agent.id)])).toEqual([
+      [outer, ['claude-1', 'claude-2', 'claude-3', 'claude-4']],
+      // A folder outside Git does not gather the repositories below it (a shell in the home folder)
+      [plain, ['claude-5']],
+      [inPlain, ['claude-6']]
+    ])
+    // A browser tab opened from the nested repository offers the outer project first (browserReview)
+    expect(await preferredProject(projects, path.join(backend, 'src'), folders)).toBe(outer)
+    expect(await preferredProject(projects, inPlain, folders)).toBe(inPlain)
+    // Without an agent in the outer repository, the nested one stays a project of its own
+    expect((await captureProjects(agents.slice(1, 3), folders)).map(project => project.folder)).toEqual([backend])
   })
 
   it('names a project with its parent folder, so two backend folders of different projects can be told apart', async () => {
