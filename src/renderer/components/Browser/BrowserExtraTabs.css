@@ -1,0 +1,73 @@
+.browser-review-pages { display: flex; min-width: 0; min-height: 0; }
+.browser-review-pages > .browser-review-page { flex: 1; }
+
+.browser-extra-tabs-divider {
+  flex: 0 0 5px;
+  background: var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+.browser-extra-tabs-divider:is(:hover, :focus-visible, [data-state="resizing"]) { background: var(--accent); }
+
+.browser-extra-tabs {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 var(--browser-extra-tabs-width, 20%);
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+.browser-extra-tabs.is-collapsed { flex-basis: 34px; min-width: 0; }
+.browser-extra-tabs-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.browser-extra-tabs-header h2 { margin: 0; overflow: hidden; color: var(--text-primary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.browser-extra-tabs .browser-extra-tabs-header button,
+.browser-extra-tabs .browser-extra-tab-close { display: grid; flex: none; place-content: center; min-width: 0; height: auto; padding: 2px; }
+
+.browser-extra-tabs-list {
+  margin: 0;
+  padding: 6px;
+  overflow: auto;
+  list-style: none;
+}
+.browser-extra-tab { position: relative; min-width: 0; }
+.browser-extra-tab + .browser-extra-tab { margin-top: 6px; }
+.browser-extra-tabs .browser-extra-tab-select {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+}
+.browser-extra-tabs .browser-extra-tab-select:is(:hover, :focus-visible) { border-color: var(--accent); }
+.browser-extra-tab-select strong,
+.browser-extra-tab-select span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-extra-tab-select strong { font-size: 12px; }
+.browser-extra-tab-origin, .browser-extra-tab-step { font-size: 11px; color: var(--text-secondary); }
+.browser-extra-tab-step { color: var(--accent); }
+.browser-extra-thumbnail {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+.browser-extra-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
+.browser-extra-tab-close { position: absolute; top: 6px; inset-inline-end: 6px; }

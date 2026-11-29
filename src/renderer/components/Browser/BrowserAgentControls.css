@@ -1,0 +1,110 @@
+.browser-agent-tab-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 55%;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-alpha);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.browser-agent-tab-status svg { flex: none; color: var(--accent); }
+.browser-agent-tab-status[data-paused='true'] svg { color: var(--warning); }
+.browser-agent-tab-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.browser-review-page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.browser-review-page[data-agent-control] {
+  --browser-agent-border: var(--accent);
+  border: 2px solid var(--browser-agent-border);
+}
+.browser-review-page[data-agent-control='paused'] { --browser-agent-border: var(--warning); }
+.browser-review-page > .browser-review-viewport { flex: 1; }
+
+.browser-agent-pane-bar,
+.browser-agent-view-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.browser-agent-pane-bar [role='status'] {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 auto;
+  gap: 6px;
+}
+:is(.browser-agent-pane-bar, .browser-agent-view-warning) svg { flex: none; color: var(--accent); }
+.browser-agent-pane-bar button { flex: none; padding: 3px 8px; font-size: inherit; }
+.browser-agent-view-warning { flex-wrap: nowrap; border-color: var(--warning); }
+.browser-agent-view-warning svg { color: var(--warning); }
+
+.browser-agent-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 34px;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--browser-agent-border);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.browser-agent-strip-status { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+:is(.browser-agent-strip-name, .browser-agent-step) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-agent-strip-name { flex: 0 0 auto; max-width: 60%; }
+.browser-agent-step { color: var(--text-secondary); }
+.browser-agent-strip svg { flex: none; color: var(--browser-agent-border); }
+.browser-agent-strip-actions { display: flex; flex: none; gap: 6px; }
+.browser-review .browser-agent-strip button { min-height: 26px; padding: 3px 8px; font-size: inherit; }
+.browser-review .browser-agent-strip-actions .btn-secondary { background: var(--bg-hover); color: var(--text-primary); }
+.browser-review .browser-agent-strip-actions .btn-secondary:hover:not(:disabled) { background: var(--bg-modifier-selected); }
+.browser-review .browser-agent-strip-actions .btn-primary { margin: 0; background: var(--accent); color: var(--on-accent); }
+.browser-review .browser-agent-strip-actions .btn-primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
+
+.modal-overlay.browser-agent-permission-overlay { z-index: 112; }
+.modal-content.browser-agent-permission { width: min(440px, 90vw); z-index: 113; }
+.browser-agent-permission .modal-title { margin-bottom: 12px; }
+.browser-agent-permission-origin {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.browser-agent-permission .modal-actions { flex-wrap: wrap; }
+.browser-agent-permission-error { color: var(--error-text); }
+
+.browser-agent-origins { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.browser-agent-origins li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+.browser-agent-origins code { min-width: 0; overflow-wrap: anywhere; }
+.browser-agent-origins button { flex: none; }

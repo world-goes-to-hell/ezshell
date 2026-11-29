@@ -50,8 +50,32 @@ const { check, finish } = createChecks()
   const { js, until } = driver
   const setSearch = (label, query) => js(`(${SET})(document.querySelector('input[aria-label="${label}"]'), ${JSON.stringify(query)})`)
   const clearSearch = () => js(`document.querySelector('.workspace-search button')?.click()`)
+  const searchRow = relative => {
+    const parent = path.posix.dirname(relative)
+    return `[...document.querySelectorAll('.workspace-tree-results .workspace-tree-row')].find(row =>
+      row.querySelector('.workspace-tree-name')?.textContent === ${JSON.stringify(path.posix.basename(relative))} &&
+      (row.querySelector('.workspace-tree-result-path')?.textContent ?? '') === ${JSON.stringify(parent === '.' ? '' : parent)})`
+  }
+  const openTreeRow = selector => js(`(${selector}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))`)
+  const doubleClick = async selector => {
+    const [x, y] = await driver.center(selector)
+    await driver.move(x, y)
+    for (const clickCount of [1, 2]) {
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await driver.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })
+      }
+    }
+  }
+  const copyPathItem = `[...document.querySelectorAll('.terminal-menu-item')].find(item => item.querySelector(':scope > span')?.textContent === '경로 복사')`
+  const copyPathFromMenu = async () => driver.click(...await driver.center(copyPathItem))
+  const copyPathShortcut = async () => {
+    const modifiers = 8 | (process.platform === 'darwin' ? 4 : 2)
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await driver.send('Input.dispatchKeyEvent', { type, key: 'C', code: 'KeyC', windowsVirtualKeyCode: 67, modifiers })
+    }
+  }
   const fileMenu = `Array.from(document.querySelectorAll('.terminal-menu > .terminal-menu-item, .terminal-menu > .terminal-menu-separator'),
-    item => item.classList.contains('terminal-menu-separator') ? '|' : item.textContent.trim()).join(',')`
+    item => item.classList.contains('terminal-menu-separator') ? '|' : item.querySelector(':scope > span').textContent.trim()).join(',')`
   const rightClickFile = async (selector, web = false) => {
     await js(`(${selector}).scrollIntoView({ block: 'nearest' })`)
     await driver.click(...await driver.center(selector), 'right')
@@ -72,22 +96,39 @@ const { check, finish } = createChecks()
 
     await js(`navigator.clipboard.writeText = async text => { window.copiedWorkspacePath = text }`)
     const copiedPath = absolute => until(`window.copiedWorkspacePath === ${JSON.stringify(absolute)} && !document.querySelector('.terminal-menu')`)
+    await driver.click(...await driver.center(row('README.md')))
+    check('a single click selects a file without opening a file window',
+      await until(`${row('README.md')}.getAttribute('aria-pressed') === 'true'`) &&
+      !(await pages()).some(page => page.url.includes('remoteFileMode')))
+    await driver.click(...await driver.center(row('src')))
+    check('a single click selects the folder without expanding it and clears the previous selection', await until(`
+      ${row('src')}.getAttribute('aria-pressed') === 'true' && ${row('src')}.getAttribute('aria-expanded') === 'false' &&
+      ${row('README.md')}.getAttribute('aria-pressed') === 'false'`))
+    await copyPathShortcut()
+    check('the focused file tree copies the selected absolute path with a toast', await copiedPath(path.join(repo, 'src')) &&
+      await until(`document.body.textContent.includes('복사됨')`))
+    await js(`window.copiedWorkspacePath = null; document.querySelector('input[aria-label="파일·폴더 검색"]').focus()`)
+    await copyPathShortcut()
+    check('the copy shortcut is local to the file tree', await js(`window.copiedWorkspacePath === null`))
     await driver.click(...await driver.center(row('src')), 'right')
     check('a folder in the tree offers Open in File Explorer and Copy Path', await until(`${fileMenu} === '파일 탐색기로 열기,경로 복사'`, 5000))
-    await driver.pick('경로 복사')
+    check('the copy-path menu item shows the platform shortcut', await js(`${copyPathItem}.querySelector('kbd')?.textContent === ${JSON.stringify(process.platform === 'darwin' ? '⌘ ⇧ C' : 'Ctrl+Shift+C')}`))
+    await copyPathFromMenu()
     check('copying a folder puts its absolute path on the clipboard without opening it', await copiedPath(path.join(repo, 'src')) &&
       await js(`${row('src')}.getAttribute('aria-expanded') === 'false'`))
 
-    await js(`${row('mockups')}.click()`)
+    const expandMockups = `${row('mockups')}.nextElementSibling`
+    await driver.click(...await driver.center(expandMockups))
+    check('clicking the folder chevron expands the tree immediately', await until(`${row('mockups')}.getAttribute('aria-expanded') === 'true'`))
     await until(`!!${row(htmlName)}`)
     check('an HTML file in the tree offers Open in Browser', await rightClickFile(row(htmlName), true))
     await driver.shot('workspace-file-copy-path')
-    await driver.pick('경로 복사')
+    await copyPathFromMenu()
     check('copying a nested file keeps its full path, spaces and Korean file name', await copiedPath(htmlFile))
     const fileSearch = `document.querySelector('input[aria-label="파일·폴더 검색"]')`
     await driver.click(...await driver.center(fileSearch))
     await driver.type('미리보기')
-    const htmlMatch = `document.querySelector('.workspace-tree-results button[title="${htmlPath}"]')`
+    const htmlMatch = searchRow(htmlPath)
     if (!await until(`!!${htmlMatch}`, 6000)) {
       throw new Error(`The HTML result was missing: ${await js(`JSON.stringify({ value: ${fileSearch}?.value, note: document.querySelector('.workspace-note')?.textContent,
         results: [...document.querySelectorAll('.workspace-tree-results button')].map(row => row.title) })`)}`)
@@ -119,14 +160,16 @@ const { check, finish } = createChecks()
     await clearSearch()
 
     await until(`!!${row('src')}`)
-    await js(`${row('src')}.click()`)
-    check('a folder expands in place', await until(`!!${row('app.txt')} && ${row('src')}.getAttribute('aria-expanded') === 'true'`, 8000))
+    await js(`${row('src')}.focus()`)
+    await driver.enter()
+    check('Enter expands a folder in place', await until(`!!${row('app.txt')} && ${row('src')}.getAttribute('aria-expanded') === 'true'`, 8000))
     check('a file in the tree offers the explorer and ezShell actions', await rightClickFile(row('app.txt')))
     await driver.click(...await driver.center(row('src')))
     await until(`!document.querySelector('.terminal-menu')`)
+    await openTreeRow(row('src'))
     await driver.click(...await driver.center(fileSearch))
     await setSearch('파일·폴더 검색', 'SRC\\APP.TXT')
-    const fileMatch = `document.querySelector('.workspace-tree-results button[title="src/app.txt"]')`
+    const fileMatch = searchRow('src/app.txt')
     check('file search finds a file in a collapsed folder by its case-insensitive path', await until(`
       ${fileMatch}?.querySelector('.workspace-tree-result-path')?.textContent === 'src'
     `))
@@ -137,18 +180,22 @@ const { check, finish } = createChecks()
     fs.writeFileSync(freshFile, 'new')
     await js(`document.querySelector('.workspace-browser-header [aria-label="새로 고침"]').click()`)
     check('refresh indexes newly created files for the current search', await until(`
-      !!document.querySelector('.workspace-tree-results button[title="src/fresh-search.txt"]')
+      !!${searchRow('src/fresh-search.txt')}
     `))
     fs.unlinkSync(freshFile)
     await setSearch('파일·폴더 검색', 'SRC\\APP.TXT')
     await until(`!!${fileMatch}`)
 
     // ---- The file window: edit and save ----
-    check('a file search result offers the same actions', await rightClickFile(fileMatch))
-    await driver.pick('ezShell로 열기')
+    await js(`${fileMatch}.scrollIntoView({ block: 'nearest' })`)
+    await driver.click(...await driver.center(fileMatch))
+    check('a single click in search results only selects the file',
+      await until(`${fileMatch}?.getAttribute('aria-pressed') === 'true'`) &&
+      !(await pages()).some(page => page.url.includes('remoteFileMode')))
+    await doubleClick(fileMatch)
     await clearSearch()
     check('clearing file search returns to the same tree', await until(`!${fileMatch} && ${row('src')}?.getAttribute('aria-expanded') === 'false'`))
-    await js(`${row('src')}.click()`)
+    await openTreeRow(row('src'))
     const target = await findPage(t => t.url.includes('remoteFileMode'), 15000)
     check('a file search result opens in the file window', !!target)
     if (target) {
@@ -184,10 +231,10 @@ const { check, finish } = createChecks()
       const visibleEditor = `document.querySelector('.remote-file-pane:not([hidden]) .cm-content')`
       const cursorLabel = `[...document.querySelectorAll('.remote-file-pane:not([hidden]) .remote-file-status span')].find(span => span.textContent.startsWith('줄 '))?.textContent`
       const tab = name => `[...document.querySelectorAll('.remote-file-tab-select')].find(t => t.querySelector('.remote-file-tab-name').textContent === ${JSON.stringify(name)})`
-      await js(`${row('application.properties')}.click()`)
+      await openTreeRow(row('application.properties'))
       check('opening a second file adds a tab to the same window', await page.until(`${selected} === 'application.properties' && !!${tab('app.txt')}`) &&
         (await pages()).filter(p => p.url.includes('remoteFileMode')).length === 1)
-      await js(`${row('app.txt')}.click()`)
+      await openTreeRow(row('app.txt'))
       check('reopening a file selects its existing tab', await page.until(`${selected} === 'app.txt' && document.querySelectorAll('.remote-file-tab-select').length === 2`))
 
       await page.send('Page.bringToFront')
@@ -233,7 +280,7 @@ const { check, finish } = createChecks()
     // ---- Markdown: the plain editor or the document ----
     const openFile = async (name) => {
       const before = new Set((await (await fetch(`${process.env.E2E_CDP}/json`)).json()).map(t => t.id))
-      await js(`${row(name)}.click()`)
+      await openTreeRow(row(name))
       const found = await findPage(t => t.url.includes('remoteFileMode') && !before.has(t.id), 15000)
       return found ? { target: found, page: await connect(t => t.id === found.id) } : null
     }

@@ -9,6 +9,10 @@ const { HUMAN_BLOCK_LABELS, publicBlock, validEscalationReason } = require('./ag
 
 const MAX_REQUEST = 64 * 1024
 const MAX_MESSAGES = 500
+// The live list past the user's count when all of it still waits for its recipients; also the handover's bound
+const MAX_LIVE_MESSAGES = 100000
+// The messages panel gets the newest ones with each change and asks for older pages (messagesBefore)
+const SNAPSHOT_MESSAGES = 200
 const MAX_TEXT = 8000
 const INBOX_WAIT_MS = 30000
 const RECONNECT_LIFETIME_MS = 24 * 60 * 60 * 1000
@@ -95,8 +99,10 @@ function writeAgentFile(file, data) {
 }
 
 function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUrgentMessage = () => {}, onInboxRead, bindLocalAgent, reportLocalAntigravity, onAgentHook,
-  inspectLocalAgent, onEscalate, runPresetTool, agentRuntime, handoffEndpoint,
-  bridgeFile, roleFile, codexHookTrustFile, platform = process.platform, home = homedir(), now = Date.now }) {
+  inspectLocalAgent, onEscalate, runPresetTool, browserAgentTool, agentRuntime, handoffEndpoint,
+  bridgeFile, roleFile, codexHookTrustFile, platform = process.platform, home = homedir(), now = Date.now,
+  // Kept on disk (agentMessageStore.js): the count the user set, and each message as it is sent or changes
+  messageLimit = () => MAX_MESSAGES, onMessageSaved = () => {}, runId = randomUUID() }) {
   const instanceBridgeFile = bridgeFile ? `${bridgeFile}.${process.pid}` : null
   // An update's handover left this pipe and folder for the agents that outlived the old app: listen on the
   // same ones, and take no requests until their registrations are back (importHandoff, after the unlock)
@@ -205,6 +211,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   }
 
   const publicMessage = ({ requestId, ...message }) => message
+  // Handled: answered or acknowledged. An answer to the user has no handling step, so it is settled when sent.
+  const settled = message => message.read || message.to === USER
   const roleNames = id => {
     const binding = roleSessions.get(id)
     const saved = binding && (roleStore.get(binding.key) ?? binding.inherit)
@@ -348,6 +356,34 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   }
   // `read`: handled (answered or acknowledged). `seenAt`: when the recipient took it from its inbox, the
   // "읽음" the sender and the messages panel see (check_sent). Receipts were removed on 2026-11-20.
+  // At the cap the oldest handled message goes, else the oldest one its recipient already took. The list
+  // is handed over across updates (2.42.1), so without this a long day stopped every send for good
+  // (2026-11-29: "이번 실행의 메시지 한도에 도달했습니다" after an update). Mail still waiting is never dropped.
+  function dropOldestSettled() {
+    // Only handled ones: a message its recipient took but has not answered yet can still be answered
+    // (reply_to_message looks it up here). Answers to the user are never handled by anyone: they count as settled.
+    const at = messages.findIndex(settled)
+    if (at < 0) return false
+    messages.splice(at, 1)
+    return true
+  }
+  // The list follows the count the user set (설정 > 에이전트 메시지). A full list of mail still waiting does not stop
+  // sending either (2026-11-29 decision): it grows until the hard ceiling, the disk keeps everything dropped.
+  const liveLimit = () => {
+    const limit = messageLimit()
+    return Number.isInteger(limit) && limit > 0 ? Math.min(limit, MAX_LIVE_MESSAGES) : MAX_MESSAGES
+  }
+  function makeRoom() {
+    while (messages.length >= liveLimit() && dropOldestSettled()) { /* the oldest handled ones go first */ }
+    return messages.length < MAX_LIVE_MESSAGES
+  }
+  // Each message as it is sent or changes (read, answered), with the folders its project is found from
+  const save = message => {
+    try {
+      onMessageSaved({ ...message }, { fromCwd: agents.get(message.from)?.cwd ?? null, toCwd: agents.get(message.to)?.cwd ?? null })
+    } catch { /* the message itself is delivered */ }
+  }
+
   function readInbox(id, unread) {
     const taken = messages.filter(message => message.to === id && (!unread || !message.read))
     const now = Date.now()
@@ -356,6 +392,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       if (message.seenAt) continue
       message.seenAt = now
       seen = true
+      save(message)
     }
     if (seen) {
       changed()
@@ -401,8 +438,17 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
         waitingForReply: waiting.has(agent.id),
         mcpConnected: mcpReady.has(agent.id)
       })),
-      messages: messages.map(publicMessage)
+      // The newest ones, and every one still waiting to be handled (the unread counts of the panes and chips)
+      messages: messages.filter((message, index) => index >= messages.length - SNAPSHOT_MESSAGES || !settled(message)).map(publicMessage),
+      messageCount: messages.length
     }
+  }
+  /** This run's messages older than the given one, newest first (the panel scrolls back) */
+  function messagesBefore(before, limit = SNAPSHOT_MESSAGES) {
+    const at = before ? messages.findIndex(message => message.id === before.id) : messages.length
+    const end = at >= 0 ? at : messages.filter(message => message.sentAt < (before?.sentAt ?? Infinity)).length
+    const count = Math.max(1, Math.min(500, Number.isInteger(limit) ? limit : SNAPSHOT_MESSAGES))
+    return { messages: messages.slice(Math.max(0, end - count), end).reverse().map(publicMessage), more: end - count > 0 }
   }
   function changed(delivery) {
     revision++
@@ -436,13 +482,22 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (from === to || (to !== USER && !isConnected(to) && (!startingAgent || agents.get(to) !== startingAgent))) {
       throw new Error('메시지를 받을 실행 중인 에이전트를 찾을 수 없습니다.')
     }
-    if (messages.length >= MAX_MESSAGES) throw new Error('이번 실행의 메시지 한도에 도달했습니다.')
-    const message = { id: randomUUID(), from, to, text, replyTo, requestId, sentAt: Date.now(), read: false, seenAt: null }
+    if (!makeRoom()) throw new Error('이번 실행의 메시지 한도에 도달했습니다.')
+    const message = { id: randomUUID(), from, to, text, replyTo, requestId, sentAt: Date.now(), read: false, seenAt: null, runId }
     if (replyStatus) message.replyStatus = replyStatus
     if (urgent) message.urgent = true
     if (from === USER && request.reviewRequest) message.reviewRequest = request.reviewRequest
+    // The roles at the time of sending, for the history of a later run (agent ids are numbered again)
+    const fromRole = from === USER ? null : activeRole(from).role
+    const toRole = to === USER ? null : activeRole(to).role
+    if (fromRole) message.fromRole = fromRole
+    if (toRole) message.toRole = toRole
     messages.push(message)
-    if (original) original.read = true
+    save(message)
+    if (original) {
+      original.read = true
+      save(original)
+    }
     let deliveredToWaiter = false
     for (const [socket, wait] of inboxWaits) {
       if (wait.agentId !== to || socket.destroyed) continue
@@ -464,6 +519,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (!message) throw new Error('메시지를 찾을 수 없습니다.')
     if (!message.read) {
       message.read = true
+      save(message)
       changed()
     }
     return { id }
@@ -511,7 +567,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     return { stored: true }
   }
 
-  function respond(request, socket) {
+  async function respond(request, socket) {
     if (awaitingHandoff) throw new Error('ezShell이 다시 시작하는 중입니다.')
     const hookReport = request?.method === 'agent-event' || request?.method === 'stop-check'
     // Reports from a CLI started in a plain local shell can use its shell token.
@@ -538,6 +594,16 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
         self: from
       }
       case 'inspect-agent': return inspectAgent(request.id).state
+      case 'browser-open': case 'browser-tabs': case 'browser-snapshot': case 'browser-do': case 'browser-screenshot': case 'browser-console': {
+        const allowed = () => !isLocked() && agentOfToken(request.token) === from && Boolean(browserAgent(from)) && !socket.destroyed
+        if (!browserAgentTool || !allowed()) throw new Error('연결된 에이전트만 브라우저 도구를 이용할 수 있습니다.')
+        socket.setTimeout(105_000)
+        const lifetime = new AbortController()
+        const cancel = () => lifetime.abort()
+        socket.once('close', cancel)
+        try { return await browserAgentTool(from, request, allowed, lifetime.signal) }
+        finally { socket.off('close', cancel) }
+      }
       case 'run-list': case 'run-start': case 'run-restart': case 'run-stop': case 'run-wait': case 'run-log': case 'run-propose':
       case 'run-start-all': case 'run-stop-all': {
         const allowed = () => !isLocked() && agentOfToken(request.token) === from && isConnected(from) && !agents.get(from)?.sleeping && !socket.destroyed
@@ -581,6 +647,11 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (agent?.active === true && agent.sleeping) return true
     const lease = mcpReady.get(id)
     return agent?.active === true && lease != null && !lease.destroyed
+  }
+
+  function browserAgent(id) {
+    if (!isConnected(id) || agents.get(id)?.sleeping) return null
+    return { id, role: activeRole(id).role ?? null, shellId: agents.get(id)?.shellId }
   }
 
   function inspectAgent(id) {
@@ -1237,7 +1308,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       validIdList(record.tokens, AGENT_ID, 2000) && validIdList(record.shellTokens, SHELL_ID, 2000) &&
       Array.isArray(record.reconnects) && record.reconnects.length <= 1000 &&
       record.reconnects.every(entry => Array.isArray(entry) && AGENT_ID.test(entry[0]) && DIGEST.test(entry[1]) && Number.isFinite(entry[2])) &&
-      Array.isArray(record.messages) && record.messages.length <= MAX_MESSAGES &&
+      Array.isArray(record.messages) && record.messages.length <= MAX_LIVE_MESSAGES &&
       record.messages.every(message => message && typeof message.id === 'string' && typeof message.text === 'string' && message.text.length <= MAX_TEXT) &&
       Array.isArray(record.roleSessions) && Array.isArray(record.hookSessions)
     if (!ok) return discardHandoff()
@@ -1255,6 +1326,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       if (known.has(id) && expiresAt > time) reconnects.set(id, { digest: Buffer.from(digest, 'hex'), expiresAt })
     }
     messages.push(...record.messages.map(message => ({ ...message })))
+    // An app before 2.42.4 kept them in memory only: from now on they are on disk too
+    for (const message of record.messages) save(message)
     for (const entry of record.roleSessions) {
       if (Array.isArray(entry) && known.has(entry[0]) && entry[1] && typeof entry[1] === 'object') roleSessions.set(entry[0], { ...entry[1] })
     }
@@ -1406,6 +1479,12 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       const agent = agents.get(id)
       return agent ? { kind: agent.kind, cwd: agent.cwd, ...(activeRole(id).role ? { role: activeRole(id).role } : {}) } : null
     },
+    browserAgent,
+    messagesBefore,
+    // The store keeps this run's mail still waiting when it trims, and shows only the rest as earlier history
+    liveMessageIds: () => new Set(messages.map(message => message.id)),
+    // Built once per trim or removal: checked for every stored message
+    keptMessageIds: () => new Set(messages.filter(message => !settled(message)).map(message => message.id)),
     savedRoleFor,
     hookEventsOf: id => (hookEvents.get(id) ?? []).map(event => ({ ...event })),
     hookSessionOf: id => hookSessions.get(id) ?? null,

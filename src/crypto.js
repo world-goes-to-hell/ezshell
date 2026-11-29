@@ -109,6 +109,11 @@ module.exports = {
   encryptAsync,
   decrypt,
   decryptAsync,
+  // For a store that writes often (agent messages): one key derived per salt, then the same AES-256-GCM format
+  deriveKey,
+  deriveKeyAsync,
+  encryptWithKey,
+  decryptWithKey,
   hashPassword,
   verifyPassword
 };

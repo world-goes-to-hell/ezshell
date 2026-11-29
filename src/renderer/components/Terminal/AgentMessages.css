@@ -191,6 +191,11 @@
 .agent-message-thread mark, .agent-message-thread-heading mark { background: var(--accent); color: var(--on-accent); }
 .agent-message-thread:focus-visible { outline: 2px solid var(--text-link); outline-offset: -2px; }
 .agent-message-expand:focus-visible { outline: 2px solid var(--text-link); outline-offset: 1px; }
+/* Paging back (agentMessagesBefore, then earlier runs): the link-style button at the top of the thread */
+.agent-message-older { display: block; margin: 0 auto 10px; }
+.agent-message-older:disabled { color: var(--text-secondary); cursor: default; text-decoration: none; }
+/* Earlier runs' messages: read-only, dimmed like an ended agent's card */
+.agent-message-history { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; opacity: 0.65; }
 
 .agent-message-map-toolbar {
   display: flex;

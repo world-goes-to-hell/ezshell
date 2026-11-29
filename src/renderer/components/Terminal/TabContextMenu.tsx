@@ -1,9 +1,13 @@
 import {
   RiCloseLine, RiCloseFill, RiArrowLeftLine, RiArrowRightLine,
   RiFileCopyLine, RiEditLine, RiFileList2Line, RiSplitCellsHorizontal,
-  RiSplitCellsVertical, RiRecordCircleLine, RiStopCircleLine, RiFolderOpenLine, RiMergeCellsHorizontal, RiRefreshLine
+  RiSplitCellsVertical, RiRecordCircleLine, RiStopCircleLine, RiFolderOpenLine, RiMergeCellsHorizontal, RiRefreshLine, RiRobot2Line
 } from 'react-icons/ri'
 import type { MergeChoice } from '../../lib/tabMerge'
+import type { BrowserReviewResult } from '../../types'
+import { useBrowserAgentTabs } from '../../stores/browserAgentControlStore'
+import { toast } from '../../stores/toastStore'
+import { useAgentMessagesStore } from './AgentMessages'
 import { menuSections, TerminalContextMenu, type TerminalMenuEntry, type TerminalMenuItem } from './TerminalContextMenu'
 import './TabContextMenu.css'
 
@@ -26,6 +30,7 @@ interface TabContextMenuProps {
   onOpenLogFolder: () => void
   /** False for a DB tab: no duplicate or log items */
   isTerminal?: boolean
+  isBrowser?: boolean
   /** Other tabs of the same session this tab can become a pane of (lib/tabMerge.ts); absent for a DB tab */
   mergeChoices?: MergeChoice[]
   /** A choice was picked; a blocked one is passed too, so the reason can be told */
@@ -37,9 +42,37 @@ export function TabContextMenu({
   isOpen, position, tabId, onClose,
   onCloseTab, onCloseOthers, onCloseToLeft, onCloseToRight,
   onDuplicate, onRename, onSplitHorizontal, onSplitVertical,
-  isLogging, onToggleLog, onOpenLogFolder, isTerminal = true, mergeChoices, onMergeInto, developmentActions = []
+  isLogging, onToggleLog, onOpenLogFolder, isTerminal = true, isBrowser = false, mergeChoices, onMergeInto, developmentActions = []
 }: TabContextMenuProps) {
+  const browser = useBrowserAgentTabs(tabs => isOpen && isBrowser ? tabs.get(tabId) : undefined)
+  const agents = useAgentMessagesStore(state => isOpen && isBrowser ? state.snapshot.agents : null)
   if (!isOpen) return null
+
+  async function runBrowserAction(action: () => Promise<BrowserReviewResult>) {
+    try {
+      const result = await action()
+      if (!result.success) toast.error('브라우저 탭의 에이전트 조작', result.error)
+    } catch {
+      toast.error('브라우저 탭의 에이전트 조작을 변경하지 못했습니다.')
+    }
+  }
+
+  const handoff: TerminalMenuEntry[] = []
+  const pageId = browser?.group?.activePageId ?? tabId
+  if (browser && !browser.localFile) {
+    const recipients = agents?.filter(agent => agent.active && agent.mcpConnected) ?? []
+    if (recipients.length) {
+      handoff.push({ label: '에이전트에게 넘기기', icon: RiRobot2Line, items: recipients.map(agent => ({
+        label: agent.role ? `${agent.role} (${agent.id})` : agent.id,
+        icon: RiRobot2Line,
+        disabled: agent.id === browser.control?.agentId,
+        onSelect: () => void runBrowserAction(() => window.electronAPI.browserAgentAssign({ tabId: pageId, agentId: agent.id }))
+      })) })
+    } else {
+      handoff.push({ label: '에이전트에게 넘기기', icon: RiRobot2Line, disabled: true,
+        title: '메시지 MCP에 연결된 에이전트가 없습니다.', onSelect: () => {} })
+    }
+  }
 
   // "칸으로 병합": one item per tab of the same session. With none, one dimmed item says why.
   const mergeItems: TerminalMenuItem[] = !mergeChoices ? [] : mergeChoices.length === 0
@@ -86,8 +119,10 @@ export function TabContextMenu({
   const top = menuSections<TerminalMenuEntry>([
     ...restarts.map(({ label, disabled, onSelect }) => ({ label, icon: RiRefreshLine, disabled, onSelect })),
     ...layout
-  ], view, settings, [
+  ], view, handoff, settings, [
     ...stops.map(({ label, disabled, onSelect }) => ({ label, icon: RiStopCircleLine, disabled, onSelect })),
+    ...(browser?.control ? [{ label: '에이전트 조작 끝내기', icon: RiStopCircleLine,
+      onSelect: () => void runBrowserAction(() => window.electronAPI.browserAgentRelease({ tabId: pageId })) }] : []),
     ...close
   ])
 

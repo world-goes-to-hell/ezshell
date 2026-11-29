@@ -6,6 +6,7 @@ const http = require('node:http')
 const path = require('path')
 const { connect, createChecks, sleep, unlock, openLocalAgent, pages, pickTabGroup } = require('../support/driver')
 const { checkChatLinkPreviews, checkSplitChatLinkPreview } = require('../support/chatLinkPreviews')
+const { callAgentTool } = require('../support/callAgentTool')
 
 const { check, finish } = createChecks()
 const profile = process.env.E2E_PROFILE
@@ -130,6 +131,62 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   check('the focused composer gets a pane outline even in a single idle chat', await until(focusedChat(0), 2000))
   await js(`${pane(0)}.querySelector('.xterm-helper-textarea').focus()`)
   check('the terminal behind a chat cannot steal focus from the composer', await js(`document.activeElement === ${composer(0)}`))
+
+  const workPage = http.createServer((request, response) => {
+    if (request.url === '/opening') return // Leave initial navigation in flight until the user stops it.
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end('<title>Browser work fixture</title><p>페이지 준비</p>')
+  })
+  await new Promise((resolve, reject) => {
+    workPage.once('error', reject)
+    workPage.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    if (!await until(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.some(agent => agent.id === 'claude-1' && agent.mcpConnected))`)) {
+      throw new Error('the Claude fixture did not connect to MCP')
+    }
+    const agentTabId = await js(`${pane(0)}.dataset.localTabId`)
+    const browserTool = callAgentTool.bind(null, 'claude-1')
+    const origin = `http://127.0.0.1:${workPage.address().port}`
+    const tab = id => `document.querySelector('[data-tab-id="${id}"]')`
+    const bar = `${pane(0)}?.querySelector('.browser-agent-pane-bar')`
+    const barButton = label => `[...${bar}.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)})`
+    const opening = browserTool('browser_open', { url: origin + '/opening' }, true)
+    check('a first browser navigation is stoppable before an app tab opens', await until(`
+      !!${bar} && ${barButton('브라우저 보기')}?.disabled && !document.querySelector('[data-browser-tab]')`))
+    await js(`${barButton('작업 중지')}.click()`)
+    check('stopping an initial load cancels it without opening any app tab',
+      (await opening).error?.includes('사용자가 작업을 중지했습니다') && await until(`!${bar} && !document.querySelector('[data-browser-tab]')`) &&
+      !!await waitFor(() => read('claude-1-chat-interrupt').includes('esc')))
+    fs.writeFileSync(file('claude-1-chat-interrupt'), '')
+
+    const { tabId } = await browserTool('browser_open', { url: origin + '/work' })
+    await until(`!!${tab(tabId)}`)
+    await js(`${tab(agentTabId)}.click()`)
+    const work = browserTool('browser_do', { tabId, steps: [{ type: 'wait', text: '이 문구는 나타나지 않음', timeoutMs: 25000 }] }, true)
+    check('the chat pane shows the browser activity banner with view and stop', await until(`
+      !!${cover(0)} && ${bar}?.textContent.includes('브라우저 조작 중…') && !!${barButton('브라우저 보기')} && !!${barButton('작업 중지')}`))
+    await click(...await center(barButton('브라우저 보기')))
+    check('view browser focuses the specific tab used by this agent and its direct operation action', await until(`
+      ${tab(tabId)}?.classList.contains('active') && document.activeElement?.textContent === '직접 조작하기'`),
+      await js(`JSON.stringify({ tabActive: ${tab(tabId)}?.classList.contains('active'), focused: document.activeElement?.className,
+        stripVisible: !!document.querySelector('.browser-agent-strip')?.checkVisibility({ visibilityProperty: true }) })`))
+    await js(`${tab(agentTabId)}.click()`)
+    await chooseChatAction(0, '터미널 모드')
+    check('the same banner remains above the agent in terminal mode', await until(`!${cover(0)} && !!${barButton('작업 중지')}`))
+    await js(`${barButton('작업 중지')}.click()`)
+    check('stopping from the agent pane cancels the browser call and interrupts the CLI turn',
+      (await work).error?.includes('사용자가 작업을 중지했습니다') && !!await waitFor(() => read('claude-1-chat-interrupt').includes('esc')))
+    fs.writeFileSync(file('claude-1-chat-interrupt'), '')
+    await js(`${tab(tabId)}.querySelector('button[aria-label="탭 닫기"]').click()`)
+    await js(`${pane(0)}.querySelector('.xterm-helper-textarea').focus()`)
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
+    await until(`!!${cover(0)} && !${bar}`)
+  } finally {
+    workPage.closeAllConnections()
+    workPage.close()
+  }
   const screenshotComment = '이 영역을 봐 주세요.\n두 번째 줄도 확인해 주세요.'
   fs.writeFileSync(file('clipboard-comment'), screenshotComment)
   await setChatDraft('앞뒤')
@@ -1979,6 +2036,9 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   const tabsBeforeRestart = await js(`document.querySelectorAll('.terminal-tab').length`)
   await js(`window.electronAPI.agentMessageSetRole(${JSON.stringify(continued.id)}, '계정 검토')`)
   await chooseChatAction(0, '세션 다시 시작')
+  check('the pane shows that it is restarting while the new CLI starts', await until(`
+    ${currentPane(personalTab)}?.querySelector('.agent-restart-cover')?.textContent.includes('세션을 다시 시작하는 중')
+  `, 5000))
   const restartedClaude = await waitFor(() => js(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(agent =>
     agent.active && agent.shellId === ${currentPane(personalTab)}?.dataset.localShellId && agent.shellId !== ${JSON.stringify(continued.shellId)}))`))
   check('restart launches another Claude in the same pane, folder, profile and conversation', !!restartedClaude &&
@@ -1990,6 +2050,9 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     ${currentPane(personalTab)}?.querySelector('.agent-chat-log')?.textContent.includes('개인 테스트 대화') &&
     document.querySelectorAll('.terminal-tab').length === ${tabsBeforeRestart}
   `, 10000))
+  check('the restart cover goes away and a notice says it restarted', await until(`
+    !document.querySelector('.agent-restart-cover') && document.body.textContent.includes('세션을 다시 시작했습니다')
+  `, 5000))
 
   const currentCodex = await agentById(codexId)
   const codexTab = await js(`document.querySelector('[data-local-shell-id="${currentCodex.shellId}"]').dataset.localTabId`)

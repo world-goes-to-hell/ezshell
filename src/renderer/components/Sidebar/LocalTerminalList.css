@@ -835,20 +835,59 @@
 }
 
 /* Card colour dialog (ProjectColorDialog.tsx) */
-.modal-content.project-color-dialog { width: min(420px, calc(100vw - 32px)); max-width: none; padding: 18px; }
-.project-color-dialog .modal-title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; }
-.project-color-preview {
+.modal-content.project-color-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(780px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  padding: 18px;
+}
+.project-color-dialog .modal-title { flex: none; gap: 8px; margin: 0 0 12px; }
+.project-color-project-name {
   margin-inline-start: auto;
-  max-width: 50%;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  padding: 3px 10px;
-  border-inline-start: 3px solid var(--swatch);
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--swatch) 14%, var(--bg-secondary));
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 600;
+}
+.project-color-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-areas: 'controls panel';
+  gap: 16px;
+  min-height: 0;
+  overflow: auto;
+}
+.project-color-controls { grid-area: controls; min-width: 0; }
+.project-color-panel {
+  grid-area: panel;
+  align-self: start;
+  position: sticky;
+  top: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+.project-color-panel h3 {
+  margin: 0;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.project-color-panel-scroll { max-height: min(58vh, 460px); overflow: auto; overscroll-behavior: contain; }
+.project-color-panel-scroll .local-projects { margin-block: 4px 0; }
+.project-color-dialog .modal-actions { flex: none; }
+@media (max-width: 620px) {
+  .project-color-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'panel' 'controls'; gap: 10px; }
+  .project-color-panel { position: static; }
+  .project-color-panel-scroll { max-height: min(24vh, 150px); }
 }
 .project-color-section { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); }
 .project-color-section h3 { margin: 0; font-size: 12px; font-weight: 650; color: var(--text-secondary); }
@@ -889,6 +928,20 @@
   box-shadow: 0 0 0 1px var(--border);
 }
 .project-color-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.project-color-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr); gap: 6px; }
+.project-color-fields label { display: grid; gap: 3px; min-width: 0; color: var(--text-secondary); font-size: 11px; }
+.project-color-fields input {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 12px var(--font-mono);
+}
+.project-color-fields input[aria-invalid='true'] { border-color: var(--error-text); }
+.project-color-input-error { display: block; margin-top: 4px; color: var(--error-text); font-size: 11px; }
 .project-color-auto, .project-color-section > .btn-secondary { justify-self: start; }
 .project-color-schemes { display: grid; gap: 4px; }
 .project-color-scheme { display: flex; align-items: flex-start; gap: 8px; padding: 5px 6px; border-radius: var(--radius-sm); cursor: pointer; }

@@ -1,0 +1,510 @@
+const fs = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+const { connect, createChecks, openLocalAgent, pageProblems, unlock } = require('../support/driver')
+const { callAgentTool } = require('../support/callAgentTool')
+
+const { check, finish } = createChecks()
+const fixtureUser = 'test-user'
+const fixturePassword = 'fixture-password-141'
+const readyText = '테스트 로그인 완료'
+const quote = JSON.stringify
+const tool = callAgentTool.bind(null, 'codex-1')
+
+async function serve(host) {
+  const redirects = new Map()
+  const documents = new Map()
+  const visits = new Set()
+  const server = http.createServer((request, response) => {
+    visits.add(request.url)
+    const target = redirects.get(request.url)
+    if (target) {
+      response.writeHead(302, { Location: target })
+      response.end()
+      return
+    }
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(documents.get(request.url) ?? `<!doctype html><html lang="ko"><meta charset="utf-8"><title>브라우저 에이전트 시험</title>
+      <h1>시험 로그인</h1>
+      <form id="login">
+        <label>사용자 이름 <input name="username" autocomplete="username"></label>
+        <label>비밀번호 <input name="password" type="password" autocomplete="current-password"></label>
+        <button>로그인</button>
+      </form><p id="result" role="status"></p>
+      <script>
+        document.querySelector('form').addEventListener('submit', event => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          const accepted = data.get('username') === ${quote(fixtureUser)} && data.get('password') === ${quote(fixturePassword)};
+          setTimeout(() => { document.querySelector('#result').textContent = accepted ? ${quote(readyText)} : '입력 오류'; }, 1200);
+        });
+      </script></html>`)
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, host, resolve)
+  })
+  return { server, origin: `http://${host}:${server.address().port}`, redirects, documents, visits }
+}
+
+function elementRef(tree, role, label) {
+  const line = tree.split('\n').find(row => row.trimStart().startsWith(`${role} ${quote(label)}`))
+  const ref = line?.match(/\[(e\d+)\]/)?.[1]
+  if (!ref) throw new Error(`Missing ${role} ${label} in the compact browser snapshot`)
+  return ref
+}
+
+async function captureLivePage(main, page, viewport) {
+  const { result: appImage } = await main.send('Page.captureScreenshot', { format: 'png' })
+  const { result: pageImage } = await page.send('Page.captureScreenshot', { format: 'png' })
+  // The two WebContents have separate screenshots even though Electron layers them in the same window.
+  const capture = await main.js(`(async () => {
+    const decode = data => createImageBitmap(new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], { type: 'image/png' }))
+    const [app, page] = await Promise.all([decode(${quote(appImage.data)}), decode(${quote(pageImage.data)})])
+    const canvas = new OffscreenCanvas(app.width, app.height)
+    const ctx = canvas.getContext('2d')
+    const bounds = ${viewport}.getBoundingClientRect()
+    const scale = app.width / innerWidth
+    ctx.drawImage(app, 0, 0)
+    ctx.drawImage(page, bounds.x * scale, bounds.y * scale, bounds.width * scale, bounds.height * scale)
+    const pixel = [...ctx.getImageData((bounds.x + 28) * scale, (bounds.y + 28) * scale, 1, 1).data]
+    const png = await canvas.convertToBlob()
+    const data = await new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result.split(',')[1])
+      reader.onerror = reject
+      reader.readAsDataURL(png)
+    })
+    return { pixel, data }
+  })()`)
+  if (process.env.E2E_OUT) fs.writeFileSync(path.join(process.env.E2E_OUT, 'browser-agent-live-page.png'), Buffer.from(capture.data, 'base64'))
+  return capture.pixel
+}
+
+async function run() {
+  if (process.env.E2E_APP || process.platform !== 'win32') {
+    console.log('SKIP browser agent needs the Windows agent fixture')
+    return
+  }
+  const local = await serve('127.0.0.1')
+  let outside
+  let redirectEnd
+  let main
+  let page
+  let livePage
+  try {
+    outside = await serve('127.0.0.2') // A private fixture origin outside the three automatic exceptions.
+    redirectEnd = await serve('127.0.0.2') // A different port is a different origin.
+    main = await connect()
+    const { js, send, until } = main
+    const modal = `document.querySelector('.browser-agent-permission[role="alertdialog"]')`
+    const tab = tabId => `document.querySelector('[data-tab-id="${tabId}"]')`
+    const root = tabId => `document.querySelector('[data-browser-tab-id="${tabId}"]')`
+    const menuItem = label => `[...document.querySelectorAll('.tab-context-menu [role="menuitem"]')].find(item => item.textContent.trim() === ${quote(label)})`
+    const requireState = async expression => { if (!await until(expression)) throw new Error(`Timed out: ${expression}`) }
+    const choosePermission = async (label, origin) => {
+      await requireState(`${modal}?.querySelector('code')?.textContent === ${quote(origin)}`)
+      const button = `[...${modal}.querySelectorAll('button')].find(button => button.textContent === ${quote(label)})`
+      await main.click(...await main.center(button))
+      await requireState(`${modal}?.querySelector('code')?.textContent !== ${quote(origin)}`)
+    }
+    const openContext = async tabId => {
+      await js(`${tab(tabId)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 360, clientY: 55 }))`)
+      await requireState(`!!${menuItem('탭 닫기')}`)
+    }
+
+    await unlock(main)
+    await openLocalAgent(main, 'codex', process.env.E2E_PROFILE)
+    await requireState(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.some(agent => agent.id === 'codex-1' && agent.mcpConnected))`)
+    await tool('set_role', { role: '개발D' })
+
+    local.documents.set('/group-primary', `<!doctype html><title>Group start</title>
+      <a href="/group-popup" target="_blank">Local popup</a>
+      <button onclick="window.open('/group-window-open')">Script popup</button>
+      <a href="${outside.origin}/group-consent" target="_blank">External popup</a>`)
+    local.documents.set('/group-popup', '<!doctype html><title>Hidden popup</title><button onclick="this.textContent=\'Updated\'">Update</button>')
+    const primary = await tool('browser_open', { url: local.origin + '/group-primary' })
+    await requireState(`${tab(primary.tabId)}?.classList.contains('active')`)
+    const group = `window.electronAPI.browserReviewState(${quote(primary.tabId)}).then(state => state?.group)`
+    const groupClick = async (role, label) => {
+      const { tree } = await tool('browser_snapshot', { tabId: primary.tabId, interactive: true })
+      const result = await tool('browser_do', { tabId: primary.tabId, steps: [{ type: 'click', ref: elementRef(tree, role, label) }] })
+      if (result.done !== 1) throw new Error(`${label}: ${result.error}`)
+    }
+    await groupClick('link', 'Local popup')
+    await requireState(`${group}.then(group => group?.pages.some(page => page.title === 'Hidden popup'))`)
+    const popup = (await tool('browser_tabs')).tabs.find(page => page.url?.endsWith('/group-popup'))
+    check('a popup joins its opener group without opening an app tab', popup?.groupId === primary.groupId &&
+      popup.primary === false && popup.openedBy === 'popup' && await js(`!${tab(popup.tabId)}`))
+    const popupMember = { tabId: primary.tabId, pageId: popup.tabId }
+    const firstThumbnail = await js(`window.electronAPI.browserAgentGroupThumbnail(${quote(popupMember)})`)
+    check('a popup can provide its thumbnail before selection or further work', firstThumbnail?.mimeType === 'image/jpeg' &&
+      firstThumbnail.data.length > 0)
+    const hidden = await tool('browser_snapshot', { tabId: popup.tabId, interactive: true })
+    const changed = await tool('browser_do', { tabId: popup.tabId, steps: [{ type: 'click', ref: elementRef(hidden.tree, 'button', 'Update') }] })
+    const hiddenImage = await tool('browser_screenshot', { tabId: popup.tabId, annotated: true })
+    check('a hidden extra page can be read, clicked and captured before selection', changed.done === 1 && changed.diff.includes('Updated') &&
+      hiddenImage.some(item => item.type === 'image') && await js(`${group}.then(group => group.activePageId === ${quote(primary.tabId)})`))
+    const extra = `${root(primary.tabId)}?.querySelector('.browser-extra-tabs')`
+    const card = pageId => `${extra}?.querySelector('[data-page-id="${pageId}"]')`
+    check('the added page gets a right-side card with its title and origin', await until(`
+      ${card(popup.tabId)}?.textContent.includes('Hidden popup') && ${card(popup.tabId)}.textContent.includes(${quote(local.origin)}) &&
+      ${extra}.getBoundingClientRect().left >= ${root(primary.tabId)}.querySelector('.browser-review-viewport').getBoundingClientRect().right`))
+    check('the card paints the background page thumbnail without first selecting that page', await until(`
+      ${card(popup.tabId)}.querySelector('img')?.naturalWidth > 0`))
+    const divider = `${root(primary.tabId)}.querySelector('.browser-extra-tabs-divider')`
+    const [dividerX, dividerY] = await main.center(divider)
+    const oldWidth = await js(`${extra}.clientWidth`)
+    await main.move(dividerX, dividerY)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: dividerX, y: dividerY, button: 'left', buttons: 1, clickCount: 1 })
+    const dragging = await until(`${divider}.dataset.state === 'resizing'`, 2000)
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dividerX - 10, y: dividerY, buttons: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: dividerX - 100, y: dividerY, buttons: 1 })
+    const wider = dragging && await until(`${extra}.clientWidth > ${oldWidth}`, 2000)
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: dividerX - 100, y: dividerY, button: 'left', buttons: 0, clickCount: 1 })
+    check('dragging the column divider gives the cards more room', wider, await js(`
+      JSON.stringify({ before: ${oldWidth}, after: ${extra}.clientWidth, size: ${divider}.getAttribute('aria-valuenow'),
+        dragging: ${dragging}, hit: document.elementFromPoint(${dividerX}, ${dividerY})?.className })`))
+    await js(`${root(primary.tabId)}.style.width = '300px'`)
+    const narrowWidth = await js(`${extra}.clientWidth`)
+    await js(`${divider}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`)
+    check('the column can also shrink in a narrow pane', await until(`${extra}.clientWidth < ${narrowWidth}`))
+    await js(`${root(primary.tabId)}.style.removeProperty('width')`)
+    await js(`${extra}.querySelector('[aria-label="추가 탭 접기"]').click()`)
+    check('collapsing the column gives the workspace back to the page', await until(`
+      ${extra}.classList.contains('is-collapsed') && !${card(popup.tabId)} && ${extra}.clientWidth < ${oldWidth}`))
+    await js(`${extra}.querySelector('[aria-label="추가 탭 펼치기"]').click()`)
+    await requireState(`!!${card(popup.tabId)}`)
+    await main.shot('browser-agent-extra-tabs')
+    await js(`${card(popup.tabId)}.querySelector('.browser-extra-tab-select').click()`)
+    check('selecting a card moves it to the main viewport and shows the original page in the column', await until(`
+      (async () => (await ${group}).activePageId === ${quote(popup.tabId)} && !!${card(primary.tabId)})()`))
+    await js(`${card(primary.tabId)}.querySelector('.browser-extra-tab-select').click()`)
+    await requireState(`${group}.then(group => group.activePageId === ${quote(primary.tabId)})`)
+    await groupClick('button', 'Script popup')
+    await requireState(`${group}.then(group => group?.pages.filter(page => page.openedBy === 'popup').length === 2)`)
+    check('window.open also creates a grouped page', local.visits.has('/group-window-open'))
+    await groupClick('link', 'External popup')
+    await requireState(`${modal}?.querySelector('code')?.textContent === ${quote(outside.origin)}`)
+    check('an external popup sends no request while permission is pending', !outside.visits.has('/group-consent'))
+    await choosePermission('거부', outside.origin)
+    check('denying an external popup leaves no extra page and sends no request', !outside.visits.has('/group-consent') &&
+      await js(`${group}.then(group => group.pages.length === 3)`))
+
+    await openLocalAgent(main, 'codex', process.env.E2E_PROFILE)
+    await requireState(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.some(agent => agent.id === 'codex-2' && agent.mcpConnected))`)
+    const otherTool = callAgentTool.bind(null, 'codex-2')
+    const working = tool('browser_do', { tabId: primary.tabId, steps: [{ type: 'wait', text: 'never-shown', timeoutMs: 3500 }] })
+    try {
+      await requireState(`${group}.then(group => group?.pages.some(page => page.primary && page.agentControl?.busy))`)
+      const other = await otherTool('browser_open', { url: local.origin + '/group-other' })
+      const theirs = (await otherTool('browser_tabs')).tabs
+      await working
+      const ours = (await tool('browser_tabs')).tabs
+      const foreign = await otherTool('browser_snapshot', { tabId: primary.tabId }, true)
+      await requireState(`!!${tab(other.tabId)}`)
+      check('another agent opens a separate app tab during active work', other.groupId !== primary.groupId &&
+        other.primary === true && theirs.length === 1 && theirs[0].tabId === other.tabId && !ours.some(page => page.tabId === other.tabId) &&
+        !!foreign.error)
+      const member = popupMember
+      const wrongGroup = { tabId: other.tabId, pageId: popup.tabId }
+      check('group IPC rejects a page belonging to a different group', await js(`(async () => {
+        const api = window.electronAPI
+        return !(await api.browserAgentGroupSelect(${quote(wrongGroup)})).success &&
+          !(await api.browserAgentGroupClose(${quote(wrongGroup)})).success &&
+          await api.browserAgentGroupThumbnail(${quote(wrongGroup)}) === null
+      })()`))
+      const thumbnail = await js(`window.electronAPI.browserAgentGroupThumbnail(${quote(member)})`)
+      check('the main window can request a small thumbnail for a grouped page', thumbnail?.mimeType === 'image/jpeg' && thumbnail.data.length > 0)
+      check('the main window can display and close an additional page', await js(`(async () => {
+        const api = window.electronAPI
+        if (!(await api.browserAgentGroupSelect(${quote(member)})).success) return false
+        if ((await api.browserReviewState(${quote(primary.tabId)})).group.activePageId !== ${quote(popup.tabId)}) return false
+        if (!(await api.browserAgentGroupClose(${quote(member)})).success) return false
+        return (await api.browserReviewState(${quote(primary.tabId)})).group.activePageId === ${quote(primary.tabId)}
+      })()`))
+      await js(`window.electronAPI.browserReviewClose(${quote(other.tabId)})`)
+    } finally {
+      await working
+    }
+    await js(`${tab(primary.tabId)}.click()`)
+    const lastCard = `${extra}?.querySelector('.browser-extra-tab-close')`
+    await requireState(`!!${lastCard}`)
+    await js(`${lastCard}.click()`)
+    check('closing the last additional card hides the column and restores full page width', await until(`
+      !${extra} && Math.abs(${root(primary.tabId)}.querySelector('.browser-review-page').getBoundingClientRect().width - ${root(primary.tabId)}.clientWidth) <= 1`))
+    await js(`window.electronAPI.browserReviewClose(${quote(primary.tabId)})`)
+    await requireState(`${group}.then(group => !group)`)
+    check('closing the app tab releases its hidden pages', (await tool('browser_tabs')).tabs.length === 0 &&
+      (await otherTool('browser_tabs')).tabs.length === 0)
+
+    const loginUrl = local.origin + '/login'
+    const opened = await tool('browser_open', { url: loginUrl })
+    const tabId = opened.tabId
+    check('opening loopback returns a compact snapshot and bypasses the permission dialog', !!tabId && !!opened.snapshot && await js(`!${modal}`))
+    await requireState(`!!${tab(tabId)} && ${root(tabId)}?.querySelector('.browser-review-page').dataset.agentControl === 'assigned'`)
+    check('the tab and page show which agent owns them', await until(`
+      ${tab(tabId)}.querySelector('.browser-agent-tab-status').textContent.includes('개발D') &&
+      ${root(tabId)}.querySelector('.browser-agent-strip').textContent.includes('개발D')`))
+    const { tree } = await tool('browser_snapshot', { tabId, interactive: true })
+    const username = elementRef(tree, 'textbox', '사용자 이름')
+    const password = elementRef(tree, 'textbox', '비밀번호')
+    const submit = elementRef(tree, 'button', '로그인')
+    const start = performance.now()
+    const login = tool('browser_do', { tabId, steps: [
+      { type: 'fill', ref: username, text: fixtureUser },
+      { type: 'fill', ref: password, text: fixturePassword },
+      { type: 'click', ref: submit },
+      { type: 'wait', text: readyText }
+    ] }).then(result => ({ result, elapsed: Math.round(performance.now() - start) }))
+    check('the tab and the page both show active control during the batch', await until(`
+      ${tab(tabId)}.querySelector('.browser-agent-tab-status')?.textContent.includes('개발D 조작 중') &&
+      ${root(tabId)}.querySelector('.browser-agent-strip')?.textContent.includes('개발D 조작 중')`))
+    const { result, elapsed } = await login
+    const responseText = JSON.stringify(result)
+    check('one browser_do call submits the two fields and waits for the result', result.done === 4 && responseText.includes(readyText),
+      `one call, ${elapsed} ms, ${responseText.length} characters, ${Buffer.byteLength(responseText)} UTF-8 bytes, ${result.done} steps${result.error ? `, ${result.error}` : ''}`)
+    const postLogin = await tool('browser_snapshot', { tabId })
+    check('the password is absent from the snapshot and the batch response', !JSON.stringify(postLogin).includes(fixturePassword)
+      && JSON.stringify(postLogin).includes('••••') && !responseText.includes(fixturePassword))
+    const screenshot = await tool('browser_screenshot', { tabId, annotated: true })
+    check('annotated capture comes back as MCP image content', screenshot.some(item => item.type === 'image' && item.mimeType.startsWith('image/') && item.data.length > 500))
+
+    page = await connect(target => target.url === loginUrl, { focus: false })
+    await page.click(...await page.center(`document.querySelector('input[name="username"]')`))
+    check('a user click pauses the agent and shows the resume button', await until(`
+      ${root(tabId)}?.querySelector('.browser-review-page').dataset.agentControl === 'paused' &&
+      ${root(tabId)}?.querySelector('.browser-agent-strip button')?.textContent === '다시 맡기기'`))
+    const paused = await tool('browser_snapshot', { tabId }, true)
+    check('the paused tab rejects agent reads until the user resumes control', paused.error?.includes('사용자가 조작 중'))
+    await js(`${root(tabId)}.querySelector('.browser-agent-strip button')?.click()`)
+    await requireState(`${root(tabId)}.querySelector('.browser-review-page').dataset.agentControl === 'assigned'`)
+    check('the agent can read the tab again after resuming', Boolean((await tool('browser_snapshot', { tabId })).tree))
+
+    const denied = tool('browser_do', { tabId, steps: [{ type: 'navigate', url: outside.origin + '/denied' }] }, true)
+    await requireState(`${modal}?.querySelector('code')?.textContent === ${quote(outside.origin)}`)
+    check('an external origin prompts on the app with the requesting agent and safe default focus', await js(`
+      ${modal}.textContent.includes('개발D') && document.activeElement.textContent === '거부'`))
+    await main.shot('browser-agent-permission')
+    await choosePermission('거부', outside.origin)
+    check('the app buttons accept pointer input over the existing page and deny the network request', !!(await denied).error &&
+      !outside.visits.has('/denied'))
+
+    local.redirects.set('/redirect-start', outside.origin + '/redirect-middle')
+    outside.redirects.set('/redirect-middle', redirectEnd.origin + '/redirect-end')
+    const redirected = tool('browser_open', { url: local.origin + '/redirect-start' }, true)
+    await choosePermission('이번만', outside.origin)
+    await choosePermission('거부', redirectEnd.origin)
+    check('each redirect asks for its own origin before sending the request', !!(await redirected).error &&
+      outside.visits.has('/redirect-middle') && !redirectEnd.visits.has('/redirect-end'))
+
+    local.documents.set('/frame-navigation', `<!doctype html><title>Frame navigation</title>
+      <iframe name="preview" title="Preview" src="/frame-initial"></iframe>
+      <a target="preview" href="/frame-local">Local preview</a>
+      <a target="preview" href="${outside.origin}/frame-external">External preview</a>
+      <a target="preview" href="/frame-redirect">Redirected preview</a>`)
+    local.redirects.set('/frame-redirect', outside.origin + '/frame-redirect-end')
+    const frameTab = await tool('browser_open', { url: local.origin + '/frame-navigation' })
+    await requireState(`${tab(frameTab.tabId)}?.classList.contains('active')`)
+    const clickFrameLink = async label => {
+      const { tree } = await tool('browser_snapshot', { tabId: frameTab.tabId, interactive: true })
+      return tool('browser_do', { tabId: frameTab.tabId, steps: [{ type: 'click', ref: elementRef(tree, 'link', label) }] })
+    }
+    const localFrame = await clickFrameLink('Local preview')
+    const externalFrame = await clickFrameLink('External preview')
+    const redirectedFrame = await clickFrameLink('Redirected preview')
+    check('controlled subframes can navigate to a permitted origin', localFrame.done === 1 &&
+      local.visits.has('/frame-initial') && local.visits.has('/frame-local'))
+    check('unapproved subframe links and redirects send no request to the target origin', externalFrame.done === 1 &&
+      redirectedFrame.done === 1 && local.visits.has('/frame-redirect') && !outside.visits.has('/frame-external') &&
+      !outside.visits.has('/frame-redirect-end') && await js(`!${modal}`))
+
+    const allowed = tool('browser_open', { url: outside.origin + '/allowed' })
+    await choosePermission('늘 허락', outside.origin)
+    const outsideTab = (await allowed).tabId
+    await requireState(`!!${tab(outsideTab)}`)
+    check('always allow keeps the exact origin in the settings list', await js(`window.electronAPI.browserAgentOrigins().then(items => items.includes(${quote(outside.origin)}))`))
+    await js(`document.querySelector('.title-bar-btn[title="설정"]').click()`)
+    const settings = `document.querySelector('.settings-modal')`
+    await requireState(`!!${settings}`)
+    await js(`[...${settings}.querySelectorAll('[role="tab"]')].find(item => item.textContent.trim() === '브라우저')
+      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`)
+    const originRow = `${settings}.querySelector('.browser-agent-origins li')`
+    await requireState(`${originRow}?.querySelector('code')?.textContent === ${quote(outside.origin)}`)
+    await js(`${originRow}.querySelector('button').click()`)
+    await requireState(`!${originRow}`)
+    await js(`${settings}.querySelector('.modal-close-btn').click()`)
+    await requireState(`!${settings}`)
+    const once = tool('browser_open', { url: outside.origin + '/once' })
+    await choosePermission('이번만', outside.origin)
+    check('revoking reopens the prompt and once does not repopulate the persistent list', !!(await once).tabId &&
+      await js(`window.electronAPI.browserAgentOrigins().then(items => !items.includes(${quote(outside.origin)}))`))
+
+    await js(`window.electronAPI.browserReviewOpenLink(${quote(local.origin + '/manual')}, 'internal')`)
+    const active = `document.querySelector('.terminal-tab.active[data-browser-tab]')`
+    await requireState(`${active}?.dataset.tabId && !${active}.querySelector('.browser-agent-tab-status')`)
+    const manualId = await js(`${active}.dataset.tabId`)
+    check('the agent list excludes the user-owned tab', !JSON.stringify(await tool('browser_tabs')).includes(manualId))
+    await openContext(manualId)
+    await requireState(`!!${menuItem('에이전트에게 넘기기')}`)
+    await js(`${menuItem('에이전트에게 넘기기')}.focus()`)
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+    await requireState(`!!${menuItem('개발D (codex-1)')}`)
+    await js(`${menuItem('개발D (codex-1)')}.click()`)
+    await requireState(`!!${tab(manualId)}.querySelector('.browser-agent-tab-status')`)
+    check('handoff adds the tab to the agent list', JSON.stringify(await tool('browser_tabs')).includes(manualId))
+    await openContext(manualId)
+    await js(`${menuItem('에이전트 조작 끝내기')}.click()`)
+    await requireState(`!${tab(manualId)}.querySelector('.browser-agent-tab-status')`)
+    check('ending agent control removes the tab from the agent list', !JSON.stringify(await tool('browser_tabs')).includes(manualId))
+
+    local.documents.set('/stoppable', '<!doctype html><title>Stop fixture</title><a href="/stoppable-child" target="_blank">Open stop fixture</a>')
+    local.documents.set('/stoppable-child', `<!doctype html><html lang="ko"><meta charset="utf-8"><title>Stop fixture child</title>
+      <style>body{margin:0;font:16px system-ui;min-height:180vh;background:#f3f7ff;color:#17254a}
+      header{background:#1654d2;color:white;padding:48px 32px}main{padding:20px 32px}label{display:block;margin:12px 0}</style>
+      <header><h1>실시간 브라우저 조작</h1><p>에이전트와 직접 조작을 확인하는 시험 페이지</p></header>
+      <main><button id="agent" onclick="document.querySelector('#result').textContent='에이전트가 페이지를 갱신했습니다'">페이지 갱신</button>
+      <p id="result">갱신 대기 중</p>
+      <button id="user" onclick="this.dataset.clicked=(Number(this.dataset.clicked) || 0) + 1">사용자 클릭 시험</button>
+      <label>사용자 입력 시험 <input></label></main></html>`)
+    const stopTabId = (await tool('browser_open', { url: local.origin + '/stoppable' })).tabId
+    const stopTree = await tool('browser_snapshot', { tabId: stopTabId, interactive: true })
+    await tool('browser_do', { tabId: stopTabId, steps: [{ type: 'click', ref: elementRef(stopTree.tree, 'link', 'Open stop fixture') }] })
+    const stopCard = `${root(stopTabId)}?.querySelector('.browser-extra-tab')`
+    await requireState(`${stopCard}?.textContent.includes('Stop fixture child')`)
+    const stopChildId = await js(`${stopCard}.dataset.pageId`)
+    const strip = `${root(stopTabId)}?.querySelector('.browser-agent-strip')`
+    const viewport = `${root(stopTabId)}?.querySelector('.browser-review-viewport')`
+    const warning = `${root(stopTabId)}?.querySelector('.browser-agent-view-warning')`
+    const action = (container, label) => `[...${container}.querySelectorAll('button')].find(button => button.textContent === ${quote(label)})`
+    const waitStep = { type: 'wait', text: '이 문구는 나타나지 않음', timeoutMs: 25000 }
+    const childTree = await tool('browser_snapshot', { tabId: stopChildId, interactive: true })
+    const interactiveWork = tool('browser_do', { tabId: stopChildId, steps: [
+      { type: 'click', ref: elementRef(childTree.tree, 'button', '페이지 갱신') }, waitStep
+    ] }, true)
+    check('the work step stays visible on the background page card', await until(`
+      ${stopCard}?.querySelector('.browser-extra-tab-step')?.textContent === '페이지 응답 대기'`))
+    await js(`${stopCard}.querySelector('.browser-extra-tab-select').click()`)
+    const waiting = `${strip}?.querySelector('.browser-agent-step')?.textContent === '페이지 응답 대기'`
+    await requireState(waiting)
+    const direct = `${strip}.querySelector('.browser-agent-direct-toggle')`
+    await requireState(`${direct}?.textContent.trim() === '직접 조작하기' && ${viewport}.checkVisibility({ visibilityProperty: true })`)
+    livePage = await connect(target => target.url === local.origin + '/stoppable-child', { focus: false })
+    check('the agent updates the native page while direct input is blocked', await livePage.until(`
+      document.querySelector('#result').textContent === '에이전트가 페이지를 갱신했습니다'`, 3000) && await js(waiting))
+    const pixel = await captureLivePage(main, livePage, viewport)
+    check('the live browser screenshot contains the page under the work strip', pixel.join(',') === '22,84,210,255', pixel)
+
+    const userButton = `document.querySelector('#user')`
+    const [userX, userY] = await livePage.center(userButton)
+    await livePage.click(userX, userY)
+    const pageInput = `document.querySelector('input')`
+    await livePage.js(`${pageInput}.focus()`)
+    await livePage.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', text: 'a', windowsVirtualKeyCode: 65 })
+    await livePage.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 })
+    const blockedInput = await livePage.js(`({ clicks: Number(${userButton}.dataset.clicked || 0), typed: ${pageInput}.value })`)
+    const stillWorking = await js(waiting)
+    check('page clicks and typing are blocked without pausing the agent', !blockedInput.clicks && !blockedInput.typed && stillWorking,
+      JSON.stringify({ ...blockedInput, stillWorking }))
+    await livePage.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: userX, y: userY, deltaX: 0, deltaY: 100 })
+    const scroll = await livePage.js(`new Promise(resolve => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(scrollY)))
+    })`)
+    check('page scrolling is blocked while the agent is working', scroll === 0, `scrollY: ${scroll}`)
+    const pressTab = async driver => {
+      const params = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }
+      await driver.send('Input.dispatchKeyEvent', { ...params, type: 'rawKeyDown' })
+      await driver.send('Input.dispatchKeyEvent', { ...params, type: 'keyUp' })
+    }
+    const focusRequest = path.join(process.env.E2E_PROFILE, 'test-browser-native-focus')
+    fs.writeFileSync(`${focusRequest}.tmp`, local.origin + '/stoppable-child')
+    fs.renameSync(`${focusRequest}.tmp`, focusRequest)
+    const escapedToControls = await until(`document.activeElement === ${direct}`, 2000)
+    await pressTab(main)
+    check('the blocked page returns focus to the work strip and Tab reaches the stop button', escapedToControls &&
+      await until(`document.activeElement === ${action(strip, '작업 중지')}`, 2000),
+      await js(`JSON.stringify({ escapedToControls: ${escapedToControls}, focus: document.activeElement?.textContent.slice(0, 50) })`))
+
+    await main.click(...await main.center(direct))
+    await requireState(`!!${warning} && ${direct}.textContent.trim() === '다시 막기'`)
+    check('direct operation warns beside the live page and skips a confirmation dialog', await js(`
+      ${warning}.textContent.includes('조작 중인 화면을 직접 조작하면 오동작이 발생할 수 있습니다.') &&
+      ${viewport}.checkVisibility() && !document.querySelector('[role="alertdialog"]')`))
+    await main.click(...await main.center(direct))
+    await requireState(`${direct}?.textContent.trim() === '직접 조작하기' && !${warning}`)
+    await livePage.click(...await livePage.center(userButton))
+    check('blocking input again keeps the page visible and ignores the next click', await livePage.js(`!${userButton}.dataset.clicked`) && await js(waiting))
+    await main.click(...await main.center(direct))
+    await requireState(`!!${warning}`)
+    await livePage.click(...await livePage.center(userButton))
+    check('after enabling direct operation, the click reaches the page and pauses the group', await livePage.until(`${userButton}.dataset.clicked === '1'`) &&
+      await until(`window.electronAPI.browserReviewState(${quote(stopTabId)}).then(state =>
+        state.group.pages.every(page => page.agentControl?.paused))`))
+    await interactiveWork
+    await js(`${action(strip, '다시 맡기기')}.click()`)
+    await requireState(`${root(stopTabId)}.querySelector('.browser-review-page').dataset.agentControl === 'assigned'`)
+    const work = tool('browser_do', { tabId: stopChildId, steps: [waitStep, { type: 'navigate', url: local.origin + '/must-not-run-after-stop' }] }, true)
+    await requireState(waiting)
+    await js(`${action(strip, '작업 중지')}.click()`)
+    const stopped = await work
+    check('stopping cancels the wait, reports the reason, and never sends a remaining request',
+      stopped.error?.includes('사용자가 작업을 중지했습니다') && !local.visits.has('/must-not-run-after-stop'))
+    check('stopping releases the agent’s tabs and keeps the page visible', await until(`
+      !${strip} && ${viewport}.checkVisibility() && !${tab(stopTabId)}.querySelector('.browser-agent-tab-status')`) &&
+      (await tool('browser_tabs')).tabs.length === 0)
+    await livePage.click(...await livePage.center(userButton))
+    check('stopping also returns native page input to the user', await livePage.until(`${userButton}.dataset.clicked === '2'`, 3000))
+
+    const tools = `${root(stopTabId)}.querySelector('.browser-review-tools-toggle')`
+    const picker = `${root(stopTabId)}.querySelector('.browser-review-tool-toggle')`
+    const compose = `${root(stopTabId)}.querySelector('.browser-review-compose')`
+    const draft = `${compose}.querySelector('textarea')`
+    const attachments = `${compose}.querySelectorAll('.browser-review-attachments li')`
+    await js(`${tools}.click()`)
+    await requireState(`!!${picker}`)
+    await js(`${picker}.click()`)
+    await requireState(`!!${draft}`)
+    await js(`(() => {
+      const editor = ${draft}
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, '하위 페이지의 초안')
+      editor.dispatchEvent(new Event('input', { bubbles: true }))
+      ${compose}.querySelector('.browser-review-add-image').click()
+    })()`)
+    await requireState(`${attachments}.length === 2`)
+    const stopGroup = `window.electronAPI.browserReviewState(${quote(stopTabId)}).then(state => state?.group)`
+    await js(`${stopCard}.querySelector('.browser-extra-tab-select').click()`)
+    await requireState(`${stopGroup}.then(group => group.activePageId === ${quote(stopTabId)})`)
+    check('a draft and its attachments stay with their own page when switching', await until(`
+      ${draft}.value === '' && ${attachments}.length === 0`))
+    await js(`${stopCard}.querySelector('.browser-extra-tab-select').click()`)
+    await requireState(`${stopGroup}.then(group => group.activePageId === ${quote(stopChildId)})`)
+    check('returning to the page restores the draft and permits deleting its attachment', await until(`
+      ${draft}.value === '하위 페이지의 초안' && ${attachments}.length === 2`) &&
+      await js(`(${attachments}[0].querySelector('button').click(), true)`) && await until(`${attachments}.length === 1`))
+
+    const localFile = 'browser-agent-preview.html'
+    fs.writeFileSync(path.join(process.env.E2E_PROFILE, localFile), '<title>로컬 파일 미리보기</title>')
+    const preview = await js(`window.electronAPI.browserReviewOpenWorkspace(${quote(process.env.E2E_PROFILE)}, ${quote(localFile)})`)
+    if (!preview.success) throw new Error(preview.error)
+    await requireState(`${active}?.dataset.tabId && ${active}.dataset.tabId !== ${quote(manualId)}`)
+    const previewId = await js(`${active}.dataset.tabId`)
+    await requireState(`!!${root(previewId)}?.querySelector('[aria-label="로컬 파일 경로"]')`)
+    await openContext(previewId)
+    check('the local preview cannot be handed off from the menu or through the app IPC', await js(`!${menuItem('에이전트에게 넘기기')}`) &&
+      await js(`window.electronAPI.browserAgentAssign({ tabId: ${quote(previewId)}, agentId: 'codex-1' }).then(result => !result.success)`))
+
+    const problems = await pageProblems(main)
+    check('no app page errors', problems.length === 0, JSON.stringify(problems))
+  } finally {
+    livePage?.close()
+    page?.close()
+    main?.close()
+    for (const fixture of [local, outside, redirectEnd]) {
+      fixture?.server.closeAllConnections()
+      fixture?.server.close()
+    }
+  }
+}
+
+run().then(finish).catch(error => { console.error(error); process.exitCode = 1 })

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { RiRestartLine } from 'react-icons/ri'
+import { create } from 'zustand'
 import { swapPaneShell } from '../lib/agentSessionDrop'
 import { queueChatView } from '../lib/pendingChatViews'
 import type { PaneId } from '../lib/splitTree'
@@ -11,6 +12,19 @@ import type { LocalAgentStatus } from '../types'
 
 const TITLE = '세션 다시 시작'
 const UNAVAILABLE = '재시작을 사용할 수 없습니다.'
+
+// Shells whose agent is being restarted, read by the pane's cover (the menu that started it has closed)
+export const useAgentRestartingStore = create<{ shells: ReadonlySet<string> }>(() => ({ shells: new Set() }))
+
+function markRestarting(shellId: string, on: boolean) {
+  useAgentRestartingStore.setState(({ shells }) => {
+    if (shells.has(shellId) === on) return { shells }
+    const next = new Set(shells)
+    if (on) next.add(shellId)
+    else next.delete(shellId)
+    return { shells: next }
+  })
+}
 
 export function useAgentSessionRestart({ tabId, pane, shellId, menuOpen, status, draftPending = false, sending = false }: {
   tabId: string; pane: PaneId; shellId: string; menuOpen: boolean; status?: LocalAgentStatus
@@ -46,12 +60,18 @@ export function useAgentSessionRestart({ tabId, pane, shellId, menuOpen, status,
         danger: true
       })) return
       const chat = isChatShown(shellId)
+      // The new CLI may take several seconds to show its input box: the pane says so meanwhile (AgentRestartCover)
+      markRestarting(shellId, true)
       const result = await swapPaneShell(tabId, { pane, shellId }, () => agentChatRestart(shellId), '칸의 셸이 바뀌었습니다. 다시 시도해 주세요.')
       if (!result.ok) toast.error('세션을 다시 시작하지 못했습니다', result.error)
-      else if (chat) queueChatView(tabId, pane)
+      else {
+        if (chat) queueChatView(tabId, pane)
+        toast.success('세션을 다시 시작했습니다', '같은 대화를 이어서 열고 MCP와 설정을 다시 읽었습니다.')
+      }
     } catch {
       toast.error('세션을 다시 시작하지 못했습니다', UNAVAILABLE)
     } finally {
+      markRestarting(shellId, false)
       restartPending.current = false
       setRestarting(false)
     }

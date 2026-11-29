@@ -319,6 +319,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('local-shell-sleep', listener);
   },
   agentMessagesSnapshot: () => ipcRenderer.invoke('agent-messages-state'),
+  // Older messages for the panel, and the stored messages' settings (설정 > 에이전트 메시지)
+  agentMessagesBefore: (before, limit) => ipcRenderer.invoke('agent-messages-before', before, limit),
+  agentMessagesHistory: (before, limit, search) => ipcRenderer.invoke('agent-messages-history', before, limit, search),
+  agentMessageStorage: () => ipcRenderer.invoke('agent-message-storage'),
+  agentMessageStorageSet: (next) => ipcRenderer.invoke('agent-message-storage-set', next),
+  agentMessageStorageCount: (filter) => ipcRenderer.invoke('agent-message-storage-count', filter),
+  agentMessageStorageRemove: (filter) => ipcRenderer.invoke('agent-message-storage-remove', filter),
   agentMessageSendCopiedText: (to, text) => ipcRenderer.invoke('agent-message-send-copied-text', to, text),
   agentMessageSetRole: (id, role) => ipcRenderer.invoke('agent-message-set-role', id, role),
   browserReviewOpen: () => ipcRenderer.invoke('browser-review-open'),
@@ -332,19 +339,47 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   browserReviewState: (id) => ipcRenderer.invoke('browser-review-state', id),
   browserReviewAction: (id, request) => ipcRenderer.invoke('browser-review-action', id, request),
-  browserReviewAddImages: (id, source) => ipcRenderer.invoke('browser-review-add-images', id, source),
-  browserReviewRemoveImage: (id, imageId) => ipcRenderer.send('browser-review-remove-image', id, imageId),
+  browserReviewAddImages: (id, source, pageId) => ipcRenderer.invoke('browser-review-add-images', id, source, pageId),
+  browserReviewRemoveImage: (id, imageId, pageId) => ipcRenderer.send('browser-review-remove-image', id, imageId, pageId),
   browserReviewLogins: (id, request) => ipcRenderer.invoke('browser-review-logins', id, request),
   browserReviewImportData: (id, request) => ipcRenderer.invoke('browser-review-import-data', id, request),
   browserReviewBounds: (id, bounds) => ipcRenderer.send('browser-review-bounds', id, bounds),
   browserReviewClose: (id) => ipcRenderer.send('browser-review-close', id),
+  browserAgentPermissions: () => ipcRenderer.invoke('browser-agent-permissions'),
+  onBrowserAgentPermission: (callback) => {
+    const handler = (_event, permission) => callback(permission)
+    ipcRenderer.on('browser-agent-permission', handler)
+    return () => ipcRenderer.removeListener('browser-agent-permission', handler)
+  },
+  onBrowserAgentPermissionClosed: (callback) => {
+    const handler = (_event, id) => callback(id)
+    ipcRenderer.on('browser-agent-permission-closed', handler)
+    return () => ipcRenderer.removeListener('browser-agent-permission-closed', handler)
+  },
+  browserAgentPermissionDecide: (request) => ipcRenderer.invoke('browser-agent-permission-decide', request),
+  browserAgentAssign: (request) => ipcRenderer.invoke('browser-agent-assign', request),
+  browserAgentRelease: (request) => ipcRenderer.invoke('browser-agent-release', request),
+  browserAgentResume: (request) => ipcRenderer.invoke('browser-agent-resume', request),
+  browserAgentStopWork: (request) => ipcRenderer.invoke('browser-agent-stop-work', request),
+  browserAgentDirectInput: (request) => ipcRenderer.invoke('browser-agent-direct-input', request),
+  browserAgentGroupSelect: (request) => ipcRenderer.invoke('browser-agent-group-select', request),
+  browserAgentGroupClose: (request) => ipcRenderer.invoke('browser-agent-group-close', request),
+  browserAgentGroupThumbnail: (request) => ipcRenderer.invoke('browser-agent-group-thumbnail', request),
+  browserAgentOpenings: () => ipcRenderer.invoke('browser-agent-openings'),
+  onBrowserAgentOpening: (callback) => {
+    const handler = (_event, opening) => callback(opening)
+    ipcRenderer.on('browser-agent-opening', handler)
+    return () => ipcRenderer.removeListener('browser-agent-opening', handler)
+  },
+  browserAgentOrigins: () => ipcRenderer.invoke('browser-agent-origins'),
+  browserAgentForgetOrigin: (request) => ipcRenderer.invoke('browser-agent-forget-origin', request),
   onBrowserReviewState: (callback) => {
     const listener = (_event, id, state) => callback(id, state);
     ipcRenderer.on('browser-review-state', listener);
     return () => ipcRenderer.removeListener('browser-review-state', listener);
   },
   onBrowserReviewFocus: (callback) => {
-    const listener = (_event, id) => callback(id);
+    const listener = (_event, id, focusControls) => callback(id, focusControls);
     ipcRenderer.on('browser-review-focus', listener);
     return () => ipcRenderer.removeListener('browser-review-focus', listener);
   },
@@ -457,6 +492,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('agent-chat-capture', handler);
     return () => ipcRenderer.removeListener('agent-chat-capture', handler);
   },
+  // The quick work picker's layout view: main asks where each local shell sits in the tabs
+  onLocalPaneMapRequest: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on('local-pane-map-request', handler);
+    return () => ipcRenderer.removeListener('local-pane-map-request', handler);
+  },
+  localPaneMapReply: (id, tabs) => ipcRenderer.send('local-pane-map-reply', id, tabs),
   dbDdl: (dbId, database, schema, table) => ipcRenderer.invoke('db-ddl', { dbId, database, schema, table }),
   dbRelations: (dbId, sources) => ipcRenderer.invoke('db-relations', { dbId, sources }),
   // Oracle's client libraries, for Oracle servers older than 12.1 (the DB account dialog)

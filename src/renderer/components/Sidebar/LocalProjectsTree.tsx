@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
 import { SiNodedotjs, SiSpringboot, SiVuedotjs } from 'react-icons/si'
 import type { IconType } from 'react-icons'
@@ -17,7 +17,7 @@ import { LocalSessionAgents } from './LocalSessionAgents'
 import { RunPresetAddButton, RunPresetsSection, requestAddRunPreset } from './RunPresetsSection'
 import { NestedRepositoryList, NestedRepositorySummary } from './NestedRepositories'
 import { useNestedRepositories, useNestedRepositoryProjects } from '../../stores/nestedRepositoryStore'
-import { assignProjectHues } from '../../lib/localProjectColors'
+import { assignProjectColors, projectColor } from '../../lib/localProjectColors'
 import { useProjectColors } from '../../hooks/useProjectColors'
 import { ProjectColorDialog } from './ProjectColorDialog'
 
@@ -135,8 +135,10 @@ export function LocalProjectsTree({
   const [folderMenu, setFolderMenu] = useState<{ position: { x: number; y: number }; folder: string; name: string } | null>(null)
   // Card colours: picked per project, the rest shared out by count and order (lib/localProjectColors.ts)
   const colorSettings = useProjectColors()
-  const projectHues = useMemo(() => assignProjectHues(nodes.map(projectKeyOf), colorSettings), [nodes, colorSettings])
-  const [colorTarget, setColorTarget] = useState<{ key: string; name: string } | null>(null)
+  const projectKeys = useMemo(() => nodes.map(projectKeyOf), [nodes])
+  const projectColors = useMemo(() => assignProjectColors(projectKeys, colorSettings), [projectKeys, colorSettings])
+  const treeRef = useRef<HTMLUListElement>(null)
+  const [colorTarget, setColorTarget] = useState<ProjectNode | null>(null)
   const canOpenFolder = typeof window.electronAPI.localProjectOpenFolder === 'function'
   const openInExplorer = async (folder: string) => {
     const result = await window.electronAPI.localProjectOpenFolder?.(folder).catch(() => null)
@@ -151,7 +153,7 @@ export function LocalProjectsTree({
   const folderItem = (folder: string): TerminalMenuItem[] => canOpenFolder
     ? [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openInExplorer(folder) }] : []
   const colorItem = (project: ProjectNode | undefined): TerminalMenuItem[] => project
-    ? [{ label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget({ key: projectKeyOf(project), name: project.name }) }] : []
+    ? [{ label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget(project) }] : []
   const projectItems = (folder: string): TerminalMenuAction[] => {
     const project = nodes.find(node => node.folder === folder)
     if (!project?.isFolder || !nestedSummaries[pathKey(folder)]?.count) return menuSections(folderItem(folder), colorItem(project))
@@ -249,8 +251,9 @@ export function LocalProjectsTree({
     }
   } : {}
   return (<>
-    <ul className="local-projects">
+    <ul className="local-projects" ref={treeRef}>
       {nodes.map(project => {
+        const color = projectColors[projectKeyOf(project)]
         const projectKey = projectFoldKey(project.folder)
         const isProjectOpen = !folded.has(projectKey)
         const plainNested = project.isFolder && !!nestedSummaries[pathKey(project.folder)]?.count
@@ -261,7 +264,7 @@ export function LocalProjectsTree({
         const lone = project.worktrees.length === 1 ? project.worktrees[0] : undefined
         return (
           <li key={projectKey} className={`local-project${dropTarget === projectKey ? ' is-drop-target' : ''}`} data-project-folder={project.folder}
-            style={{ '--local-project-hue': projectHues[projectKeyOf(project)] } as CSSProperties} {...dropProps(project, projectKey)}>
+            style={{ '--local-project-hue': color.hue, '--local-project-color': color.css } as CSSProperties} {...dropProps(project, projectKey)}>
             <div className="local-project-head" onContextMenu={event => openFolderMenu(event, project.folder, project.name)}>
               <button
                 type="button"
@@ -392,8 +395,9 @@ export function LocalProjectsTree({
       {folderMenu && <TerminalContextMenu key={`${folderMenu.folder}:${folderMenu.position.x}:${folderMenu.position.y}`}
         position={folderMenu.position} top={[]} onClose={() => setFolderMenu(null)}
         target={{ name: folderMenu.name, hint: '프로젝트', items: projectItems(folderMenu.folder) }} />}
-      {colorTarget && <ProjectColorDialog projectKey={colorTarget.key} name={colorTarget.name}
-        autoHue={assignProjectHues(nodes.map(projectKeyOf), { ...colorSettings, manual: Object.fromEntries(Object.entries(colorSettings.manual).filter(([key]) => key !== colorTarget.key)) })[colorTarget.key] ?? colorSettings.baseHue}
+      {colorTarget && <ProjectColorDialog projectKey={projectKeyOf(colorTarget)} folder={colorTarget.folder}
+        name={colorTarget.name} source={treeRef}
+        color={projectColors[projectKeyOf(colorTarget)] ?? projectColor(colorSettings.baseColor ?? colorSettings.baseHue)}
         onClose={() => setColorTarget(null)} />}
   </>)
 }

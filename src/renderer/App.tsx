@@ -75,6 +75,7 @@ import { DUPLICATE_TAB_EVENT, OPEN_SNIPPET_MANAGER_EVENT } from './components/Te
 import { CLOSE_TAB_EVENT } from './lib/paneGesture'
 import { folderName, RESUME_AGENT_SESSION_EVENT, type ResumeAgentSessionRequest } from './lib/agentHistory'
 import { adoptOrphanLocalShells, keptLocalShells, rememberLocalLayout } from './lib/localShellAdopt'
+import { localPaneMap } from './lib/localPaneMap'
 import { startAgentSleep } from './stores/agentSleepStore'
 import { startAgentHooks } from './stores/agentHooksStore'
 import { clearRunPresets, REVEAL_RUN_SHELL_EVENT, startRunPresets, type RevealRunShell } from './stores/runPresetStore'
@@ -113,6 +114,7 @@ import { useGitCommitStore } from './stores/gitCommitStore'
 import { gitReads } from './lib/gitReadCache'
 import { useSessionLogFeed } from './hooks/useSessionLogFeed'
 import { useBrowserTabTitles } from './hooks/useBrowserTabTitles'
+import { BrowserAgentPermissions, BrowserAgentTabStatus } from './components/Browser/BrowserAgentControls'
 import { usePinnedReplyGo } from './hooks/usePinnedReplyGo'
 import { useAgentEscalations } from './hooks/useAgentEscalations'
 import { openSessionLogFolder, toggleSessionLog } from './lib/sessionLogActions'
@@ -1235,6 +1237,11 @@ function App() {
     return () => window.removeEventListener('pagehide', rememberLocalLayout)
   }, [])
 
+  // The quick work picker's layout view: where each local shell sits in the tabs, when main asks
+  useEffect(() => window.electronAPI.onLocalPaneMapRequest?.(id => {
+    window.electronAPI.localPaneMapReply?.(id, localPaneMap(useTerminalStore.getState().terminals, getLocalPaneShellId))
+  }), [])
+
   // Once, after the first unlock: local shells still running from before a window reload come back as tabs
   const orphanShellsCheckedRef = useRef(false)
   const [orphanShellsAdopted, setOrphanShellsAdopted] = useState(false)
@@ -1846,6 +1853,7 @@ function App() {
                           {terminal.local && <RiComputerLine size={13} className="tab-local-icon" aria-label="로컬" />}
                           {terminal.browser && <RiGlobalLine size={13} className="tab-local-icon" aria-hidden />}
                           <span data-tab-label title={terminal.title || `${terminal.username}@${terminal.host}`}>{terminal.title || `${terminal.username}@${terminal.host}`}</span>
+                          {terminal.browser && <BrowserAgentTabStatus tabId={sessionId} />}
                           {terminal.local && <DevelopmentTabDots tabId={sessionId} />}
                           {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={groupView.worktreeForFolder(terminal.local.cwd)} />}
                           {terminal.local && <AgentTabMessages tabId={sessionId} />}
@@ -2112,6 +2120,7 @@ function App() {
         onSplitVertical={handleContextSplitVertical}
         isLogging={contextMenuTabId !== null && contextMenuTabId in sessionLogFiles}
         isTerminal={isSshTab(contextTab)}
+        isBrowser={!!contextTab?.browser}
         onToggleLog={handleContextToggleLog}
         onOpenLogFolder={openSessionLogFolder}
         mergeChoices={contextMenuTabId && contextTab && !contextTab.db && !contextTab.browser ? mergeChoices(terminals, contextMenuTabId) : undefined}
@@ -2148,6 +2157,7 @@ function App() {
       <ToastContainer allowAgentSend />
       <RunCrashNotices />
       <RunCommandConfirm />
+      <BrowserAgentPermissions />
       <UpdateNotification />
     </div>
   )

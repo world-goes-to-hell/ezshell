@@ -26,6 +26,7 @@ import { agentNewlineFor } from '../../lib/agentNewline'
 import { AgentPaneUsage } from '../AgentUsage/AgentUsageMeters'
 import { AgentChatCover } from '../AgentChat/AgentChatCover'
 import { AgentSleepCover } from '../AgentChat/AgentSleepCover'
+import { AgentRestartCover } from '../AgentChat/AgentRestartCover'
 import { AgentScreenReturnBar } from '../AgentChat/AgentScreenReturnBar'
 import { CodexHookReviewBar } from '../AgentChat/CodexHookReviewBar'
 import { useAgentChatStore } from '../../stores/agentChatStore'
@@ -36,6 +37,7 @@ import { isAgentChatProvider, shellAgentOf } from '../../lib/agentChatItems'
 import { buildLocalInsertSequence } from '../../lib/commandCapture'
 import { useTerminalCommandHistory } from '../../hooks/useTerminalCommandHistory'
 import { useAgentSessionRestart } from '../../hooks/useAgentSessionRestart'
+import { AgentBrowserPaneBar } from '../Browser/BrowserAgentControls'
 import { CommandHistoryPanel } from './CommandHistoryPanel'
 import { isTabHostPreviewed } from '../../lib/tabHosts'
 import { focusPaneInput } from '../../lib/paneFocus'
@@ -118,6 +120,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   })
   const chatAgent = useAgentMessagesStore(() => chatAgentOf(shellId))
   const agentStatus = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.status)
+  const browserAgentId = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.id)
   const canRestartSession = !exit && !development && (chatAgent === 'claude' || chatAgent === 'codex')
   const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && canRestartSession, status: agentStatus })
   const isChat = useAgentChatStore(state => state.chats.has(shellId))
@@ -535,6 +538,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
           so Codex's review lines at the top stay readable. Mounted for every pane: Codex asks before its
           MCP connects, when the pane's agent is not known yet */}
       {!antigravity && !exit && <CodexHookReviewBar shellId={shellId} isChat={isChat} onShowTerminal={showTerminal} />}
+      {!exit && browserAgentId && <AgentBrowserPaneBar agentId={browserAgentId} />}
       {!exit && inboxDraftBlocked && (
         <div className="local-terminal-inbox-draft" role="status">
           <span>입력칸에 글이 남아 메시지를 전하지 못했습니다</span>
@@ -585,6 +589,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
         {!isChat && <AgentScreenReturnBar shellId={shellId} />}
         {isDevelopment && !isChat && <TerminalScrollJump terminal={viewTerminal} />}
         {!antigravity && <AgentSleepCover shellId={shellId} onTerminal={showTerminal} />}
+        <AgentRestartCover shellId={shellId} />
       </div>
       {!antigravity && <AgentPaneUsage shellId={shellId} actionsRef={hasSpeedControls ? setUsageActions : undefined} showIdentity={!isChat} style={chatTheme?.style} />}
       {!antigravity && <AgentPaneMessages shellId={shellId} tabId={tabId} />}

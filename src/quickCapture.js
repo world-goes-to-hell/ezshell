@@ -38,7 +38,52 @@ function cleanTargetPrefs(raw) {
   }
   const recent = raw?.recent
   const agentId = typeof recent?.agentId === 'string' && /^[\w.-]{1,80}$/.test(recent.agentId) ? recent.agentId : null
-  return { favorites, recent: validFolder(recent?.folder) ? { folder: recent.folder, agentId } : null }
+  return {
+    favorites,
+    recent: validFolder(recent?.folder) ? { folder: recent.folder, agentId } : null,
+    view: raw?.view === 'layout' ? 'layout' : 'list'
+  }
+}
+
+// The window's local tabs and where each shell sits in them (fractions of the tab), for the picker's layout view
+const MAX_TABS = 40
+const MAX_PANES = 16
+const fraction = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
+function cleanPaneMap(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw.slice(0, MAX_TABS).flatMap(tab => {
+    const panes = (Array.isArray(tab?.panes) ? tab.panes.slice(0, MAX_PANES) : [])
+      .filter(pane => typeof pane?.shellId === 'string' && /^local:\d{1,9}$/.test(pane.shellId) &&
+        ['x', 'y', 'w', 'h'].every(edge => fraction(pane[edge])) && pane.x + pane.w <= 1.001 && pane.y + pane.h <= 1.001)
+      .map(({ shellId, x, y, w, h }) => ({ shellId, x, y, w, h }))
+    return panes.length ? [{ title: typeof tab.title === 'string' ? tab.title.slice(0, 80) : '', panes }] : []
+  })
+}
+
+/**
+ * What the picker shows of each project: its folder name alone, where each agent works when that is not the
+ * project folder, and the terminal tabs holding its agents drawn as their panes (a pane: an agent of this
+ * project, one of another project, or a plain shell). Shell ids stay in main.
+ */
+function pickerProjects(projects, tabs) {
+  const owner = new Map(projects.flatMap(project => project.agents.map(agent => [agent.shellId, { project, agent }])))
+  const place = (project, agent) => {
+    const relative = path.relative(project.folder, agent.cwd)
+    if (!relative) return null
+    return relative.startsWith('..') || path.isAbsolute(relative) ? path.basename(agent.cwd) || agent.cwd : relative
+  }
+  return projects.map(project => ({
+    ...project,
+    short: path.basename(project.folder) || project.folder,
+    agents: project.agents.map(agent => ({ ...agent, place: place(project, agent) })),
+    terminals: tabs.filter(tab => tab.panes.some(pane => owner.get(pane.shellId)?.project === project)).map(tab => ({
+      title: tab.title,
+      panes: tab.panes.map(({ shellId, ...rect }) => {
+        const found = owner.get(shellId)
+        return { ...rect, agentId: found?.project === project ? found.agent.id : null, elsewhere: Boolean(found && found.project !== project) }
+      })
+    }))
+  }))
 }
 
 /**
@@ -88,6 +133,10 @@ function createCaptureTargets(file, { exists = isFolder } = {}) {
     remember(folder, agentId) {
       if (validFolder(folder)) write({ ...read(), recent: { folder, agentId: agentId ?? null } })
     },
+    view: () => read().view,
+    setView(view) {
+      write({ ...read(), view })
+    },
     prefs: () => JSON.parse(JSON.stringify(read()))
   }
 }
@@ -132,7 +181,7 @@ function resolveShots(list, earlierCount, imageSize) {
 
 function createQuickCapture({
   desktopCapturer, clipboard, ClipboardItem, BrowserWindow, getDisplay, isAvailable, nativeImage = null,
-  listAgents = () => [], repoFolders = async () => [], storeAttachment, sendCapture, sendNewCapture, focusWindow = () => {},
+  listAgents = () => [], repoFolders = async () => [], paneMap = async () => null, storeAttachment, sendCapture, sendNewCapture, focusWindow = () => {},
   onSent = () => {}, onError = () => {}, pausePointerEffects = () => null, appWindowRects = () => [], targets: captureTargets = null,
   delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 }) {
@@ -318,7 +367,8 @@ function createQuickCapture({
       let recent = null
       let targets = new Map()
       // The projects, the place to choose first and the agent to send to again, given to the picker
-      const offer = (error, agentId) => action(`window.chooseCaptureTarget(${JSON.stringify(projects)}, ${JSON.stringify(error ?? '')}, ${JSON.stringify(agentId ?? null)}, ${JSON.stringify(recent)})`)
+      let tabs = []
+      const offer = (error, agentId) => action(`window.chooseCaptureTarget(${JSON.stringify(pickerProjects(projects, tabs))}, ${JSON.stringify(error ?? '')}, ${JSON.stringify(agentId ?? null)}, ${JSON.stringify(recent)}, ${JSON.stringify(captureTargets?.view() ?? 'list')})`)
       // The stored files of the images last sent: a retry reuses them unless the marks changed meanwhile
       let stored = null
       while (available()) {
@@ -331,11 +381,19 @@ function createQuickCapture({
           return false
         }
         if (capture.action === 'targets') {
-          projects = await wait(captureProjects(listAgents(), repoFolders))
-          if (!available()) return false
+          const found = await wait(Promise.all([captureProjects(listAgents(), repoFolders), Promise.resolve().then(paneMap).catch(() => null)]))
+          if (!found || !available()) return false
+          projects = found[0]
+          tabs = cleanPaneMap(found[1])
           if (captureTargets) ({ projects, recent } = captureTargets.annotate(projects))
           targets = new Map(projects.flatMap(project => project.agents.map(agent => [agent.id, agent])))
           next = offer()
+          continue
+        }
+        // The agents shown as a list or as their terminal panes: kept for the next picker
+        if (capture.action === 'view') {
+          if (capture.view === 'list' || capture.view === 'layout') captureTargets?.setView(capture.view)
+          next = action('window.waitCaptureTarget()')
           continue
         }
         // A star in the picker: only a listed project, and the page goes on waiting where it was
@@ -442,4 +500,4 @@ function createQuickCapture({
   return { start, cancel, cancelCapture, setTheme, pending: () => session?.captures.length ?? 0 }
 }
 
-module.exports = { createQuickCapture, createCaptureTargets, cleanTargetPrefs, pixelRegion, captureProjects, resolveShots, cleanMarks }
+module.exports = { createQuickCapture, createCaptureTargets, cleanTargetPrefs, cleanPaneMap, pickerProjects, pixelRegion, captureProjects, resolveShots, cleanMarks }

@@ -96,6 +96,8 @@
   content: "";
 }
 
+.workspace-tree-item { position: relative; }
+
 .workspace-tree-row {
   display: flex;
   align-items: center;
@@ -118,6 +120,29 @@
   font-weight: 600;
 }
 
+.workspace-tree-row[aria-pressed="true"] {
+  background: var(--bg-modifier-selected, var(--bg-hover));
+}
+
+.workspace-tree-expand {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(4px + min(var(--workspace-tree-indent), 40%));
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 29px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.workspace-tree-expand:hover {
+  background: var(--bg-modifier-hover, var(--bg-hover));
+}
+
 /* The folder a chat link asked for: lit for a moment after the tree opened up to it */
 .workspace-tree-row.is-revealed {
   box-shadow: inset 2px 0 0 var(--accent);
@@ -131,6 +156,7 @@
 }
 
 .workspace-tree-row:focus-visible,
+.workspace-tree-expand:focus-visible,
 .workspace-git-detail:focus-visible,
 .workspace-uncommitted-head:focus-visible,
 .workspace-git-file-toggle:focus-visible,

@@ -689,12 +689,44 @@ export interface AgentMessage {
   read: boolean
   /** When the recipient agent took it from its inbox (the "읽음" its sender sees with check_sent) */
   seenAt?: number | null
+  /** The roles when it was sent, the app run it belongs to, and the sender's project (agent-message storage) */
+  fromRole?: string
+  toRole?: string
+  runId?: string
+  project?: { key: string; name: string }
 }
+
+/** A page of older messages: this run's (agentMessagesBefore) or earlier runs', history only (agentMessagesHistory) */
+export interface AgentMessagePage {
+  messages: AgentMessage[]
+  more: boolean
+}
+
+export interface AgentMessageStorageSettings {
+  /** How many messages are kept (100~100000) */
+  limit: number
+  /** Days kept, 0 = no age limit */
+  retentionDays: number
+}
+
+export interface AgentMessageStorageState {
+  settings: AgentMessageStorageSettings
+  /** False until the files have been read after the unlock */
+  loaded: boolean
+  count: number
+  bytes: number
+  projects: { key: string; name: string; count: number }[]
+}
+
+export type AgentMessageStorageFilter = { all: true } | { project: string } | { before: number }
 
 export interface AgentMessagesSnapshot {
   revision: number
   agents: AgentMessageSession[]
+  /** The newest messages of this run (200); older ones through agentMessagesBefore */
   messages: AgentMessage[]
+  /** All of this run's messages */
+  messageCount?: number
 }
 
 export interface BrowserReviewSelection {
@@ -718,6 +750,42 @@ export interface BrowserReviewProjects {
   preferred: string | null
 }
 
+export interface BrowserAgentControl {
+  agentId: string
+  role: string | null
+  busy: boolean
+  paused: boolean
+  lastActiveAt: number
+  step: string | null
+  directInput: boolean
+}
+
+export interface BrowserAgentPermission {
+  id: string
+  origin: string
+  agentId: string
+  role: string | null
+  tabId: string | null
+}
+
+export type BrowserAgentDecision = 'once' | 'always' | 'deny'
+
+export interface BrowserAgentPage {
+  pageId: string
+  primary: boolean
+  openedBy: 'user' | 'popup' | 'browser_open'
+  title: string
+  origin: string | null
+  loading: boolean
+  agentControl: BrowserAgentControl | null
+}
+
+export interface BrowserAgentGroup {
+  id: string
+  activePageId: string
+  pages: BrowserAgentPage[]
+}
+
 export interface BrowserReviewState {
   url: string
   localFile?: string
@@ -727,6 +795,8 @@ export interface BrowserReviewState {
   /** The page's developer tools window is open */
   devToolsOpen: boolean
   alert: { id: string; source: string; message: string } | null
+  agentControl?: BrowserAgentControl | null
+  group?: BrowserAgentGroup
   loading: boolean
   error: string
   picking: boolean
@@ -1537,6 +1607,12 @@ declare global {
       localShellClipboard?: (id: string) => Promise<{ success: true; text: string } | { success: false; error: string }>
       localShellHasWorkingAgent?: (ids: string[]) => Promise<boolean>
       agentMessagesSnapshot: () => Promise<AgentMessagesSnapshot | null>
+      agentMessagesBefore?: (before: { id: string; sentAt: number } | null, limit?: number) => Promise<AgentMessagePage | null>
+      agentMessagesHistory?: (before: { id: string; sentAt: number } | null, limit?: number, search?: string) => Promise<AgentMessagePage | null>
+      agentMessageStorage?: () => Promise<AgentMessageStorageState | null>
+      agentMessageStorageSet?: (next: Partial<AgentMessageStorageSettings>) => Promise<AgentMessageStorageState | null>
+      agentMessageStorageCount?: (filter: AgentMessageStorageFilter) => Promise<number | null>
+      agentMessageStorageRemove?: (filter: AgentMessageStorageFilter) => Promise<(AgentMessageStorageState & { removed: number }) | null>
       agentMessageSendCopiedText: (to: string, text: string) => Promise<{ success: true } | { success: false; error: string }>
       agentMessageSetRole: (id: string, role: string) => Promise<{ success: true } | { success: false; error: string }>
       browserReviewOpen: () => Promise<{ success: true; id: string } | { success: false; error: string }>
@@ -1546,14 +1622,30 @@ declare global {
       onBrowserReviewLinkOpened: (callback: (id: string) => void) => () => void
       browserReviewState: (id: string) => Promise<BrowserReviewState | null>
       browserReviewAction: (id: string, request: BrowserReviewAction) => Promise<BrowserReviewResult>
-      browserReviewAddImages: (id: string, source: 'clipboard' | 'files') => Promise<AgentChatImagesResult | { ok: true; kind: 'text'; text: string }>
-      browserReviewRemoveImage: (id: string, imageId: string) => void
+      browserReviewAddImages: (id: string, source: 'clipboard' | 'files', pageId?: string) => Promise<AgentChatImagesResult | { ok: true; kind: 'text'; text: string }>
+      browserReviewRemoveImage: (id: string, imageId: string, pageId?: string) => void
       browserReviewLogins: (id: string, request: BrowserLoginAction) => Promise<BrowserLoginResult>
       browserReviewImportData: (id: string, request: BrowserDataImportAction) => Promise<BrowserDataImportResult>
       browserReviewBounds: (id: string, bounds: { x: number; y: number; width: number; height: number } | null) => void
       browserReviewClose: (id: string) => void
       onBrowserReviewState: (callback: (id: string, state: BrowserReviewState) => void) => () => void
-      onBrowserReviewFocus: (callback: (id: string) => void) => () => void
+      onBrowserReviewFocus: (callback: (id: string, focusControls?: boolean) => void) => () => void
+      browserAgentPermissions: () => Promise<BrowserAgentPermission[]>
+      onBrowserAgentPermission: (callback: (permission: BrowserAgentPermission) => void) => () => void
+      onBrowserAgentPermissionClosed: (callback: (id: string) => void) => () => void
+      browserAgentPermissionDecide: (request: { id: string; decision: BrowserAgentDecision }) => Promise<BrowserReviewResult>
+      browserAgentAssign: (request: { tabId: string; agentId: string }) => Promise<BrowserReviewResult>
+      browserAgentRelease: (request: { tabId: string }) => Promise<BrowserReviewResult>
+      browserAgentResume: (request: { tabId: string }) => Promise<BrowserReviewResult>
+      browserAgentStopWork: (request: { tabId: string; agentId: string }) => Promise<BrowserReviewResult>
+      browserAgentDirectInput: (request: { tabId: string; pageId: string; agentId: string; enabled: boolean }) => Promise<BrowserReviewResult>
+      browserAgentGroupSelect: (request: { tabId: string; pageId: string }) => Promise<BrowserReviewResult>
+      browserAgentGroupClose: (request: { tabId: string; pageId: string }) => Promise<BrowserReviewResult>
+      browserAgentGroupThumbnail: (request: { tabId: string; pageId: string }) => Promise<{ mimeType: 'image/jpeg'; data: string } | null>
+      browserAgentOpenings: () => Promise<Array<{ tabId: string; control: BrowserAgentControl }>>
+      onBrowserAgentOpening: (callback: (opening: { tabId: string; control: BrowserAgentControl | null }) => void) => () => void
+      browserAgentOrigins: () => Promise<string[]>
+      browserAgentForgetOrigin: (request: { origin: string }) => Promise<BrowserReviewResult>
       agentMessageMcpSetup: (kind: LocalAgent) => Promise<
         { success: true; result: 'added' | 'unchanged' | 'conflict' } | { success: false; error: string }
       >
@@ -1626,6 +1718,9 @@ declare global {
       agentChatLinkPreview?: (shellId: string, link: string) => Promise<ChatLinkPreviewResult>
       onAgentChatFrame?: (callback: (frame: AgentChatFrame) => void) => () => void
       onAgentChatCapture?: (callback: (capture: AgentChatCapture) => void) => () => void
+      /** The quick work picker asks where each local shell sits in the tabs (lib/localPaneMap.ts) */
+      onLocalPaneMapRequest?: (callback: (id: number) => void) => () => void
+      localPaneMapReply?: (id: number, tabs: unknown[]) => void
       agentChatPin?: (request: { shellId: string; itemId: string; text: string; kind: AgentChatProvider | null; title: string; time: number | null }) => Promise<{ ok: true; id: string; existing?: boolean } | { ok: false; error: string }>
       /** An answer and a comment handed to another agent's inbox, as a message from the user */
       agentChatHandoff?: (request: { shellId: string; to: string; comment: string; answer: string }) => Promise<{ ok: true; to: string; toLabel: string } | { ok: false; error: string }>

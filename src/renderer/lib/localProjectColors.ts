@@ -1,18 +1,21 @@
-// Colours of the sidebar's local work cards (docs/plan/2026-11-27-local-project-colors.md). Only the hue is
-// chosen: the card draws it as oklch(66% 0.14 <hue>), so every colour reads the same in light and dark themes.
+// Preset hues share a lightness and chroma. Colours entered as RGB or HEX keep their exact sRGB value.
 //
 // Automatic colours come from a chosen palette, not from slicing the colour wheel: a wheel cut into N parts
 // mixes in muddy olive and yellow-green and looks like a rainbow (user, 2026-11-27: neighbours must differ,
 // and the set must not look odd). A colour the user picked for a project always wins.
 
 export type ProjectColorScheme = 'harmony' | 'analogous' | 'uniform'
+export type HexColor = `#${string}`
+export type ProjectColorValue = number | HexColor
+export interface ProjectColor { hue: number; css: string }
 
 export interface ProjectColorSettings {
   scheme: ProjectColorScheme
   /** The centre of `analogous` and the one colour of `uniform` */
   baseHue: number
-  /** Hues picked per project, by the project's key (projectKeyOf) */
-  manual: Record<string, number>
+  baseColor?: HexColor
+  /** Colours picked per project, by the project's key (projectKeyOf) */
+  manual: Record<string, ProjectColorValue>
 }
 
 export const PROJECT_COLORS_KEY = 'ezshell.localProjectColors'
@@ -35,10 +38,49 @@ const ANALOGOUS_SPREAD = 45
 const NEAR_PICKED = 25
 const MAX_MANUAL = 200
 
-export const projectColor = (hue: number) => `oklch(66% 0.14 ${hue})`
 const wrap = (hue: number) => Math.round(((hue % 360) + 360) % 360) % 360
 export const hueDistance = (a: number, b: number) => { const gap = Math.abs(wrap(a) - wrap(b)); return Math.min(gap, 360 - gap) }
 const validHue = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 359
+
+export function parseHexColor(text: string): HexColor | undefined {
+  const digits = text.trim().replace(/^#/, '').toUpperCase()
+  if (/^[0-9A-F]{6}$/.test(digits)) return `#${digits}`
+  if (/^[0-9A-F]{3}$/.test(digits)) return `#${[...digits].map(digit => digit.repeat(2)).join('')}`
+}
+
+export const validRgbChannel = (channel: string) => /^\d{1,3}$/.test(channel) && Number(channel) <= 255
+
+export function parseRgbColor(channels: readonly string[]): HexColor | undefined {
+  if (channels.length !== 3 || !channels.every(validRgbChannel)) return
+  return `#${channels.map(channel => Number(channel).toString(16).padStart(2, '0')).join('').toUpperCase()}`
+}
+
+export function rgbChannels(hex: HexColor): [number, number, number] {
+  return [1, 3, 5].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16)) as [number, number, number]
+}
+
+// Convert sRGB to OKLab for the hue slider and the spacing of the automatic palette.
+function hexColorHue(hex: HexColor): number {
+  const [r, g, b] = rgbChannels(hex).map(channel => {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  if (r === g && g === b) return 0
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+  const a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+  const labB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+  return wrap(Math.atan2(labB, a) * 180 / Math.PI)
+}
+
+export function projectColor(value: ProjectColorValue): ProjectColor {
+  return typeof value === 'number' ? { hue: value, css: `oklch(66% 0.14 ${value})` } : { hue: hexColorHue(value), css: value }
+}
+
+function storedColor(value: unknown): ProjectColorValue | undefined {
+  return validHue(value) ? value : typeof value === 'string' ? parseHexColor(value) : undefined
+}
 
 function harmonyHues(count: number, picked: number[]): number[] {
   const free = HARMONY_PALETTE.map(entry => entry.hue).filter(hue => picked.every(other => hueDistance(hue, other) >= NEAR_PICKED))
@@ -59,29 +101,42 @@ function analogousHues(count: number, base: number): number[] {
   return order.map(index => wrap(positions[index]))
 }
 
-/** The hue of each project, in the order the sidebar shows them */
-export function assignProjectHues(keys: readonly string[], settings: ProjectColorSettings): Record<string, number> {
-  const automatic = keys.filter(key => !validHue(settings.manual[key]))
-  const picked = keys.filter(key => validHue(settings.manual[key])).map(key => settings.manual[key])
-  const hues = settings.scheme === 'uniform' ? automatic.map(() => wrap(settings.baseHue))
-    : settings.scheme === 'analogous' ? analogousHues(automatic.length, settings.baseHue)
-      : harmonyHues(automatic.length, picked)
-  const assigned: Record<string, number> = {}
-  automatic.forEach((key, index) => { assigned[key] = hues[index] })
-  for (const key of keys) if (validHue(settings.manual[key])) assigned[key] = settings.manual[key]
-  return assigned
+/** The colour of each project, in the order the sidebar shows them */
+export function assignProjectColors(keys: readonly string[], settings: ProjectColorSettings): Record<string, ProjectColor> {
+  const manual = new Map(Object.entries(settings.manual).map(([key, value]) => [key, projectColor(value)]))
+  const automatic = keys.filter(key => !manual.has(key))
+  const base = projectColor(settings.baseColor ?? settings.baseHue)
+  const hues = settings.scheme === 'uniform' ? automatic.map(() => base.hue)
+    : settings.scheme === 'analogous' ? analogousHues(automatic.length, base.hue)
+      : harmonyHues(automatic.length, keys.flatMap(key => {
+        const color = manual.get(key)
+        return color ? [color.hue] : []
+      }))
+  let index = 0
+  return Object.fromEntries(keys.map(key => {
+    const picked = manual.get(key)
+    if (picked) return [key, picked]
+    const hue = hues[index++]
+    if (settings.scheme === 'harmony' || !settings.baseColor) return [key, projectColor(hue)]
+    return [key, hue === base.hue ? base : { hue, css: `oklch(from ${base.css} l c ${hue})` }]
+  }))
 }
 
 export function readProjectColors(): ProjectColorSettings {
   try {
     const data: unknown = JSON.parse(localStorage.getItem(PROJECT_COLORS_KEY) ?? 'null')
     if (!data || typeof data !== 'object') return DEFAULT_PROJECT_COLORS
-    const { scheme, baseHue, manual } = data as Partial<ProjectColorSettings>
+    const { scheme, baseHue, baseColor, manual } = data as Partial<ProjectColorSettings>
+    const exactBase = typeof baseColor === 'string' ? parseHexColor(baseColor) : undefined
     const entries = manual && typeof manual === 'object' ? Object.entries(manual) : []
     return {
       scheme: SCHEMES.includes(scheme as ProjectColorScheme) ? scheme as ProjectColorScheme : DEFAULT_PROJECT_COLORS.scheme,
-      baseHue: validHue(baseHue) ? baseHue : DEFAULT_PROJECT_COLORS.baseHue,
-      manual: Object.fromEntries(entries.filter(([key, hue]) => key.length > 0 && key.length <= 4096 && validHue(hue)).slice(0, MAX_MANUAL))
+      baseHue: exactBase ? hexColorHue(exactBase) : validHue(baseHue) ? baseHue : DEFAULT_PROJECT_COLORS.baseHue,
+      ...(exactBase && { baseColor: exactBase }),
+      manual: Object.fromEntries(entries.flatMap(([key, value]) => {
+        const color = storedColor(value)
+        return key.length > 0 && key.length <= 4096 && color !== undefined ? [[key, color]] : []
+      }).slice(0, MAX_MANUAL))
     }
   } catch {
     return DEFAULT_PROJECT_COLORS

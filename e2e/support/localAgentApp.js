@@ -1,5 +1,5 @@
 // Launch the real Electron app with local fixtures for the clipboard and the two agent executables.
-const { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, Notification } = require('electron')
+const { app, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, Notification, webContents } = require('electron')
 const fs = require('fs')
 const path = require('path')
 const pty = require('node-pty')
@@ -10,6 +10,18 @@ const { createFakeAskDialog } = require('./fakeAskDialog.js')
 require('../../out/main/src/testWindows.js').createTestWindows(require('electron'))
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
+if (path.basename(profile).startsWith('ezshell-e2e-browser-agent-')) {
+  // The hidden window cannot take OS focus. Deliver the native view's focus notification for this spec.
+  const watcher = fs.watch(profile, (_event, name) => {
+    if (name !== 'test-browser-native-focus') return
+    const request = path.join(profile, name)
+    if (!fs.existsSync(request)) return
+    const url = fs.readFileSync(request, 'utf8')
+    fs.unlinkSync(request)
+    webContents.getAllWebContents().find(contents => contents.getURL() === url)?.emit('focus')
+  })
+  app.once('will-quit', () => watcher.close())
+}
 const inboxWake = require('../../out/main/src/ipc/agentInboxWake.js')
 const createAgentInboxWake = inboxWake.createAgentInboxWake
 inboxWake.createAgentInboxWake = options => createAgentInboxWake({

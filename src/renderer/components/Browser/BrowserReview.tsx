@@ -15,6 +15,10 @@ import { BrowserReviewHistory } from './BrowserReviewHistory'
 import { BrowserLoginsDialog } from './BrowserLoginsDialog'
 import { BrowserDataImportDialog } from './BrowserDataImportDialog'
 import { BrowserSavedPages } from './BrowserSavedPages'
+import { BrowserAgentStrip } from './BrowserAgentControls'
+import { BrowserExtraTabs } from './BrowserExtraTabs'
+import { setBrowserAgentTab } from '../../stores/browserAgentControlStore'
+import { toast } from '../../stores/toastStore'
 import './BrowserReview.css'
 
 const statusLabels: Record<LocalAgentStatus, string> = {
@@ -29,6 +33,16 @@ const appOverlays = '.browser-address-suggestions, [role="menu"], [role="dialog"
 const sidePanels = '.sidebar.rail.peek-open .sidebar-panel, .sidebar-popover, .mcp-activity-panel:not(.is-window)'
 
 type BrowserTool = 'element-picker'
+
+interface PageDraft {
+  draft: string
+  attachments: { id: string; url: string }[]
+  feedback: { text: string; error?: boolean } | null
+  readingImages: boolean
+  sending: boolean
+}
+
+const EMPTY_DRAFT: PageDraft = { draft: '', attachments: [], feedback: null, readingImages: false, sending: false }
 
 // An agent in the project's own folder needs no path beside its name; one in a worktree or subfolder shows it
 const trimFolder = (folder: string) => folder.replace(/[\\/]+$/, '').toLowerCase()
@@ -66,12 +80,15 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   onActivate: () => void
 }) {
   const api = window.electronAPI
+  const browserRoot = useRef<HTMLElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
   const bookmarksButton = useRef<HTMLButtonElement>(null)
   const importButton = useRef<HTMLButtonElement>(null)
   const loginsButton = useRef<HTMLButtonElement>(null)
   const [state, setState] = useState<BrowserReviewState | null>(null)
   const isActive = useTerminalStore(store => store.activeTerminalId === tabId)
+  const focusSeq = useTerminalStore(store => store.focusRequest?.sessionId === tabId ? store.focusRequest.seq : 0)
+  const seenFocusSeq = useRef(0)
   const [agentId, setAgentId] = useState('')
   const [newSessionKind, setNewSessionKind] = useState<'claude' | 'codex' | null>(null)
   // The agents by project (main groups a repository's worktrees), and the project the request goes to
@@ -79,19 +96,16 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   const [projectFolder, setProjectFolder] = useState('')
   // The same choice for the regrouping effect, which runs on agent changes, not on this choice
   const chosenProject = useRef('')
-  const [draft, setDraft] = useState('')
-  const [attachments, setAttachments] = useState<{ id: string; url: string }[]>([])
-  const previewUrls = useRef(new Map<string, string>())
-  const draftBusy = useRef(false)
-  const [readingImages, setReadingImages] = useState(false)
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, PageDraft>>(() => new Map())
+  const previewUrls = useRef(new Map<string, { url: string; pageId: string }>())
+  const draftBusy = useRef(new Set<string>())
   const [browserError, setBrowserError] = useState('')
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null)
-  const [sending, setSending] = useState(false)
   const [bookmarksOpen, setBookmarksOpen] = useState(false)
   const [expandedBookmarkFolders, setExpandedBookmarkFolders] = useState<ReadonlySet<string>>(() => new Set())
   const [importOpen, setImportOpen] = useState(false)
   const [loginsOpen, setLoginsOpen] = useState<boolean | { profileId?: string }>(false)
   const [toolsOpen, setToolsOpen] = useState(false)
+  const [resizingExtraTabs, setResizingExtraTabs] = useState(false)
   const [openTool, setOpenTool] = useState<BrowserTool | null>(null)
   const bookmarks = useBrowserBookmarkStore(store => store.bookmarks)
   const toggleBookmark = useBrowserBookmarkStore(store => store.toggleBookmark)
@@ -104,6 +118,14 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   const draftFieldId = `${elementPickerId}-draft`
   const url = state?.url ?? ''
   const alert = isVisible && isActive ? state?.alert : null
+  const agentControl = state?.agentControl
+  const pageId = state?.group?.activePageId ?? tabId
+  const { draft, attachments, feedback, readingImages, sending } = drafts.get(pageId) ?? EMPTY_DRAFT
+  const pageIds = state?.group?.pages.map(page => page.pageId) ?? [pageId]
+  const livePageIds = useRef(new Set(pageIds))
+  livePageIds.current = new Set(pageIds)
+  const pageKeys = pageIds.join('|')
+  const agentBusy = agentControl?.busy ?? false
   const localFile = state?.localFile
   const localPreview = localFile !== undefined
   const selection = state?.selection
@@ -119,11 +141,20 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
 
   useEffect(() => {
     let mounted = true
-    const off = api.onBrowserReviewState((id, next) => { if (id === tabId) setState(next) })
+    let received = false
+    const update = (next: BrowserReviewState) => {
+      setState(next)
+      setBrowserAgentTab(tabId, next)
+    }
+    const off = api.onBrowserReviewState((id, next) => {
+      if (id !== tabId) return
+      received = true
+      update(next)
+    })
     void api.browserReviewState(tabId).then(next => {
-      if (mounted && next) setState(next)
+      if (mounted && !received && next) update(next)
     }).catch(() => { if (mounted) setBrowserError('브라우저 상태를 불러올 수 없습니다.') })
-    return () => { mounted = false; off() }
+    return () => { mounted = false; off(); setBrowserAgentTab(tabId, null) }
   }, [api, tabId])
 
   // Pages shown here are what the address bar suggests later (the history used to hold imported visits only)
@@ -146,14 +177,25 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       setAgentId(agent => chooseRecipient(next.projects.find(item => item.folder === folder), agent))
     }).catch(() => { if (live) setGrouped(null) })
     return () => { live = false }
-  }, [api, tabId, elementPickerOpen, agentsKey])
+  }, [api, tabId, pageId, elementPickerOpen, agentsKey])
   useEffect(() => { if (!isVisible) setLoginsOpen(false) }, [isVisible])
+  useLayoutEffect(() => {
+    if (!isVisible || !isActive || focusSeq <= seenFocusSeq.current) return
+    let frame: number
+    const focus = () => {
+      const selector = agentBusy ? '.browser-agent-direct-toggle' : '.browser-review-address input'
+      browserRoot.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+      seenFocusSeq.current = focusSeq
+    }
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(focus) })
+    return () => cancelAnimationFrame(frame)
+  }, [focusSeq, isVisible, isActive, agentBusy])
 
-  const releaseAttachment = useCallback((id: string) => {
-    const url = previewUrls.current.get(id)
-    if (url) URL.revokeObjectURL(url)
+  const releaseAttachment = useCallback((id: string, ownerPage?: string) => {
+    const preview = previewUrls.current.get(id)
+    if (preview) URL.revokeObjectURL(preview.url)
     previewUrls.current.delete(id)
-    api.browserReviewRemoveImage(tabId, id)
+    api.browserReviewRemoveImage(tabId, id, preview?.pageId ?? ownerPage)
   }, [api, tabId])
 
   useEffect(() => {
@@ -161,11 +203,32 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
     return () => { for (const id of urls.keys()) releaseAttachment(id) }
   }, [releaseAttachment])
 
-  useEffect(() => api.onBrowserReviewFocus(id => { if (id === tabId && isVisible) onActivate() }), [api, isVisible, onActivate, tabId])
+  useEffect(() => {
+    const live = livePageIds.current
+    for (const [id, preview] of previewUrls.current) if (!live.has(preview.pageId)) releaseAttachment(id)
+    setDrafts(current => [...current.keys()].every(id => live.has(id)) ? current
+      : new Map([...current].filter(([id]) => live.has(id))))
+  }, [pageKeys, releaseAttachment])
+
+  function updateDraft(change: (current: PageDraft) => Partial<PageDraft>) {
+    setDrafts(current => {
+      if (!livePageIds.current.has(pageId)) return current
+      const saved = current.get(pageId) ?? EMPTY_DRAFT
+      return new Map(current).set(pageId, { ...saved, ...change(saved) })
+    })
+  }
+  const setDraft = (draft: string) => updateDraft(() => ({ draft }))
+  const setFeedback = (feedback: PageDraft['feedback']) => updateDraft(() => ({ feedback }))
+
+  useEffect(() => api.onBrowserReviewFocus((id, focusControls) => {
+    if (id !== tabId || !isVisible) return
+    if (focusControls) useTerminalStore.getState().focusTerminal(tabId)
+    else onActivate()
+  }), [api, isVisible, onActivate, tabId])
 
   useLayoutEffect(() => {
     const element = viewport.current
-    if (!element || !isVisible) {
+    if (!element || !isVisible || resizingExtraTabs) {
       api.browserReviewBounds(tabId, null)
       return
     }
@@ -208,7 +271,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       window.cancelAnimationFrame(frame)
       api.browserReviewBounds(tabId, null)
     }
-  }, [api, isVisible, tabId])
+  }, [api, isVisible, pageId, resizingExtraTabs, tabId])
 
   async function act(action: BrowserReviewAction) {
     setBrowserError('')
@@ -217,6 +280,26 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       if (!result.success) setBrowserError(result.error)
     } catch {
       setBrowserError('브라우저 동작을 완료할 수 없습니다.')
+    }
+  }
+
+  async function resumeAgent() {
+    setBrowserError('')
+    try {
+      const result = await api.browserAgentResume({ tabId: pageId })
+      if (!result.success) setBrowserError(result.error)
+    } catch {
+      setBrowserError('에이전트에게 브라우저 탭을 다시 맡기지 못했습니다.')
+    }
+  }
+
+  async function setDirectInput(enabled: boolean) {
+    if (!agentControl) return
+    try {
+      const result = await api.browserAgentDirectInput({ tabId, pageId, agentId: agentControl.agentId, enabled })
+      if (!result.success) toast.error(result.error)
+    } catch {
+      toast.error('브라우저의 직접 조작 상태를 바꾸지 못했습니다.')
     }
   }
 
@@ -247,16 +330,15 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   }
 
   async function addImages(source: 'files' | 'clipboard') {
-    if (draftBusy.current) return
+    if (draftBusy.current.has(pageId)) return
     const mountedViewport = viewport.current
-    draftBusy.current = true
-    setReadingImages(true)
-    setFeedback(null)
+    draftBusy.current.add(pageId)
+    updateDraft(() => ({ readingImages: true, feedback: null }))
     try {
-      const result = await api.browserReviewAddImages(tabId, source)
-      if (viewport.current !== mountedViewport) {
+      const result = await api.browserReviewAddImages(tabId, source, pageId)
+      if (viewport.current !== mountedViewport || !livePageIds.current.has(pageId)) {
         if (result.ok && result.kind === 'images') {
-          for (const { id } of result.images) releaseAttachment(id)
+          for (const { id } of result.images) releaseAttachment(id, pageId)
         }
         return
       }
@@ -265,18 +347,18 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       } else if (result.kind === 'images') {
         const added = result.images.map(({ id, preview }) => {
           const url = URL.createObjectURL(new Blob([preview], { type: 'image/png' }))
-          previewUrls.current.set(id, url)
+          previewUrls.current.set(id, { url, pageId })
           return { id, url }
         })
-        if (added.length) setAttachments(current => [...current, ...added])
+        if (added.length) updateDraft(current => ({ attachments: [...current.attachments, ...added] }))
       } else {
         setFeedback({ text: '붙여넣을 이미지를 읽을 수 없습니다.', error: true })
       }
     } catch {
       setFeedback({ text: '첨부할 이미지를 읽을 수 없습니다.', error: true })
     } finally {
-      draftBusy.current = false
-      setReadingImages(false)
+      draftBusy.current.delete(pageId)
+      updateDraft(() => ({ readingImages: false }))
     }
   }
 
@@ -290,10 +372,9 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   async function send(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
-    if (!selection || (!newSessionKind && !recipient) || (!text && !attachments.length) || draftBusy.current) return
-    draftBusy.current = true
-    setSending(true)
-    setFeedback(null)
+    if (!selection || (!newSessionKind && !recipient) || (!text && !attachments.length) || draftBusy.current.has(pageId)) return
+    draftBusy.current.add(pageId)
+    updateDraft(() => ({ sending: true, feedback: null }))
     try {
       const body = { selectionId: selection.id, text, imageIds: attachments.map(image => image.id) }
       const result = await api.browserReviewAction(tabId, newSessionKind
@@ -301,24 +382,22 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
         : { ...body, type: 'send', agentId })
       if (result.success) {
         for (const { id } of attachments) releaseAttachment(id)
-        setAttachments([])
-        setDraft('')
-        setFeedback({ text: newSessionKind
+        updateDraft(() => ({ attachments: [], draft: '', feedback: { text: newSessionKind
           ? '새 세션에 수정 요청을 등록했습니다.'
-          : `${agentId}에게 수정 요청을 보냈습니다.` })
+          : `${agentId}에게 수정 요청을 보냈습니다.` } }))
       } else if (!result.cancelled) {
         setFeedback({ text: result.error, error: true })
       }
     } catch {
       setFeedback({ text: '수정 요청을 보내지 못했습니다.', error: true })
     } finally {
-      draftBusy.current = false
-      setSending(false)
+      draftBusy.current.delete(pageId)
+      updateDraft(() => ({ sending: false }))
     }
   }
 
   return (
-    <section className="browser-review" data-browser-tab-id={tabId} aria-label="브라우저">
+    <section ref={browserRoot} className="browser-review" data-browser-tab-id={tabId} aria-label="브라우저">
       {alert && <BrowserPageAlert key={alert.id} alert={alert}
         onDismiss={() => void act({ type: 'dismiss-alert', alertId: alert.id })} />}
       <header className="browser-review-toolbar">
@@ -333,7 +412,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
             <RiRefreshLine className={state?.loading ? 'browser-review-spinning' : ''} />
           </button>
         </div>
-        <BrowserAddressBar url={url} localFile={localFile} disabledBookmark={!bookmarked && (!canPick || url.length > MAX_ADDRESS_LENGTH)}
+        <BrowserAddressBar key={pageId} url={url} localFile={localFile} disabledBookmark={!bookmarked && (!canPick || url.length > MAX_ADDRESS_LENGTH)}
           bookmarked={bookmarked} onToggleBookmark={() => state && toggleBookmark(state)}
           onNavigate={address => void act({ type: 'navigate', address })} />
         {!localPreview && <>
@@ -370,11 +449,19 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
       )}
       {browserError && <p className="browser-review-error" role="alert">{browserError}</p>}
       <div className={`browser-review-workspace${toolsOpen ? ' has-tools' : ''}`}>
-        <div className="browser-review-viewport" ref={viewport}>
-          {(!url || state?.error) && <div className="browser-review-placeholder">
-            <RiGlobalLine aria-hidden="true" />
-            <p role={state?.error ? 'alert' : undefined}>{state?.error || '주소를 입력해 웹페이지를 열어 주세요.'}</p>
-          </div>}
+        <div className="browser-review-pages">
+          <div className="browser-review-page" data-agent-control={agentControl ? agentControl.paused ? 'paused' : 'assigned' : undefined}>
+            {agentControl && <BrowserAgentStrip key={pageId} pageId={pageId} control={agentControl}
+              onResume={resumeAgent} onDirectInput={setDirectInput} />}
+            <div className="browser-review-viewport" ref={viewport}>
+              {(!url || state?.error) && <div className="browser-review-placeholder">
+                <RiGlobalLine aria-hidden="true" />
+                <p role={state?.error ? 'alert' : undefined}>{state?.error || '주소를 입력해 웹페이지를 열어 주세요.'}</p>
+              </div>}
+            </div>
+          </div>
+          {state?.group && <BrowserExtraTabs key={state.group.id} tabId={tabId} group={state.group} visible={isVisible}
+            resizing={resizingExtraTabs} onResizingChange={setResizingExtraTabs} />}
         </div>
         {toolsOpen && (
           <aside className="browser-review-tools" id={toolsId} aria-label="브라우저 부가기능">
@@ -465,8 +552,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
                           <button type="button" aria-label={`이미지 ${index + 1} 첨부 제거`} title="이미지 첨부 제거"
                             disabled={sending || readingImages} onClick={() => {
                               releaseAttachment(id)
-                              setAttachments(current => current.filter(image => image.id !== id))
-                              setFeedback(null)
+                              updateDraft(current => ({ attachments: current.attachments.filter(image => image.id !== id), feedback: null }))
                             }}><RiCloseLine aria-hidden="true" /></button>
                         </li>
                       ))}

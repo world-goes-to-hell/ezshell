@@ -52,7 +52,7 @@ const CTRL = 2
     const row = name => `[...document.querySelectorAll('.workspace-tree-row')].find(r => r.textContent.trim() === ${JSON.stringify(name)})`
     await until(`!!${row('application.yml')}`, 15000)
 
-    await js(`${row('application.yml')}.click()`)
+    await js(`${row('application.yml')}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))`)
     const target = await findPage(t => t.url.includes('remoteFileMode'), 15000)
     check('the config file opens in the file window', !!target)
     if (!target) throw new Error('no file window')

@@ -10,6 +10,7 @@ export interface TerminalMenuItem {
   disabled?: boolean
   dimmed?: boolean
   title?: string
+  shortcut?: string
 }
 
 /** A divider between groups of actions */
@@ -57,7 +58,8 @@ interface TerminalContextMenuProps {
 }
 
 function Item({ item, tab }: { item: TerminalMenuItem; tab: boolean }) {
-  const content = <><item.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" /><span>{item.label}</span></>
+  const content = <><item.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" /><span>{item.label}</span>
+    {item.shortcut && <kbd className="terminal-menu-shortcut" aria-hidden="true">{item.shortcut}</kbd>}</>
   return (
     <DropdownMenu.Item className={`terminal-menu-item${tab ? ' menu-item' : ''}${item.dimmed ? ' is-dimmed' : ''}`}
       disabled={item.disabled} title={item.title} onSelect={item.onSelect} asChild={tab}>

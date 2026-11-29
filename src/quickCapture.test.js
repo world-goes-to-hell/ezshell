@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { captureProjects, cleanMarks, cleanTargetPrefs, createCaptureTargets, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
+import { captureProjects, cleanMarks, cleanPaneMap, cleanTargetPrefs, createCaptureTargets, pickerProjects, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
 import { captureThemeCss } from './quickCaptureOverlay.js'
 import { preferredProject } from './agentProjects.js'
 
@@ -279,7 +279,7 @@ describe('the quick screen capture', () => {
     )
     expect(await capture.start()).toBe(true)
     const projects = [{ folder: agent.cwd, name: `${path.basename(process.cwd())} / service`, agents: [agent] }]
-    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects)}, "", null, null)`)
+    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects.map(project => ({ ...project, short: 'service', agents: [{ ...agent, place: null }], terminals: [] })))}, "", null, null, "list")`)
     expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('다시 시도'))
     expect(sendCapture).toHaveBeenCalledTimes(2)
     expect(onSent).toHaveBeenCalledExactlyOnceWith(agent)
@@ -374,11 +374,11 @@ describe('the quick work picker choices', () => {
   it('keeps only local absolute folders, once each, and a plain agent id', () => {
     const shop = folder('shop')
     expect(cleanTargetPrefs({
-      favorites: [shop, shop.toUpperCase(), '\\server\share', 'relative/path', 7, folder('blog')],
+      favorites: [shop, shop.toUpperCase(), '\\\\server\\share', 'relative/path', 7, folder('blog')],
       recent: { folder: shop, agentId: 'claude-2; rm' }
-    })).toEqual({ favorites: [shop, folder('blog')], recent: { folder: shop, agentId: null } })
-    expect(cleanTargetPrefs({ recent: { folder: '\\server\share', agentId: 'codex-1' } })).toEqual({ favorites: [], recent: null })
-    expect(cleanTargetPrefs('broken')).toEqual({ favorites: [], recent: null })
+    })).toEqual({ favorites: [shop, folder('blog')], recent: { folder: shop, agentId: null }, view: 'list' })
+    expect(cleanTargetPrefs({ recent: { folder: '\\\\server\\share', agentId: 'codex-1' }, view: 'layout' })).toEqual({ favorites: [], recent: null, view: 'layout' })
+    expect(cleanTargetPrefs('broken')).toEqual({ favorites: [], recent: null, view: 'list' })
   })
 
   it('marks favorites, adds a favorite folder with no agent open, and finds the agent to send to again', () => {
@@ -400,7 +400,7 @@ describe('the quick work picker choices', () => {
     expect(recent).toEqual({ folder: shop, agentId: 'claude-2' })
     // Read back from the file by a new run; an agent no longer open leaves only its project to choose first
     const again = createCaptureTargets(file, { exists })
-    expect(again.prefs()).toEqual({ favorites: [blog, gone], recent: { folder: shop, agentId: 'claude-2' } })
+    expect(again.prefs()).toEqual({ favorites: [blog, gone], recent: { folder: shop, agentId: 'claude-2' }, view: 'list' })
     expect(again.annotate([{ folder: shop, name: 'work / shop', agents: [] }]).recent).toEqual({ folder: shop, agentId: null })
     again.favorite(blog, false)
     expect(createCaptureTargets(file, { exists }).prefs().favorites).toEqual([gone])
@@ -415,11 +415,61 @@ describe('the quick work picker choices', () => {
       { action: 'targets' },
       { action: 'favorite', folder: folder('elsewhere'), on: true },
       { action: 'favorite', folder: shop, on: true },
+      { action: 'view', view: 'sideways' },
+      { action: 'view', view: 'layout' },
       { action: 'send', agentId: agent.id, region: selection, comment: '' }
     ], { listAgents: () => [agent], storeAttachment: () => ({ file: 'a.png' }), sendCapture: async () => ({ ok: true }), targets })
     expect(await capture.start()).toBe(true)
-    expect(scripts.filter(code => code.includes('waitCaptureTarget'))).toHaveLength(2)
-    expect(createCaptureTargets(file).prefs()).toEqual({ favorites: [shop], recent: { folder: shop, agentId: 'codex-2' } })
+    expect(scripts.filter(code => code.includes('waitCaptureTarget'))).toHaveLength(4)
+    expect(createCaptureTargets(file).prefs()).toEqual({ favorites: [shop], recent: { folder: shop, agentId: 'codex-2' }, view: 'layout' })
+  })
+})
+
+// 2026-11-29 user request: the picker shows a project's agents as a list or as the panes of their terminal tabs
+describe('the quick work picker layout view', () => {
+  it('keeps only local shell panes with their place inside the tab, at most 16 a tab', () => {
+    const panes = Array.from({ length: 20 }, (_, index) => ({ shellId: `local:${index + 1}`, x: 0, y: 0, w: 1, h: 1 }))
+    expect(cleanPaneMap([
+      { title: 'A'.repeat(90), panes: [
+        { shellId: 'local:1', x: 0, y: 0, w: 0.5, h: 1, extra: 'dropped' },
+        { shellId: 'ssh:1', x: 0, y: 0, w: 1, h: 1 },
+        { shellId: 'local:2', x: 0.6, y: 0, w: 0.6, h: 1 },
+        { shellId: 'local:3', x: -1, y: 0, w: 1, h: 1 }
+      ] },
+      { title: 'empty', panes: [{ shellId: 'nope' }] },
+      'broken',
+      { title: 7, panes }
+    ])).toEqual([
+      { title: 'A'.repeat(80), panes: [{ shellId: 'local:1', x: 0, y: 0, w: 0.5, h: 1 }] },
+      { title: '', panes: panes.slice(0, 16) }
+    ])
+    expect(cleanPaneMap(null)).toEqual([])
+  })
+
+  it('draws each tab holding the project agents, names other projects and plain shells, and keeps shell ids in main', () => {
+    const root = path.resolve('work', 'shop')
+    const own = { id: 'claude-1', shellId: 'local:1', cwd: root }
+    const nested = { id: 'codex-2', shellId: 'local:2', cwd: path.join(root, 'backend') }
+    const other = { id: 'codex-9', shellId: 'local:9', cwd: path.resolve('work', 'blog') }
+    const projects = [
+      { folder: root, name: 'work / shop', agents: [own, nested] },
+      { folder: other.cwd, name: 'work / blog', agents: [other] }
+    ]
+    const tabs = [
+      { title: '터미널 1', panes: [{ shellId: 'local:1', x: 0, y: 0, w: 0.5, h: 1 }, { shellId: 'local:9', x: 0.5, y: 0, w: 0.5, h: 0.5 }, { shellId: 'local:5', x: 0.5, y: 0.5, w: 0.5, h: 0.5 }] },
+      { title: '터미널 2', panes: [{ shellId: 'local:9', x: 0, y: 0, w: 1, h: 1 }] }
+    ]
+    const [shop] = pickerProjects(projects, tabs)
+    expect(shop.short).toBe('shop')
+    expect(shop.agents.map(agent => agent.place)).toEqual([null, 'backend'])
+    expect(shop.terminals).toEqual([{ title: '터미널 1', panes: [
+      { x: 0, y: 0, w: 0.5, h: 1, agentId: 'claude-1', elsewhere: false },
+      { x: 0.5, y: 0, w: 0.5, h: 0.5, agentId: null, elsewhere: true },
+      { x: 0.5, y: 0.5, w: 0.5, h: 0.5, agentId: null, elsewhere: false }
+    ] }])
+    expect(JSON.stringify(shop)).not.toContain('"shellId":"local:9"')
+    // The agents main sends to are left as they were
+    expect(projects[0].agents[1]).not.toHaveProperty('place')
   })
 })
 

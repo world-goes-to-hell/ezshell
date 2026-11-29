@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  assignProjectHues, DEFAULT_PROJECT_COLORS, HARMONY_PALETTE, hueDistance, PROJECT_COLORS_EVENT, PROJECT_COLORS_KEY,
-  readProjectColors, writeProjectColors, type ProjectColorSettings
+  assignProjectColors, DEFAULT_PROJECT_COLORS, HARMONY_PALETTE, hueDistance, PROJECT_COLORS_EVENT, PROJECT_COLORS_KEY,
+  parseHexColor, parseRgbColor, readProjectColors, rgbChannels, writeProjectColors, type ProjectColor, type ProjectColorSettings
 } from './localProjectColors'
 
 const keys = (count: number) => Array.from({ length: count }, (_, index) => `c:\\work\\p${index}`)
 const settings = (patch: Partial<ProjectColorSettings> = {}): ProjectColorSettings => ({ ...DEFAULT_PROJECT_COLORS, ...patch })
-const huesOf = (assigned: Record<string, number>, order: string[]) => order.map(key => assigned[key])
+const huesOf = (assigned: Record<string, ProjectColor>, order: string[]) => order.map(key => assigned[key].hue)
 
 describe('harmony scheme', () => {
   it.each([1, 2, 3, 10, 13])('uses only palette hues, in the palette order, for %i projects', count => {
     const order = keys(count)
-    const hues = huesOf(assignProjectHues(order, settings()), order)
+    const hues = huesOf(assignProjectColors(order, settings()), order)
     expect(hues).toEqual(order.map((_, index) => HARMONY_PALETTE[index % HARMONY_PALETTE.length].hue))
   })
 
@@ -31,16 +31,16 @@ describe('harmony scheme', () => {
 
   it('gives a chosen colour first and skips palette hues close to it', () => {
     const order = keys(3)
-    const assigned = assignProjectHues(order, settings({ manual: { [order[1]]: 255 } }))
-    expect(assigned[order[1]]).toBe(255)
+    const assigned = assignProjectColors(order, settings({ manual: { [order[1]]: 255 } }))
+    expect(assigned[order[1]].hue).toBe(255)
     // Blue (250) is within 25° of the chosen 255: the others take the next palette hues
-    expect([assigned[order[0]], assigned[order[2]]]).toEqual([HARMONY_PALETTE[1].hue, HARMONY_PALETTE[2].hue])
+    expect(huesOf(assigned, [order[0], order[2]])).toEqual([HARMONY_PALETTE[1].hue, HARMONY_PALETTE[2].hue])
   })
 
   it('does not skip when the palette would run short', () => {
     const order = keys(11)
     const manual = Object.fromEntries(HARMONY_PALETTE.map((entry, index) => [`m${index}`, entry.hue]))
-    const assigned = assignProjectHues(order, settings({ manual }))
+    const assigned = assignProjectColors(order, settings({ manual }))
     expect(huesOf(assigned, order).every(hue => HARMONY_PALETTE.some(entry => entry.hue === hue))).toBe(true)
   })
 })
@@ -48,21 +48,42 @@ describe('harmony scheme', () => {
 describe('analogous and uniform schemes', () => {
   it('stays within 45° of the base hue and alternates the ends so neighbours differ', () => {
     const order = keys(5)
-    const hues = huesOf(assignProjectHues(order, settings({ scheme: 'analogous', baseHue: 200 })), order)
+    const hues = huesOf(assignProjectColors(order, settings({ scheme: 'analogous', baseHue: 200 })), order)
     expect(hues).toEqual([155, 245, 177.5, 222.5, 200].map(Math.round))
     for (const hue of hues) expect(hueDistance(hue, 200)).toBeLessThanOrEqual(45)
-    expect(assignProjectHues(['one'], settings({ scheme: 'analogous', baseHue: 10 }))).toEqual({ one: 10 })
+    expect(assignProjectColors(['one'], settings({ scheme: 'analogous', baseHue: 10 })).one.hue).toBe(10)
   })
 
   it('wraps around 0°', () => {
-    const hues = Object.values(assignProjectHues(keys(2), settings({ scheme: 'analogous', baseHue: 20 })))
+    const order = keys(2)
+    const hues = huesOf(assignProjectColors(order, settings({ scheme: 'analogous', baseHue: 20 })), order)
     expect(hues).toEqual([335, 65])
   })
 
   it('gives every project the base hue, except a chosen colour', () => {
     const order = keys(3)
-    const assigned = assignProjectHues(order, settings({ scheme: 'uniform', baseHue: 140, manual: { [order[2]]: 30 } }))
+    const assigned = assignProjectColors(order, settings({ scheme: 'uniform', baseHue: 140, manual: { [order[2]]: 30 } }))
     expect(huesOf(assigned, order)).toEqual([140, 140, 30])
+  })
+
+  it('keeps the exact sRGB value for custom overrides and a custom uniform base', () => {
+    const order = keys(3)
+    const assigned = assignProjectColors(order, settings({ scheme: 'uniform', baseColor: '#0A2030', manual: { [order[1]]: '#FF00A0' } }))
+    expect(order.map(key => assigned[key].css)).toEqual(['#0A2030', '#FF00A0', '#0A2030'])
+  })
+})
+
+describe('colour codes', () => {
+  it('normalizes RGB and long or short HEX to the same value', () => {
+    expect(parseRgbColor(['0', '17', '255'])).toBe('#0011FF')
+    expect(parseHexColor('01f')).toBe('#0011FF')
+    expect(parseHexColor(' #0011ff ')).toBe('#0011FF')
+    expect(rgbChannels('#0011FF')).toEqual([0, 17, 255])
+  })
+
+  it('rejects incomplete channels, invalid characters, and values outside the sRGB range', () => {
+    for (const channel of ['', '1.5', '-1', '256']) expect(parseRgbColor([channel, '20', '30'])).toBeUndefined()
+    for (const text of ['#1234', '#12345678', '#12G', 'rgb(0 0 0)']) expect(parseHexColor(text)).toBeUndefined()
   })
 })
 
@@ -96,5 +117,12 @@ describe('stored colours', () => {
     window.removeEventListener(PROJECT_COLORS_EVENT, listener)
     expect(told).toBe(1)
     expect(readProjectColors()).toEqual(next)
+  })
+
+  it('reads old numeric overrides beside exact colours and normalizes the custom base', () => {
+    localStorage.setItem(PROJECT_COLORS_KEY, JSON.stringify({
+      scheme: 'uniform', baseHue: 250, baseColor: '#ff0000', manual: { old: 35, exact: '#01f', invalid: '#12345' }
+    }))
+    expect(readProjectColors()).toEqual({ scheme: 'uniform', baseHue: 29, baseColor: '#FF0000', manual: { old: 35, exact: '#0011FF' } })
   })
 })

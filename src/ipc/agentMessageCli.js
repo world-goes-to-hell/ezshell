@@ -29,12 +29,17 @@ function rpc(request, { pipe = process.env.EZSHELL_AGENT_PIPE, token = process.e
       socket.once('close', () => signal.removeEventListener('abort', abort))
     }
     socket.setEncoding('utf8')
-    const timeout = request.method === 'run-wait' ? 325_000 : typeof request.method === 'string' && request.method.startsWith('run-') ? 46_000 : request.method === 'wait-inbox' ? 35_000 : 5000
+    const method = typeof request.method === 'string' ? request.method : ''
+    const timeout = method === 'run-wait' ? 325_000 : method.startsWith('run-') ? 46_000
+      : method.startsWith('browser-') ? 110_000 : method === 'wait-inbox' ? 35_000 : 5000
     socket.setTimeout(timeout, () => socket.destroy(new Error('ezShell 응답이 지연되고 있습니다.')))
     socket.on('error', reject)
     socket.on('connect', () => socket.write(JSON.stringify({ ...request, token }) + '\n'))
     let data = ''
-    socket.on('data', chunk => { data += chunk })
+    socket.on('data', chunk => {
+      data += chunk
+      if (method.startsWith('browser-') && data.length > 750_000) socket.destroy(new Error('브라우저 도구 응답 크기가 너무 큽니다.'))
+    })
     socket.on('end', () => {
       try { resolve(JSON.parse(data)) } catch { reject(new Error('ezShell 응답을 읽을 수 없습니다.')) }
     })

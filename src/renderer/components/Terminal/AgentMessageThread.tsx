@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { RiCheckDoubleLine, RiCheckLine, RiMailUnreadLine, RiReplyLine } from 'react-icons/ri'
 import { agentIdentityColor, agentSearchTerm } from '../../lib/agentIdentity'
 import type { MessageState } from '../../lib/agentMessageMap'
+import { historyMessageState, historyPartyLabel } from '../../lib/agentMessagePages'
 import { matchName } from '../../lib/containerSearch'
 import type { AgentMessage } from '../../types'
 
@@ -94,7 +95,57 @@ function groupMessages(messages: readonly AgentMessage[]) {
   return days
 }
 
-export function AgentMessageThread({ messages, originals, name, actor, identityOf, states, term, rightAgent, pair = false }: {
+/** An earlier run's party: its role then, else its old id (never matched to this run's agents) */
+function HistoryParty({ id, role, term }: { id: string; role?: string; term: string }) {
+  const name = historyPartyLabel(id, role)
+  return (
+    <span className="agent-message-actor" title={name === id ? undefined : id}>
+      <span className="agent-message-actor-name"><MessageSearchText text={name} term={term} /></span>
+    </span>
+  )
+}
+
+/** Earlier runs' messages, read-only and dimmed above this run's */
+function HistoryMessages({ messages, term }: { messages: readonly AgentMessage[]; term: string }) {
+  const originals = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
+  return (
+    <div className="agent-message-history" role="group" aria-label="지난 기록">
+      <div className="agent-message-date">지난 기록</div>
+      {groupMessages(messages).map(day => (
+        <div key={day.label} className="agent-message-day">
+          <div className="agent-message-date">{day.label}</div>
+          {day.groups.map(group => {
+            const first = group.messages[0]
+            const from = historyPartyLabel(group.from, first.fromRole)
+            const to = historyPartyLabel(group.to, first.toRole)
+            return (
+              <div key={first.id} className="agent-message-group" data-side="left" data-sender={group.from}
+                style={{ '--agent-bubble-color': 'var(--text-secondary)' } as CSSProperties}>
+                <div className="agent-message-group-label" title={first.project?.name}>
+                  <HistoryParty id={group.from} role={first.fromRole} term={term} />
+                  <span className="agent-message-send-arrow" aria-hidden="true">{'→ '}</span>
+                  <HistoryParty id={group.to} role={first.toRole} term={term} />
+                </div>
+                {group.messages.map(message => {
+                  const original = message.replyTo ? originals.get(message.replyTo) : undefined
+                  return <MessageBubble key={message.id} message={message} original={original?.from === message.to && original.to === message.from ? original : undefined}
+                    state={historyMessageState(message)} term={term} name={`지난 기록: ${from} → ${to}`} />
+                })}
+              </div>
+            )
+          })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export interface OlderMessages {
+  loading: boolean
+  onLoad: () => void
+}
+
+export function AgentMessageThread({ messages, originals, name, actor, identityOf, states, term, rightAgent, pair = false, history = [], older }: {
   messages: readonly AgentMessage[]
   originals: ReadonlyMap<string, AgentMessage>
   name: string
@@ -104,10 +155,32 @@ export function AgentMessageThread({ messages, originals, name, actor, identityO
   term: string
   rightAgent?: string
   pair?: boolean
+  /** Earlier runs' messages, oldest first (the list view only) */
+  history?: readonly AgentMessage[]
+  /** There are older messages to read: the button at the top */
+  older?: OlderMessages
 }) {
+  const threadRef = useRef<HTMLDivElement>(null)
+  // Reading older messages adds them above: keep the message that was at the top where it was
+  const fromBottom = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const thread = threadRef.current
+    if (!thread || fromBottom.current === null || older?.loading) return
+    thread.scrollTop = thread.scrollHeight - fromBottom.current
+    fromBottom.current = null
+  }, [messages.length, history.length, older?.loading])
+  const loadOlder = () => {
+    const thread = threadRef.current
+    if (thread) fromBottom.current = thread.scrollHeight - thread.scrollTop
+    older?.onLoad()
+  }
   return (
-    <div className="agent-message-thread" role="log" tabIndex={0} aria-label={name}>
-      {messages.length === 0 && <p className="form-hint">{term ? '검색에 맞는 메시지가 없습니다.' : '아직 메시지가 없습니다.'}</p>}
+    <div ref={threadRef} className="agent-message-thread" role="log" tabIndex={0} aria-label={name}>
+      {older && <button type="button" className="agent-message-expand agent-message-older" disabled={older.loading} onClick={loadOlder}>
+        {older.loading ? '불러오는 중…' : '이전 메시지 더 보기'}
+      </button>}
+      {history.length > 0 && <HistoryMessages messages={history} term={term} />}
+      {messages.length === 0 && history.length === 0 && <p className="form-hint">{term ? '검색에 맞는 메시지가 없습니다.' : '아직 메시지가 없습니다.'}</p>}
       {groupMessages(messages).map(day => (
         <div key={day.label} className="agent-message-day">
           <div className="agent-message-date">{day.label}</div>

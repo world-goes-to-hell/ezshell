@@ -11,6 +11,8 @@ import { visibleTerminalId } from '../../lib/localTerminalPane'
 import { projectOfFolder, type GroupProject } from '../../lib/tabGroups'
 import { AGENT_MESSAGE_VIEW_KEY, agentMessageMap, parseAgentMessageView } from '../../lib/agentMessageMap'
 import { AGENT_MAP_LARGE_KEY, parseLargeView } from '../../lib/agentMapLayout'
+import { historyInScope, type HistoryScope } from '../../lib/agentMessagePages'
+import { useAgentMessagePages } from '../../hooks/useAgentMessagePages'
 import { agentIdentityTooltip, agentMessageMatches, agentSearchTerm, type AgentPaneLocation } from '../../lib/agentIdentity'
 import { focusTabPane } from '../../lib/paneFocus'
 import { localAgentPaneLocation } from '../../lib/localPaneShells'
@@ -21,7 +23,7 @@ import { AGENT_PROVIDER_ICONS } from '../ui/agentProviderIcons'
 import { AgentIdentityAction, AgentIdentityBadge, AgentIdentityDot, AgentRoleEditor } from '../ui/AgentIdentity'
 import { SelectMenu } from '../ui/SelectMenu'
 import { AgentMessageMap } from './AgentMessageMap'
-import { AgentMessageThread, MessageSearchText } from './AgentMessageThread'
+import { AgentMessageThread, MessageSearchText, type OlderMessages } from './AgentMessageThread'
 import './AgentMessages.css'
 
 const USER = 'user'
@@ -356,11 +358,15 @@ function locationOf(agent: AgentMessageSession, terminals: ReadonlyMap<string, T
 }
 
 function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects, onClose }: DialogProps) {
-  const { agents, messages } = useMessages(state => state.snapshot)
+  const snapshot = useMessages(state => state.snapshot)
+  const { agents } = snapshot
   const panes = useMessages(state => state.panes)
   const [selection, setSelection] = useState(initialAgent ?? ALL)
   const [edgeSelection, setEdgeSelection] = useState<string>()
   const [query, setQuery] = useState('')
+  // The snapshot with this run's older pages (unread counts elsewhere keep using the snapshot alone)
+  const pages = useAgentMessagePages(snapshot, query.trim())
+  const { messages } = pages
   const [editingRole, setEditingRole] = useState<string>()
   const [view, setView] = useState(() => parseAgentMessageView(localStorage.getItem(AGENT_MESSAGE_VIEW_KEY)) ?? 'map')
   // 크게 보기: the dialog fills the app window (remembered); the message panel can fold away (this opening only)
@@ -405,6 +411,15 @@ function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects
   const visibleThread = thread.filter(message => agentMessageMatches(message, term, roles))
   const mapThread = selectedEdge ? selectedEdge.messages.filter(message => agentMessageMatches(message, term, roles)) : visibleThread
   const originals = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
+  // Earlier runs' messages: in the list view only, by the workspace's project and, for one agent, by its role
+  const selectedRole = selected === ALL ? undefined : agentsById.get(selected)?.role
+  const historyScope: HistoryScope = { project: project?.key, folder: project ? undefined : tabFolder ?? folder, agent: selected !== ALL, role: selectedRole }
+  const historyAllowed = selected === ALL || Boolean(selectedRole)
+  const inHistoryScope = (message: AgentMessage) => historyInScope(message, historyScope)
+  const listHistory = historyAllowed ? pages.history.filter(inHistoryScope) : []
+  const listOlder: OlderMessages | undefined = pages.liveMore || (historyAllowed && pages.historyMore)
+    ? { loading: pages.loading, onLoad: () => pages.loadOlder(historyAllowed, inHistoryScope) } : undefined
+  const mapOlder: OlderMessages | undefined = pages.liveMore ? { loading: pages.loading, onLoad: () => pages.loadOlder(false, () => true) } : undefined
 
   const goToPane = (id: string) => {
     const latest = useMessages.getState()
@@ -517,7 +532,7 @@ function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects
                   {mapThreadName ? (
                     <AgentMessageThread key={selectedEdge?.id ?? mapAgent ?? ALL} name={mapThreadName} actor={actor} identityOf={identityOf}
                       messages={mapThread} states={map.messageStates} originals={originals} term={term} rightAgent={selectedEdge?.second ?? mapAgent}
-                      pair={Boolean(selectedEdge)} />
+                      pair={Boolean(selectedEdge)} older={mapOlder} />
                   ) : <p className="agent-message-map-empty">에이전트나 연결선을 선택하면 메시지를 볼 수 있습니다.</p>}
                 </aside>
               </Tabs.Content>
@@ -547,7 +562,8 @@ function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects
                 </div>
                 {selected !== ALL && agentHeading(selected)}
                 <AgentMessageThread key={selected} messages={visibleThread} name={selected === ALL ? `${workspaceName} 에이전트 간 메시지` : `${identityOf(selected)} 의 메시지`}
-                  actor={actor} identityOf={identityOf} states={map.messageStates} originals={originals} term={term} rightAgent={selected === ALL ? undefined : selected} />
+                  actor={actor} identityOf={identityOf} states={map.messageStates} originals={originals} term={term} rightAgent={selected === ALL ? undefined : selected}
+                  history={listHistory} older={listOlder} />
               </Tabs.Content>
             </Tabs.Root>
           ) : <p className="form-hint">로컬 작업을 선택하면 에이전트 메시지를 볼 수 있습니다.</p>}

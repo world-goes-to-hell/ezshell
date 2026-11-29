@@ -449,8 +449,9 @@ const { check, finish } = createChecks()
   await overlay.shot('quick-capture-toolbar')
   await overlay.shot('quick-capture-marks')
   await clickButton(overlay, '#work')
-  const serviceName = `${path.basename(profile)} / service`
-  const toolsName = `${path.basename(profile)} / tools`
+  // A project shows its folder name alone; the full path is a one-line badge under it (2026-11-29 user request)
+  const serviceName = 'service'
+  const toolsName = 'tools'
   check('quick work lists both projects and shows the first project agent without submitting a capture', await overlay.until(`
     ${projectNames} === ${JSON.stringify(`${serviceName}|${toolsName}`)} &&
     ${projectRow(service)}?.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
@@ -502,6 +503,35 @@ const { check, finish } = createChecks()
     })
     return names.length > 0 && names.every(Boolean)
   })()`))
+  check('a long path keeps its end on one line and shows in full on hover', await overlay.js(`(() => {
+    const badge = ${projectRow(service)}.querySelector('.project-path')
+    const tail = badge.querySelector('.tail')
+    const keep = tail.firstChild.textContent
+    const long = 'C:/' + 'very-long-folder/'.repeat(8) + 'service-end'
+    tail.firstChild.textContent = long
+    const one = tail.getClientRects().length === 1 && tail.scrollWidth > tail.clientWidth
+    // The end stays in view: the last letter is inside the visible box
+    const range = document.createRange()
+    range.setStart(tail.firstChild.firstChild, long.length - 1)
+    range.setEnd(tail.firstChild.firstChild, long.length)
+    const last = range.getBoundingClientRect()
+    const box = tail.getBoundingClientRect()
+    tail.firstChild.textContent = keep
+    return one && last.right <= box.right + 1 && last.left >= box.left && badge.title === ${JSON.stringify(service)} &&
+      !document.querySelector('.project-count')
+  })()`))
+  await clickButton(overlay, '.view-toggle [data-view="layout"]')
+  check('the layout view draws the agent in its terminal pane and main keeps the choice', await overlay.until(`
+    document.querySelector('#agents').dataset.view === 'layout' &&
+    document.querySelector('.view-toggle [data-view="layout"]').getAttribute('aria-pressed') === 'true' &&
+    !!document.querySelector('.panes .agent.pane .agent-title')?.textContent.endsWith('claude-2') &&
+    !document.querySelector('.terminal-rest')
+  `) && await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').view === 'layout'),
+    await overlay.js(`document.querySelector('#agents').innerText`))
+  await overlay.shot('quick-capture-layout')
+  await clickButton(overlay, '.view-toggle [data-view="list"]')
+  await overlay.until(`document.querySelector('#agents').dataset.view === 'list'`)
+  await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').view === 'list')
   await chooseProject(overlay, tools)
   const claudeTarget = `Claude Code · ${claudeRole} · claude-2`
   check('the chosen project shows its agent with the role in the title and accessible name', await overlay.until(`

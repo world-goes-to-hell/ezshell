@@ -165,14 +165,23 @@ const page = `<!doctype html>
   #project-search::placeholder { color: var(--capture-muted); }
   #projects { display: grid; gap: 4px; max-height: 262px; overflow: auto; padding: 2px; }
   .project-row { position: relative; }
-  /* The name has the first line to itself and wraps instead of being cut (2026-11-29 user request); the count
-     goes beside the path, which may still be cut since the right column shows the chosen folder in full */
-  .project { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 6px; align-items: center; width: 100%; min-width: 0;
-    padding: 6px 8px; text-align: left; }
+  /* The folder name alone (it wraps instead of being cut), then the full path as a one-line badge that keeps its
+     end when it is too long: the whole path is in the tooltip (2026-11-29 user request) */
+  .project { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 6px 8px; text-align: left; }
   .project[aria-pressed="true"] { border-color: var(--capture-accent); background: color-mix(in srgb, var(--capture-accent) 14%, var(--capture-background)); }
-  .project-name { grid-column: 1 / -1; grid-row: 1; padding-right: 22px; font-weight: 600; overflow-wrap: anywhere; }
-  .project-count { grid-column: 2; grid-row: 2; color: var(--capture-muted); font-size: 12px; white-space: nowrap; }
-  .project-path { grid-column: 1; grid-row: 2; color: var(--capture-muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .project-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 22px; }
+  .project-name { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .badge { flex: none; padding: 0 5px; font-size: 11px; line-height: 17px; color: var(--capture-muted); white-space: nowrap;
+    background: color-mix(in srgb, var(--capture-text) 6%, var(--capture-background));
+    border: 1px solid color-mix(in srgb, var(--capture-border) 45%, var(--capture-surface)); border-radius: var(--capture-radius); }
+  .project-working { color: var(--capture-accent); border-color: var(--capture-accent); }
+  .project-path { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--capture-muted);
+    background: color-mix(in srgb, var(--capture-text) 6%, var(--capture-background));
+    border: 1px solid color-mix(in srgb, var(--capture-border) 45%, var(--capture-surface)); border-radius: var(--capture-radius); }
+  .project-path .icon { width: 11px; height: 11px; }
+  /* A path cut at its start: the line runs right to left, the path itself stays left to right inside */
+  .tail { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; }
+  .tail bdi { direction: ltr; unicode-bidi: isolate; }
   #picker .project-star { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; min-width: 0; width: 22px; height: 22px;
     padding: 0; border-color: transparent; background: transparent; color: var(--capture-muted); }
   #picker .project-star:hover { border-color: var(--capture-border); }
@@ -181,11 +190,32 @@ const page = `<!doctype html>
   .project-star[aria-pressed="true"] .icon { fill: currentColor; }
   .picker-empty { margin: 6px 2px; color: var(--capture-muted); }
   .picker-empty[hidden] { display: none; }
-  #project-path, .agent-path { display: block; color: var(--capture-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #project-path { margin: 0 2px 6px; font-size: 12px; }
-  #project-path:empty { display: none; }
+  .agent-bar { display: flex; align-items: center; gap: 8px; margin: 0 2px 6px; }
+  #project-path { color: var(--capture-muted); font-size: 12px; }
+  /* The agents as a list or as the panes of their terminal tabs, kept by main for the next picker */
+  .view-toggle { display: inline-flex; flex: none; margin-left: auto; overflow: hidden; border: 1px solid var(--capture-border); border-radius: var(--capture-radius); }
+  #picker .view-toggle button { display: inline-flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 8px; font-size: 12px;
+    border: 0; border-radius: 0; color: var(--capture-muted); }
+  #picker .view-toggle button + button { border-left: 1px solid var(--capture-border); }
+  #picker .view-toggle button[aria-pressed="true"] { background: var(--capture-accent); color: var(--capture-on-accent); font-weight: 600; }
+  .view-toggle .icon { width: 13px; height: 13px; }
   #agents { display: grid; gap: 5px; max-height: 262px; overflow: auto; }
   #agents:not(:empty) { padding: 2px; }
+  #agents[data-view="layout"] { gap: 10px; }
+  .agent-place { max-width: 45%; overflow: hidden; text-overflow: ellipsis; }
+  .terminal-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+  .terminal-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .terminal-head .badge { font-weight: 400; }
+  .panes { position: relative; height: 112px; border: 1px solid var(--capture-border); border-radius: var(--capture-radius);
+    background: color-mix(in srgb, var(--capture-text) 6%, var(--capture-background)); }
+  #picker .pane, .pane-empty { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+    gap: 3px; min-width: 0; padding: 5px 7px; overflow: hidden; }
+  .pane .agent-info { flex: none; }
+  .pane .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #picker .pane .agent-send { position: absolute; right: 6px; bottom: 3px; font-size: 12px; }
+  .pane-empty { align-items: center; color: var(--capture-muted); font-size: 12px;
+    border: 1px dashed color-mix(in srgb, var(--capture-border) 60%, var(--capture-surface)); border-radius: var(--capture-radius); }
+  .terminal-rest { display: grid; gap: 5px; }
   .agent { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; padding: 7px 9px; }
   .agent:hover:not(:disabled), .agent:focus-visible, .agent[data-retry] { border-color: var(--capture-accent); }
   .agent-info { min-width: 0; flex: 1; }
@@ -272,6 +302,9 @@ const page = `<!doctype html>
   <symbol id="capture-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="9" height="10" rx="1.2"/><path d="M13 7V4H4v10h3"/></symbol>
   <symbol id="capture-send" viewBox="0 0 20 20"><path d="m3 9 14-5-4 13-3-5-7-3Zm7 3 7-8"/></symbol>
   <symbol id="capture-check" viewBox="0 0 20 20"><path d="m4 10 4 4 8-8"/></symbol>
+  <symbol id="capture-folder" viewBox="0 0 20 20"><path d="M2.5 5h5.5l1.8 1.8h7.7v8.7h-15z"/></symbol>
+  <symbol id="capture-list" viewBox="0 0 20 20"><path d="M4 5.5h12M4 10h12M4 14.5h12"/></symbol>
+  <symbol id="capture-layout" viewBox="0 0 20 20"><rect x="3" y="3.5" width="14" height="13" rx="1"/><path d="M10 3.5v13M10 10h7"/></symbol>
   <symbol id="capture-star" viewBox="0 0 20 20"><path d="m10 2.8 2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5L2.8 8.1l5-.7Z"/></symbol>
   <symbol id="capture-more" viewBox="0 0 20 20"><path d="M3 7V3h4m6 0h4v4m0 6v4h-4m-6 0H3v-4m7-6v6m-3-3h6"/></symbol>
 </svg>
@@ -356,7 +389,13 @@ const page = `<!doctype html>
         <p id="projects-empty" class="picker-empty" hidden></p>
       </div>
       <div id="agent-fields">
-        <small id="project-path"></small>
+        <div class="agent-bar">
+          <span id="project-path" class="tail"></span>
+          <span class="view-toggle" role="group" aria-label="에이전트 보기 방식">
+            <button type="button" data-view="list" aria-pressed="true" title="목록으로 보기"><svg class="icon" aria-hidden="true"><use href="#capture-list"/></svg>목록</button>
+            <button type="button" data-view="layout" aria-pressed="false" title="터미널 칸 배치로 보기"><svg class="icon" aria-hidden="true"><use href="#capture-layout"/></svg>레이아웃</button>
+          </span>
+        </div>
         <div id="agents" role="group" aria-label="전송할 에이전트"></div>
         <p id="agents-empty" class="picker-empty" hidden>이 프로젝트에 열린 에이전트가 없습니다. 새 세션으로 보내세요.</p>
         <div id="new-capture-session" role="group" aria-label="새 세션에 요청">
@@ -389,6 +428,7 @@ const page = `<!doctype html>
   const recentRow = document.querySelector('#recent')
   const recentTarget = document.querySelector('#recent-target')
   const recentSend = document.querySelector('#recent-send')
+  const viewButtons = [...document.querySelectorAll('.view-toggle button')]
   const newSession = document.querySelector('#new-capture-session')
   const newProviders = [...newSession.querySelectorAll('button')]
   const status = document.querySelector('#status')
@@ -430,6 +470,8 @@ const page = `<!doctype html>
     let projects = []
     // The project whose agents are shown on the right
     let chosenFolder = ''
+    // The agents as a list or as the panes of their terminal tabs (main keeps the choice)
+    let agentView = 'list'
     let accept
     // When Esc was first pressed on several captures: a second press within 3 seconds throws them away
     let leaving = 0
@@ -534,7 +576,7 @@ const page = `<!doctype html>
       if (!list.length) return enterSelect()
       showShot(Math.min(index, list.length - 1))
     }
-    const pickerControls = () => [projectSearch, back, recentSend, ...projectList.querySelectorAll('button'), ...agents.children, ...newProviders]
+    const pickerControls = () => [projectSearch, back, recentSend, ...viewButtons, ...projectList.querySelectorAll('button'), ...agents.querySelectorAll('button'), ...newProviders]
     function sendRequest(destination, text) {
       if (!accept) return
       for (const control of pickerControls()) control.disabled = true
@@ -549,7 +591,20 @@ const page = `<!doctype html>
       button.onclick = () => sendRequest({ action: 'send-new', kind, folder: chosenFolder }, '새 세션을 여는 중…')
     }
     const chosenProject = () => projects.find(item => item.folder === chosenFolder)
-    const projectLabel = item => projects.some(other => other !== item && other.name === item.name) ? item.folder : item.name
+    // The folder name alone: the path badge under it tells two projects of the same name apart
+    const projectLabel = item => item.short || item.name
+    function tailText(element, text) {
+      const inner = document.createElement('bdi')
+      inner.textContent = text
+      element.replaceChildren(inner)
+      element.title = text
+    }
+    function badge(text, className) {
+      const mark = document.createElement('span')
+      mark.className = 'badge' + (className ? ' ' + className : '')
+      mark.textContent = text
+      return mark
+    }
     function agentLabel(agent) {
       const provider = agent.kind === 'codex' ? 'Codex' : 'Claude Code'
       return { provider, who: [provider, agent.role, agent.id].filter(Boolean).join(' · '), title: [agent.role, agent.id].filter(Boolean).join(' · ') }
@@ -598,19 +653,24 @@ const page = `<!doctype html>
         pick.type = 'button'
         pick.className = 'project'
         pick.setAttribute('aria-pressed', String(item.folder === chosenFolder))
+        const head = document.createElement('span')
+        head.className = 'project-head'
         const name = document.createElement('span')
         name.className = 'project-name'
         name.textContent = projectLabel(item)
-        const working = item.agents.filter(agent => agent.status === 'working').length
-        const count = document.createElement('span')
-        count.className = 'project-count'
-        count.textContent = item.agents.length ? item.agents.length + (working ? ' · 작업 중 ' + working : '') : '없음'
-        const folder = document.createElement('small')
+        head.append(name)
+        const working = item.agents.some(agent => agent.status === 'working')
+        if (working) head.append(badge('작업 중', 'project-working'))
+        const folder = document.createElement('span')
         folder.className = 'project-path'
-        folder.textContent = item.folder
-        pick.title = item.folder
-        pick.setAttribute('aria-label', projectLabel(item) + ' · 에이전트 ' + item.agents.length + (working ? ' · 작업 중 ' + working : ''))
-        pick.append(name, count, folder)
+        folder.title = item.folder
+        folder.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#capture-folder"/></svg>'
+        const where = document.createElement('span')
+        where.className = 'tail'
+        tailText(where, item.folder)
+        folder.append(where)
+        pick.setAttribute('aria-label', projectLabel(item) + ' · ' + item.folder + (working ? ' · 작업 중' : ''))
+        pick.append(head, folder)
         pick.onclick = () => chooseProject(item.folder, true)
         const star = document.createElement('button')
         star.type = 'button'
@@ -642,14 +702,11 @@ const page = `<!doctype html>
       recentSend.setAttribute('aria-label', who + '에 다시 보내기')
       recentSend.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
     }
-    function renderAgents(selectedAgent) {
-      const chosen = chosenProject()
-      projectPath.textContent = projectPath.title = chosen?.folder ?? ''
-      agentsEmpty.hidden = !chosen || chosen.agents.length > 0
-      const buttons = (chosen?.agents ?? []).map(agent => {
+    // One agent: a row of the list, or a pane placed where it sits in its terminal tab
+    function agentButton(agent, selectedAgent, pane) {
         const button = document.createElement('button')
         button.type = 'button'
-        button.className = 'agent'
+        button.className = pane ? 'agent pane' : 'agent'
         const { provider, who, title: label } = agentLabel(agent)
         button.setAttribute('aria-label', who + '에 전송')
         const info = document.createElement('span')
@@ -662,6 +719,12 @@ const page = `<!doctype html>
         title.className = 'agent-title'
         title.textContent = label
         head.append(logo, title)
+        // Where it works, only when that is not the project folder (a subfolder or another worktree)
+        if (agent.place) {
+          const place = badge(agent.place, 'agent-place')
+          place.title = agent.cwd
+          head.append(place)
+        }
         const state = agentStates[agent.status]
         if (state) {
           const mark = agentIcon(agent.status, state)
@@ -669,10 +732,8 @@ const page = `<!doctype html>
           head.append(mark)
           button.setAttribute('aria-label', who + ' · ' + state + '에 전송')
         }
-        const folder = document.createElement('small')
-        folder.className = 'agent-path'
-        folder.textContent = folder.title = agent.cwd
-        info.append(head, folder)
+        button.title = agent.cwd
+        info.append(head)
         const send = document.createElement('span')
         send.className = 'agent-send'
         send.textContent = '전송'
@@ -680,9 +741,81 @@ const page = `<!doctype html>
         button.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
         if (agent.id === selectedAgent) button.dataset.retry = ''
         return button
+    }
+    const placeIn = (cell, pane) => {
+      cell.style.left = 'calc(' + pane.x * 100 + '% + 2px)'
+      cell.style.top = 'calc(' + pane.y * 100 + '% + 2px)'
+      cell.style.width = 'calc(' + pane.w * 100 + '% - 4px)'
+      cell.style.height = 'calc(' + pane.h * 100 + '% - 4px)'
+    }
+    // Each terminal tab holding the project's agents, drawn as its panes; agents in no tab of the window come after
+    function layoutBlocks(chosen, selectedAgent) {
+      const byId = new Map(chosen.agents.map(agent => [agent.id, agent]))
+      const shown = new Set()
+      const terminals = Array.isArray(chosen.terminals) ? chosen.terminals : []
+      const blocks = terminals.map(tab => {
+        const block = document.createElement('div')
+        block.className = 'terminal'
+        const head = document.createElement('div')
+        head.className = 'terminal-head'
+        const name = document.createElement('span')
+        name.className = 'terminal-name'
+        name.textContent = tab.title || '터미널'
+        head.append(name, badge('칸 ' + tab.panes.length))
+        const box = document.createElement('div')
+        box.className = 'panes'
+        for (const pane of tab.panes) {
+          const agent = pane.agentId ? byId.get(pane.agentId) : null
+          let cell
+          if (agent) {
+            cell = agentButton(agent, selectedAgent, true)
+            shown.add(agent.id)
+          } else {
+            cell = document.createElement('div')
+            cell.className = 'pane-empty'
+            cell.textContent = pane.elsewhere ? '다른 프로젝트' : '셸'
+          }
+          placeIn(cell, pane)
+          box.append(cell)
+        }
+        block.append(head, box)
+        return block
       })
-      agents.replaceChildren(...buttons)
+      const rest = chosen.agents.filter(agent => !shown.has(agent.id))
+      if (rest.length) {
+        const block = document.createElement('div')
+        block.className = 'terminal'
+        const head = document.createElement('div')
+        head.className = 'terminal-head'
+        head.textContent = terminals.length ? '탭에서 찾지 못한 에이전트' : '칸 배치를 읽지 못해 목록으로 보여 줍니다'
+        const list = document.createElement('div')
+        list.className = 'terminal-rest'
+        list.append(...rest.map(agent => agentButton(agent, selectedAgent, false)))
+        block.append(head, list)
+        blocks.push(block)
+      }
+      return blocks
+    }
+    function renderAgents(selectedAgent) {
+      const chosen = chosenProject()
+      tailText(projectPath, chosen?.folder ?? '')
+      agentsEmpty.hidden = !chosen || chosen.agents.length > 0
+      for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === agentView))
+      agents.dataset.view = agentView
+      const agentList = chosen?.agents ?? []
+      agents.replaceChildren(...(agentView === 'layout' && agentList.length ? layoutBlocks(chosen, selectedAgent)
+        : agentList.map(agent => agentButton(agent, selectedAgent, false))))
       placeReview()
+    }
+    for (const button of viewButtons) {
+      button.onclick = () => {
+        // Main keeps the choice; while it saves, another press waits
+        if (!accept || button.dataset.view === agentView) return
+        agentView = button.dataset.view
+        submit({ action: 'view', view: agentView })
+        renderAgents()
+        button.focus()
+      }
     }
     window.captureNotice = text => {
       message(text, true)
@@ -690,8 +823,9 @@ const page = `<!doctype html>
     }
     // The project chosen first: the one shown before (a retry, back and forth), the agent being retried, the
     // project last sent to, the first favorite, else the first project
-    window.chooseCaptureTarget = (options, error, selectedAgent, recent) => {
+    window.chooseCaptureTarget = (options, error, selectedAgent, recent, view) => {
       projects = Array.isArray(options) ? options : []
+      if (view === 'list' || view === 'layout') agentView = view
       const has = folder => projects.some(item => item.folder === folder)
       const retried = projects.find(item => item.agents.some(agent => agent.id === selectedAgent))?.folder
       chosenFolder = retried ?? (has(chosenFolder) ? chosenFolder : has(recent?.folder) ? recent.folder

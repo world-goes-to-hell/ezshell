@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Tabs from '@radix-ui/react-tabs'
 import { motion, AnimatePresence } from 'framer-motion'
 import { modalOverlayVariants, modalContentVariants } from '../../lib/animation/variants'
-import { RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLine, RiDatabaseLine, RiTerminalBoxLine, RiPlugLine, RiSmartphoneLine, RiMailLine, RiCodeSSlashLine, RiUserSettingsLine, RiStethoscopeLine } from 'react-icons/ri'
+import { RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLine, RiDatabaseLine, RiTerminalBoxLine, RiPlugLine, RiSmartphoneLine, RiMailLine, RiCodeSSlashLine, RiUserSettingsLine, RiStethoscopeLine, RiGlobalLine } from 'react-icons/ri'
 import type { IconType } from 'react-icons'
 import { ThemeSettings } from './ThemeSettings'
 import { ShortcutsPanel } from './ShortcutsPanel'
@@ -15,12 +15,14 @@ import { McpSettings } from '../Mcp/McpSettings'
 import { AgentMessageMcpSetup } from '../Mcp/AgentMessageMcpSetup'
 import { AgentIdleSettings } from './AgentIdleSettings'
 import { AgentHooksSettings } from './AgentHooksSettings'
+import { AgentMessageStorageSettings } from './AgentMessageStorageSettings'
 import { JdkSettings } from './JdkSettings'
 import { RunSummarySettings } from './RunSummarySettings'
 import { NestedRepositorySettings } from '../Sidebar/NestedRepositories'
 import { ClaudeProfilesSettings } from './ClaudeProfilesSettings'
 import { RemoteAccessSettings } from '../RemoteAccess/RemoteAccessSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
+import { BrowserAgentSettings } from './BrowserAgentSettings'
 import { hasDiagnostics } from '../../lib/diagnostics'
 import '../../styles/settings.css'
 
@@ -29,6 +31,7 @@ import '../../styles/settings.css'
 const SETTINGS_CATEGORIES: ReadonlyArray<{ value: string; label: string; Icon: IconType }> = [
   { value: 'theme', label: '테마', Icon: RiPaletteFill },
   { value: 'terminal', label: '터미널', Icon: RiTerminalBoxLine },
+  { value: 'browser', label: '브라우저', Icon: RiGlobalLine },
   { value: 'shortcuts', label: '키보드 단축키', Icon: RiKeyboardLine },
   { value: 'backup', label: '백업', Icon: RiDatabaseLine },
   { value: 'mcp', label: 'MCP', Icon: RiPlugLine },
@@ -129,6 +132,12 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                     </div>
                   </Tabs.Content>
 
+                  <Tabs.Content value="browser" className="settings-tab-content">
+                    <div className="settings-content">
+                      <BrowserAgentSettings />
+                    </div>
+                  </Tabs.Content>
+
                   <Tabs.Content value="shortcuts" className="settings-tab-content">
                     <div className="settings-content">
                       <section className="settings-section">
@@ -190,6 +199,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                             </p>
                             <AgentMessageMcpSetup />
                           </section>
+                          <AgentMessageStorageSettings />
                           <AgentHooksSettings />
                           <AgentIdleSettings />
                         </div>

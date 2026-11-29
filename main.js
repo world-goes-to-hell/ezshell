@@ -663,6 +663,29 @@ ipcMain.on('shortcut-recording', (event, recording) => {
   globalDoubleTab.setEnabled(!isAppLocked && !shortcutRecorder);
 });
 const { imagePreview } = require('./src/agentChat/imageDrafts.js');
+// The quick work picker's layout view asks the window where each local shell sits in its tabs (only the window
+// knows the panes). No answer within 800ms (locked, busy, reloading): the picker shows the list only.
+const paneMapWaiting = new Map();
+let paneMapRequests = 0;
+ipcMain.on('local-pane-map-reply', (event, id, tabs) => {
+  if (!fromMainWindow(event) || event.senderFrame !== event.sender.mainFrame) return;
+  const answer = paneMapWaiting.get(id);
+  if (answer) answer(tabs);
+});
+function localPaneMap() {
+  if (isAppLocked || !mainWindow || mainWindow.isDestroyed()) return Promise.resolve(null);
+  const id = ++paneMapRequests;
+  return new Promise(resolve => {
+    const done = tabs => {
+      clearTimeout(timer);
+      paneMapWaiting.delete(id);
+      resolve(tabs);
+    };
+    const timer = setTimeout(done, 800, null);
+    paneMapWaiting.set(id, done);
+    mainWindow.webContents.send('local-pane-map-request', id);
+  });
+}
 const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   BrowserWindow,
   clipboard,
@@ -683,6 +706,7 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
     .filter(agent => agent.active && agent.kind !== 'antigravity' && localShells?.chatAgentId(agent.shellId) === agent.id)
     .map(({ id, shellId, kind, cwd, role, status }) => ({ id, shellId, kind, cwd, role, status })),
   repoFolders: localGit.repoFolders,
+  paneMap: localPaneMap,
   // The picker's favorite projects and the last place a capture went (2026-11-29 user request)
   targets: require('./src/quickCapture.js').createCaptureTargets(path.join(userDataPath, 'quick-capture-targets.json')),
   storeAttachment: image => ({ preview: imagePreview(image), file: localTerminalClipboard.storeImage(image) }),
@@ -865,7 +889,47 @@ const claudeLimitHistories = new Map();
 const agentHandoff = require('./src/ipc/agentHandoff.js');
 const agentHandoffFiles = { file: path.join(userDataPath, 'agent-handoff.json'), endpointFile: path.join(userDataPath, 'agent-handoff-endpoint.json') };
 const { urgentPrompt } = require('./src/ipc/agentInboxPrompts.js');
+// Agent messages kept on disk, encrypted with the master password, one file a day (docs/plan/2026-11-29-agent-message-storage.md)
+const agentMessageStore = require('./src/ipc/agentMessageStore.js').createAgentMessageStore({ dir: path.join(userDataPath, 'agent-messages') });
+// The project of a message: the repository (main checkout) of the sender's folder, else the recipient's
+const messageProjects = new Map();
+function messageProjectOf(cwd) {
+  if (typeof cwd !== 'string' || !cwd) return Promise.resolve(null);
+  if (!messageProjects.has(cwd)) {
+    messageProjects.set(cwd, require('./src/agentProjects.js').projectFolder(cwd, localGit.repoFolders)
+      .catch(() => cwd)
+      .then(folder => ({ key: path.normalize(folder).toLowerCase(), name: path.basename(folder) || folder })));
+  }
+  return messageProjects.get(cwd);
+}
+// A message's project is looked up once, at its first save: its later changes (read, answered) wait for the same
+// lookup, so they are stored in order and keep that project even when the sender has closed meanwhile
+const messageProjectOfId = new Map();
+function saveAgentMessage(message, { fromCwd, toCwd }) {
+  let lookup = messageProjectOfId.get(message.id);
+  if (!lookup) {
+    lookup = messageProjectOf(fromCwd ?? toCwd);
+    messageProjectOfId.set(message.id, lookup);
+    if (messageProjectOfId.size > 20000) messageProjectOfId.delete(messageProjectOfId.keys().next().value);
+  }
+  void lookup.then(project => {
+    agentMessageStore.put(project ? { ...message, project } : message);
+  });
+}
+// Trimmed to the count and the days the user set: after the unlock and once a day (this run's waiting mail stays)
+function trimAgentMessages() {
+  if (!isAppLocked && agentMessageStore.loaded()) {
+    const kept = agentMessages.keptMessageIds();
+    agentMessageStore.prune(id => kept.has(id));
+  }
+}
+setInterval(trimAgentMessages, 24 * 60 * 60 * 1000).unref();
+function openAgentMessageStore() {
+  void agentMessageStore.unlock(currentMasterPassword).then(trimAgentMessages).catch(() => {});
+}
 const agentMessages = require('./src/ipc/agentMessages.js').createAgentMessages({
+  messageLimit: () => agentMessageStore.settings().limit,
+  onMessageSaved: saveAgentMessage,
   // The agents' message MCP, hooks and status lines start from the runtime copy outside the install folder
   agentRuntime: () => sessionRuntime.current(),
   handoffEndpoint: agentHandoff.readHandoffEndpoint(agentHandoffFiles),
@@ -896,6 +960,7 @@ const agentMessages = require('./src/ipc/agentMessages.js').createAgentMessages(
   },
   inspectLocalAgent: (shellId, agentId) => localShells?.inspectAgent(shellId, agentId),
   runPresetTool: (id, request, allowed, signal) => runPresets.agentTool(id, request, allowed, signal),
+  browserAgentTool: (id, request, allowed, signal) => browserReview.agentTool(id, request, allowed, signal),
   onEscalate: alertAgentEscalation,
   bindLocalAgent: request => localShells?.bindAgentProcess(request),
   reportLocalAntigravity: request => localShells?.reportAntigravityStatus(request),
@@ -931,6 +996,9 @@ const browserReview = require('./src/ipc/browserReview.js').registerBrowserRevie
   getWindow: () => mainWindow,
   userDataPath,
   getMasterPassword: () => isAppLocked ? null : currentMasterPassword,
+  isLocked: () => isAppLocked,
+  getBrowserAgent: agentMessages.browserAgent,
+  interruptBrowserAgent: shellId => Boolean(shellId && localShells?.interruptAgent(shellId)),
   listAgents: () => agentMessages.snapshot().agents
     .filter(agent => agent.active && (agent.mcpConnected || agent.sleeping) && localShells?.isRunning(agent.shellId))
     .map(({ id, kind, cwd, status }) => ({ id, kind, cwd, status })),
@@ -1235,6 +1303,57 @@ ipcMain.handle('diagnostics-open-logs', async event => {
 ipcMain.handle('agent-messages-state', event =>
   fromMainWindow(event) && !isAppLocked ? agentMessages.snapshot() : null
 );
+// The messages panel scrolls back: this run's older messages, then earlier runs' (history only, no replies)
+const messageCursor = value => value && typeof value === 'object' && typeof value.id === 'string' && value.id.length <= 100 &&
+  Number.isFinite(value.sentAt) ? { id: value.id, sentAt: value.sentAt } : null;
+const pageSize = value => Number.isInteger(value) ? Math.max(1, Math.min(500, value)) : 200;
+ipcMain.handle('agent-messages-before', (event, before, limit) =>
+  fromMainWindow(event) && !isAppLocked ? agentMessages.messagesBefore(messageCursor(before), pageSize(limit)) : null
+);
+ipcMain.handle('agent-messages-history', async (event, before, limit, search) => {
+  if (!fromMainWindow(event) || isAppLocked) return null;
+  await agentMessageStore.ready();
+  if (isAppLocked) return null;
+  return agentMessageStore.history({
+    before: messageCursor(before), limit: pageSize(limit), live: agentMessages.liveMessageIds(),
+    search: typeof search === 'string' ? search.slice(0, 200) : ''
+  });
+});
+// 설정 > 에이전트 메시지: the count and days kept, the size, removal by project, before a date, or all
+const messageFilter = value => {
+  if (value?.all === true) return { all: true };
+  if (typeof value?.project === 'string' && value.project && value.project.length <= 4096) return { project: value.project };
+  if (Number.isFinite(value?.before) && value.before > 0) return { before: value.before };
+  return null;
+};
+const messageStorageState = () => ({ settings: agentMessageStore.settings(), ...agentMessageStore.stats() });
+const fromMainFrame = event => fromMainWindow(event) && Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame;
+ipcMain.handle('agent-message-storage', async event => {
+  if (!fromMainFrame(event) || isAppLocked) return null;
+  await agentMessageStore.ready();
+  return isAppLocked ? null : messageStorageState();
+});
+ipcMain.handle('agent-message-storage-set', (event, next) => {
+  if (!fromMainFrame(event) || isAppLocked || !next || typeof next !== 'object') return null;
+  agentMessageStore.setSettings({
+    ...(Number.isInteger(next.limit) ? { limit: next.limit } : {}),
+    ...(Number.isInteger(next.retentionDays) ? { retentionDays: next.retentionDays } : {})
+  });
+  trimAgentMessages();
+  return messageStorageState();
+});
+ipcMain.handle('agent-message-storage-count', (event, filter) => {
+  const valid = messageFilter(filter);
+  return fromMainFrame(event) && !isAppLocked && valid && agentMessageStore.loaded() ? agentMessageStore.count(valid) : null;
+});
+ipcMain.handle('agent-message-storage-remove', (event, filter) => {
+  const valid = messageFilter(filter);
+  if (!fromMainFrame(event) || isAppLocked || !valid || !agentMessageStore.loaded()) return null;
+  // This run's mail still waiting for its recipient stays (it is still in their inbox)
+  const kept = agentMessages.keptMessageIds();
+  const removed = agentMessageStore.remove(valid, id => kept.has(id));
+  return { removed, ...messageStorageState() };
+});
 ipcMain.handle('agent-message-send-copied-text', (event, to, text) => {
   if (!fromMainWindow(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || isAppLocked) {
     return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
@@ -1645,6 +1764,9 @@ let quitCleanup;
 let quitCleanupFinished = false;
 
 app.on('before-quit', (event) => {
+  // The last second of agent messages (the store writes once a second)
+  // Synchronous: an awaited key would not finish before the app is gone
+  try { agentMessageStore.flushNow(); } catch { /* the next start reads what was written */ }
   sessionLogger?.closeAllNow();
   if (quitCleanupFinished) return;
   if (quitCleanup) { event.preventDefault(); return; }
@@ -1708,6 +1830,7 @@ ipcMain.handle('setup-master-password', async (event, { password }) => {
   currentMasterPassword = password;
   isAppLocked = false;
   restoreAgentHandoff();
+  openAgentMessageStore();
   globalPointerEffects.resume();
   runPresets.resumeReloads();
   localShells?.wakeInboxes();
@@ -1732,6 +1855,7 @@ ipcMain.handle('unlock-app', async (event, { password }) => {
     currentMasterPassword = password;
     isAppLocked = false;
     restoreAgentHandoff();
+    openAgentMessageStore();
   globalPointerEffects.resume();
     runPresets.resumeReloads();
     localShells?.wakeInboxes();
@@ -1751,6 +1875,8 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   // Write pending history while the password is still known, then drop the decrypted copy
   flushCommandHistory();
   forgetCommandHistory();
+  // Agent messages: what is ready is written, the rest waits; the earlier days are not kept decrypted
+  agentMessageStore.lock();
   currentMasterPassword = null;
   isAppLocked = true;
   runtimes.cancel();
@@ -1850,6 +1976,7 @@ ipcMain.handle('reset-master-password', async () => {
   if (fs.existsSync(foldersPath)) fs.unlinkSync(foldersPath);
   // Encrypted with the old password, so it can never be read again
   discardCommandHistory();
+  agentMessageStore.discardAll();
   restoreTabsIpc.discardForPasswordReset();
 
   currentMasterPassword = null;

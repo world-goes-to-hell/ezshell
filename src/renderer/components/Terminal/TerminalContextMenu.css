@@ -52,6 +52,15 @@
   color: var(--text-muted);
 }
 
+.terminal-menu-shortcut {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .terminal-menu-item[data-highlighted] .terminal-menu-icon,
 .terminal-menu-item[data-state="open"] .terminal-menu-icon {
   color: var(--accent);

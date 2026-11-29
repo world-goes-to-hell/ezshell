@@ -1,11 +1,13 @@
 // The parts of the workspace panel that open things (docs/plan/2026-11-19-workspace-files-and-git-details.md):
 // the folder tree that expands in place and opens files in the file window, and the diff of one file.
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { RiArrowDownSLine, RiArrowRightSLine, RiFileCopyLine, RiFileLine, RiFileTextLine, RiFolderLine, RiFolderOpenLine, RiGlobalLine, RiLinksLine } from 'react-icons/ri'
 import type { WorkspaceDirectoryEntry, WorkspaceDirectorySearchResult, WorkspaceGitDiff } from '../../types'
 import { toast } from '../../stores/toastStore'
 import { isMediaFile, isWorkspaceWebDocument, joinRelative, diffLineKind, revealStep, splitPath, workspaceAbsolutePath } from '../../lib/workspaceDetails'
 import { copyToClipboard } from '../../lib/terminalClipboard'
+import { matchesBinding } from '../../lib/shortcutMatch'
+import { shortcutLabel } from '../../lib/shortcutModifiers'
 import { menuSections, TerminalContextMenu, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import './WorkspaceDetails.css'
 
@@ -27,7 +29,7 @@ export async function openWorkspaceFile(root: string, relative: string, label: s
 }
 
 /** The right-click menu of a workspace file or folder row. */
-export function useWorkspaceFileMenu(root: string, relative: string, openFile: (() => void) | null) {
+export function useWorkspaceFileMenu(root: string, relative: string, openFile: (() => void) | null, pathShortcut?: string) {
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
   const reveal = window.electronAPI.localFileReveal
   const canOpenInBrowser = openFile !== null && isWorkspaceWebDocument(relative)
@@ -60,7 +62,7 @@ export function useWorkspaceFileMenu(root: string, relative: string, openFile: (
       ...(openFile ? [{ label: 'ezShell로 열기', icon: RiFileTextLine, onSelect: openFile }] : [])
     ], [
       { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, disabled: !reveal, onSelect: () => void revealFile() },
-      { label: '경로 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(workspaceAbsolutePath(root, relative)) }
+      { label: '경로 복사', icon: RiFileCopyLine, shortcut: pathShortcut, onSelect: () => copyWorkspacePath(root, relative) }
     ])} />
   )
   return { openMenu, menu }
@@ -91,6 +93,32 @@ export interface TreeReveal {
 
 export const TreeRevealContext = createContext<TreeReveal | null>(null)
 
+const COPY_PATH_KEYS = ['Ctrl', 'Shift', 'C'] as const
+const TreeSelectionContext = createContext<{ selected: string | null; select: (path: string) => void } | null>(null)
+
+function copyWorkspacePath(root: string, relative: string) {
+  void copyToClipboard(workspaceAbsolutePath(root, relative), { duration: 2000 })
+}
+
+function FileTree({ root, label, className, style, children }: {
+  root: string; label: string; className: string; style?: CSSProperties; children: ReactNode
+}) {
+  const [selected, select] = useState<string | null>(null)
+  return (
+    <TreeSelectionContext.Provider value={{ selected, select }}>
+      <ul className={className} style={style} role="tree" aria-label={label} onKeyDown={event => {
+        if (!selected || event.defaultPrevented || event.nativeEvent.isComposing || !matchesBinding(event, COPY_PATH_KEYS)) return
+        if (!event.currentTarget.contains(event.target as Node) || !event.currentTarget.querySelector('.workspace-tree-row[aria-pressed="true"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) copyWorkspacePath(root, selected)
+      }}>
+        {children}
+      </ul>
+    </TreeSelectionContext.Provider>
+  )
+}
+
 const REVEAL_LIGHT_MS = 1600
 
 function TreeEntry({ root, relative, entry, depth, label, showPath = false }: { root: string; relative: string; entry: WorkspaceDirectoryEntry; depth: number; label: string; showPath?: boolean }) {
@@ -98,6 +126,7 @@ function TreeEntry({ root, relative, entry, depth, label, showPath = false }: { 
   const [isLit, setIsLit] = useState(false)
   const rowRef = useRef<HTMLButtonElement>(null)
   const reveal = useContext(TreeRevealContext)
+  const selection = useContext(TreeSelectionContext)
   const step = reveal && entry.kind === 'directory' ? revealStep(relative, reveal.target, reveal.ignoreCase) : null
   // Folders on the way open (they read their entries then), and the folder itself opens and is lit
   useEffect(() => {
@@ -118,7 +147,13 @@ function TreeEntry({ root, relative, entry, depth, label, showPath = false }: { 
   const parent = showPath ? splitPath(relative).folder : ''
   const isFolder = entry.kind === 'directory'
   const openFile = () => void openWorkspaceFile(root, relative, label)
-  const { openMenu, menu } = useWorkspaceFileMenu(root, relative, isFolder ? null : openFile)
+  const select = () => selection?.select(relative)
+  const activate = () => {
+    select()
+    if (isFolder) setIsOpen(open => !open)
+    else openFile()
+  }
+  const { openMenu, menu } = useWorkspaceFileMenu(root, relative, isFolder ? null : openFile, shortcutLabel(COPY_PATH_KEYS))
   const Icon = isFolder && isOpen ? RiFolderOpenLine : fileIcons[entry.kind]
   const Chevron = isOpen ? RiArrowDownSLine : RiArrowRightSLine
   return (
@@ -128,11 +163,18 @@ function TreeEntry({ root, relative, entry, depth, label, showPath = false }: { 
         ref={rowRef}
         className={`workspace-tree-row${isLit ? ' is-revealed' : ''}`}
         title={showPath ? relative : isFolder ? entry.name : `${entry.name} 열기`}
+        aria-pressed={selection?.selected === relative}
         aria-expanded={isFolder ? isOpen : undefined}
-        onClick={() => (isFolder ? setIsOpen(open => !open) : openFile())}
+        onClick={select}
+        onDoubleClick={activate}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) activate()
+        }}
         onContextMenu={openMenu}
       >
-        {isFolder ? <Chevron size={14} className="workspace-tree-chevron" aria-hidden="true" /> : <span className="workspace-tree-chevron" aria-hidden="true" />}
+        <span className="workspace-tree-chevron" aria-hidden="true" />
         <Icon size={15} className="workspace-tree-icon" aria-hidden="true" />
         {parent ? (
           <span className="workspace-tree-result-label">
@@ -141,6 +183,12 @@ function TreeEntry({ root, relative, entry, depth, label, showPath = false }: { 
           </span>
         ) : <span className="workspace-tree-name" dir="auto">{entry.name}</span>}
       </button>
+      {isFolder && (
+        <button type="button" className="workspace-tree-expand" aria-label={`${entry.name} ${isOpen ? '접기' : '펼치기'}`}
+          aria-expanded={isOpen} onClick={activate} onContextMenu={openMenu}>
+          <Chevron size={14} aria-hidden="true" />
+        </button>
+      )}
       {menu}
       {isFolder && isOpen && <TreeLevel root={root} relative={relative} depth={depth + 1} label={label} />}
     </li>
@@ -154,21 +202,24 @@ export function TreeLevel({ root, relative, depth, label }: { root: string; rela
   if (listing.status === 'loading') return <p className="workspace-tree-note" style={indent}>읽는 중…</p>
   if (listing.status === 'error') return <p className="workspace-tree-note is-error" style={indent}>{listing.message}</p>
   if (listing.entries.length === 0) return <p className="workspace-tree-note" style={indent}>비어 있는 폴더입니다.</p>
-  return (
-    <ul className="workspace-tree" style={indent} role={depth === 0 ? 'tree' : 'group'} aria-label={depth === 0 ? '폴더 항목' : undefined}>
+  const rows = (
+    <>
       {listing.entries.map(entry => <TreeEntry key={entry.name} root={root} relative={joinRelative(relative, entry.name)} entry={entry} depth={depth} label={label} />)}
       {listing.total > listing.entries.length && (
         <li className="workspace-tree-note">{listing.total.toLocaleString()}개 중 {listing.entries.length.toLocaleString()}개 표시</li>
       )}
-    </ul>
+    </>
   )
+  return depth === 0
+    ? <FileTree root={root} label="폴더 항목" className="workspace-tree" style={indent}>{rows}</FileTree>
+    : <ul className="workspace-tree" style={indent} role="group">{rows}</ul>
 }
 
 export function WorkspaceFileResults({ root, label, entries }: { root: string; label: string; entries: WorkspaceDirectorySearchResult['entries'] }) {
   return (
-    <ul className="workspace-tree workspace-tree-results" role="tree" aria-label="파일·폴더 검색 결과">
+    <FileTree key={root} root={root} label="파일·폴더 검색 결과" className="workspace-tree workspace-tree-results">
       {entries.map(entry => <TreeEntry key={entry.path} root={root} relative={entry.path} entry={entry} depth={0} label={label} showPath />)}
-    </ul>
+    </FileTree>
   )
 }
 

@@ -10,6 +10,7 @@ const { createBrowserPasswordImport } = require('./browserPasswordImport.js')
 const { createImageDrafts } = require('../agentChat/imageDrafts.js')
 const { agentProjects, preferredProject } = require('../agentProjects.js')
 const { browserContextMenu } = require('./browserContextMenu.js')
+const { createAgentBrowser } = require('./agentBrowser.js')
 const { WORKSPACE_SCHEME, workspaceDocument, workspacePreview, serveWorkspaceAsset, resolveLinkFolder } = require('./browserWorkspace.js')
 
 const WORLD = 1001
@@ -17,6 +18,7 @@ const LOGIN_WORLD = 1002
 const MAX_REQUEST = 4000
 const MAX_TITLE_CHARS = 300
 const MAX_ALERT_CHARS = 10_000
+const THUMBNAIL_INTERVAL = 2000
 const VIEWPORT_WORLD = 1003
 const PICK_SCRIPT = `(${pickBrowserElement})(${describeBrowserElement})`
 const VIEWPORT_SCRIPT = `(${readReviewViewport})(${describeBrowserElement}`
@@ -51,9 +53,10 @@ function reviewMessage(request, selection, files = []) {
   ].join('\n\n')
 }
 
-function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, repoFolders = async () => [], shellFolder = () => null }) {
-  const { WebContentsView, session, ipcMain, dialog, Menu, clipboard: systemClipboard } = require('electron')
+function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, isLocked, getBrowserAgent, interruptBrowserAgent, repoFolders = async () => [], shellFolder = () => null }) {
+  const { WebContentsView, session, ipcMain, dialog, Menu, nativeImage, clipboard: systemClipboard } = require('electron')
   const tabs = new Map()
+  const groups = new Map()
   // The folder each tab was opened from (a run preset's worktree, a server's shell, a workspace file): the
   // element request offers that project's agents first. Only a hint for the screen; it grants nothing.
   const tabFolders = new Map()
@@ -74,8 +77,21 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
 
   const success = { success: true }
   const fail = error => ({ success: false, error })
-  const allowed = event => fromMainWindow(event) && event.senderFrame === event.sender.mainFrame
-  const tabFor = (event, id) => allowed(event) ? tabs.get(id) : undefined
+  const allowed = event => !isLocked() && fromMainWindow(event) && event.senderFrame === event.sender.mainFrame
+  const tabFor = (event, id) => allowed(event) ? tabs.get(groups.get(id)?.activePageId) : undefined
+  const notifyWindow = (channel, payload) => {
+    const win = getWindow()
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload)
+  }
+  const agentBrowser = createAgentBrowser({
+    directory: userDataPath, isLocked, getAgent: getBrowserAgent, getTab: id => tabs.get(id),
+    createTab: openAgentPage, closeTab: close, announce,
+    groupOf: id => {
+      const tab = tabs.get(id)
+      return tab?.published ? { groupId: tab.group.id, primary: tab.group.tabId === id, openedBy: tab.openedBy } : null
+    },
+    notify: notifyWindow, nativeImage
+  })
 
   function reviewRequest(selection, text, files) {
     const { url, selector } = selection
@@ -98,12 +114,19 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     pageSession.setDevicePermissionHandler(() => false)
     pageSession.on('will-download', event => event.preventDefault())
     if (workspace) pageSession.protocol.handle(WORKSPACE_SCHEME, request => serveWorkspaceAsset(request, workspacePreviews))
+    else {
+      pageSession.webRequest.onBeforeRequest((details, callback) => {
+        agentBrowser.guardRequest(details).then(allowed => callback({ cancel: !allowed }), () => callback({ cancel: true }))
+      })
+      pageSession.webRequest.onErrorOccurred(agentBrowser.requestFailed)
+    }
     sessions.set(key, pageSession)
     return pageSession
   }
 
-  function createTab(win, id, workspace) {
-    const persistent = !workspace && rememberSession
+  function createTab(win, id, workspace, group, openedBy) {
+    const primary = tabs.get(group.tabId)
+    const persistent = primary?.persistent ?? (!workspace && rememberSession)
     const page = new WebContentsView({
       webPreferences: { session: sessionFor(persistent, Boolean(workspace)), sandbox: true, contextIsolation: true, nodeIntegration: false }
     })
@@ -113,8 +136,14 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     // A link opening a window (target="_blank", window.open, Ctrl / middle click) opens in a new browser tab
     // of the app instead, as in a web browser; never a window of its own (2026-11-23 user report: such links
     // did nothing)
-    contents.setWindowOpenHandler(({ url }) => {
-      if (linkUrl(url)) setImmediate(() => { if (!win.isDestroyed()) openLink(url, tabFolders.get(id)) })
+    contents.setWindowOpenHandler(({ url, postBody }) => {
+      if (!linkUrl(url)) return { action: 'deny' }
+      if (agentBrowser.owns(id)) {
+        if (!postBody) agentBrowser.openPopup(id, url)
+      } else setImmediate(() => {
+        if (!isLocked() && getWindow() === win && !win.isDestroyed() && !contents.isDestroyed() &&
+          tabs.get(id)?.contents === contents && !agentBrowser.owns(id)) openLink(url, tabFolders.get(id))
+      })
       return { action: 'deny' }
     })
     const localDocument = url => workspace && workspaceDocument(url, workspace.host)
@@ -122,12 +151,24 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     const guardNavigation = (event, url) => {
       if (!tabUrl(event.url ?? url)) event.preventDefault()
     }
+    const guardSubframe = (event, url) => {
+      if (event.isMainFrame === false && !agentBrowser.permitsSubframe(id, event.url ?? url)) event.preventDefault()
+    }
     contents.on(workspace ? 'will-frame-navigate' : 'will-navigate', guardNavigation)
     contents.on('will-redirect', guardNavigation)
+    if (!workspace) {
+      contents.on('will-frame-navigate', guardSubframe)
+      contents.on('will-redirect', guardSubframe)
+    }
     const ui = { url: '', title: '', loading: false, error: '', picking: false, selection: null, alert: null }
     let generation = 0
     let hasBounds = false
     let visible = false
+    let painted = false
+    let viewportBounds
+    let agentWork = false
+    let thumbnailWork = false
+    const defaultViewport = { x: 0, y: 0, width: 1024, height: 720 }
     let alertReply = null
     let focusAfterAlert = false
 
@@ -173,7 +214,8 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
         ...(workspace ? { localFile: localDocument(ui.url) ?? '' } : {}),
         loginOrigin: currentLoginOrigin(),
         devToolsOpen: contents.isDevToolsOpened(),
-        agents: listAgents()
+        agents: listAgents(),
+        agentControl: agentBrowser.state(id) ?? null
       }
     }
     // The page's own developer tools, in a window of their own (the page is a view inside the app window).
@@ -191,7 +233,8 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       contents.inspectElement(Math.round(x), Math.round(y))
     }
     contents.on('context-menu', (_event, params) => {
-      if (contents.isDestroyed() || win.isDestroyed()) return
+      if (contents.isDestroyed() || win.isDestroyed() || agentBrowser.blocksUserInput(id)) return
+      pauseGroup(id)
       const template = browserContextMenu(params, {
         canGoBack: contents.navigationHistory.canGoBack(),
         canGoForward: contents.navigationHistory.canGoForward(),
@@ -208,11 +251,28 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       })
       Menu.buildFromTemplate(template).popup({ window: win })
     })
-    contents.on('devtools-opened', () => publish())
+    contents.on('devtools-opened', () => { pauseGroup(id); publish() })
     contents.on('devtools-closed', () => publish())
+    // Electron filters view input here. Browser agent steps use their separate CDP document context.
+    contents.on('before-mouse-event', (event, input) => {
+      if (agentBrowser.blocksUserInput(id)) { event.preventDefault(); return }
+      if (input.type === 'mouseDown') pauseGroup(id)
+    })
+    contents.on('console-message', event => agentBrowser.consoleMessage(id, event))
+    function focusAppControls() {
+      if (!visible || win.isDestroyed()) return
+      win.webContents.focus()
+      win.webContents.send('browser-review-focus', group.tabId, true)
+    }
     // F12 and Ctrl+Shift+I in the page, as in a web browser (the app window's own keys do not reach the page)
     contents.on('before-input-event', (event, input) => {
+      if (agentBrowser.blocksUserInput(id)) {
+        event.preventDefault()
+        if (input.type === 'keyDown' && input.key === 'Tab' && !input.isAutoRepeat) focusAppControls()
+        return
+      }
       if (input.type !== 'keyDown' || input.isAutoRepeat) return
+      pauseGroup(id)
       const key = input.key.toUpperCase()
       if (key === 'F12' || ((input.control || input.meta) && input.shift && key === 'I')) {
         event.preventDefault()
@@ -227,7 +287,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       }
     })
     function publish() {
-      if (!win.isDestroyed() && !contents.isDestroyed()) win.webContents.send('browser-review-state', id, state())
+      publishGroup(group)
     }
     function resetSelection() {
       generation++
@@ -238,17 +298,24 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       ui.picking = false
     }
     function showPage() {
-      const show = hasBounds && Boolean(ui.url) && !ui.error && !ui.alert
-      if (visible !== show) {
-        visible = show
-        page.setVisible(show)
+      const ready = Boolean(ui.url) && !ui.error && !ui.alert
+      visible = hasBounds && ready
+      // Chromium collapses a hidden WebContentsView's viewport. Paint off the client area during work.
+      const paint = visible || (!ui.error && !ui.alert && (agentWork || thumbnailWork))
+      if (paint) {
+        const bounds = viewportBounds ?? defaultViewport
+        page.setBounds(visible ? bounds : { ...bounds, x: -bounds.width - 16, y: -bounds.height - 16 })
       }
-      if (show && focusAfterAlert) {
+      if (painted !== paint) {
+        painted = paint
+        page.setVisible(paint)
+      }
+      if (visible && focusAfterAlert) {
         focusAfterAlert = false
         if (!win.isDestroyed() && win.isFocused()) contents.focus()
       }
     }
-    function bounds(rect) {
+    function bounds(rect, display = true) {
       if (!rect) {
         hasBounds = false
         showPage()
@@ -262,9 +329,10 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       const top = Math.max(0, Math.min(windowHeight, Math.round(y * zoom)))
       const w = Math.max(0, Math.min(windowWidth - left, Math.round(width * zoom)))
       const h = Math.max(0, Math.min(windowHeight - top, Math.round(height * zoom)))
-      hasBounds = w > 0 && h > 0
-      page.setBounds({ x: left, y: top, width: w, height: h })
+      hasBounds = display && w > 0 && h > 0
+      if (w > 0 && h > 0) viewportBounds = { x: left, y: top, width: w, height: h }
       showPage()
+      if (visible) agentBrowser.useNativeViewport(id)
     }
     function navigation(url) {
       resetSelection()
@@ -280,7 +348,10 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       void contents.loadURL(url).catch(() => {})
     }
     contents.on('did-start-navigation', event => {
-      if (event.isMainFrame && tabUrl(event.url)) navigation(event.url)
+      if (event.isMainFrame && tabUrl(event.url)) {
+        if (!event.isSameDocument) agentBrowser.clearPage(id)
+        navigation(event.url)
+      }
     })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
       if (isMainFrame && ui.url !== url && tabUrl(url)) navigation(url)
@@ -306,7 +377,9 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     contents.on('did-start-loading', () => { ui.loading = true; publish() })
     contents.on('did-stop-loading', () => { ui.loading = false; publish() })
     contents.on('focus', () => {
-      if (visible && !win.isDestroyed()) win.webContents.send('browser-review-focus', id)
+      if (!visible || win.isDestroyed()) return
+      if (agentBrowser.blocksUserInput(id)) focusAppControls()
+      else win.webContents.send('browser-review-focus', group.tabId)
     })
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => {
       if (code === -3 || !isMainFrame || !tabUrl(url)) return
@@ -316,6 +389,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       publish()
     })
     contents.on('render-process-gone', () => {
+      releaseGroup(id)
       finishAlert()
       resetSelection()
       ui.loading = false
@@ -513,8 +587,50 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       return fail('이 페이지에서 채울 로그인 입력란을 찾을 수 없습니다.')
     }
 
+    let thumbnailCache
+    let thumbnailPending
+    async function thumbnail() {
+      if (workspace || contents.isDestroyed() || ui.loading || ui.error || !webUrl(contents.getURL())) return null
+      if (thumbnailCache?.generation === generation && thumbnailCache.until > Date.now()) return thumbnailCache.image
+      if (thumbnailPending) return thumbnailPending
+      const current = generation
+      thumbnailPending = (async () => {
+        try {
+          thumbnailWork = true
+          showPage()
+          const image = await contents.capturePage()
+          if (contents.isDestroyed() || generation !== current || image.isEmpty()) return null
+          const { width, height } = image.getSize()
+          const scale = Math.min(1, 240 / width, 150 / height)
+          const bytes = image.resize({ width: Math.max(1, Math.floor(width * scale)) }).toJPEG(65)
+          const result = bytes.length <= 48_000 ? { mimeType: 'image/jpeg', data: bytes.toString('base64') } : null
+          thumbnailCache = { generation: current, until: Date.now() + THUMBNAIL_INTERVAL, image: result }
+          return result
+        } catch { return null }
+        finally {
+          thumbnailWork = false
+          if (!contents.isDestroyed()) showPage()
+        }
+      })()
+      try { return await thumbnailPending }
+      finally { thumbnailPending = undefined }
+    }
+
     return {
       state, publish, bounds, action, currentLoginOrigin, fill, persistent, load, remote,
+      id, group, openedBy, published: openedBy === 'user', contents, workspace: Boolean(workspace), thumbnail,
+      summary: () => ({ title: ui.title, loading: ui.loading, agentControl: agentBrowser.state(id) ?? null }),
+      isShowing: () => visible,
+      backgroundWork(enabled) {
+        if (contents.isDestroyed()) return
+        agentWork = enabled
+        contents.setBackgroundThrottling(!enabled)
+        showPage()
+        if (enabled && contents.isFocused() && agentBrowser.blocksUserInput(id)) focusAppControls()
+        const { width, height } = viewportBounds ?? defaultViewport
+        const zoom = contents.getZoomFactor()
+        return { width: Math.max(1, Math.round(width / zoom)), height: Math.max(1, Math.round(height / zoom)) }
+      },
       close() {
         generation++
         finishAlert(false)
@@ -527,29 +643,119 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     }
   }
 
-  function close(id) {
+  function groupState(group) {
+    const active = tabs.get(group?.activePageId)
+    if (!active || active.contents.isDestroyed() || !active.published) return null
+    const state = active.state()
+    if (active.workspace) return state
+    const pages = [...group.pages].flatMap(id => {
+      const tab = tabs.get(id)
+      if (!tab?.published || tab.contents.isDestroyed()) return []
+      const { title, loading, agentControl } = id === active.id ? state : tab.summary()
+      return [{ pageId: id, primary: id === group.tabId, openedBy: tab.openedBy, title, loading, agentControl,
+        origin: webUrl(tab.contents.getURL())?.origin ?? null }]
+    })
+    return { ...state, group: { id: group.id, activePageId: active.id, pages } }
+  }
+
+  function publishGroup(group) {
+    const win = getWindow()
+    if (isLocked() || groups.get(group.tabId) !== group || !win || win.isDestroyed() || win.webContents.isDestroyed()) return
+    const state = groupState(group)
+    if (state) win.webContents.send('browser-review-state', group.tabId, state)
+  }
+
+  function selectPage(group, id) {
+    const next = tabs.get(id)
+    if (!next?.published || next.group !== group || next.contents.isDestroyed()) return false
+    if (group.activePageId === id) return true
+    tabs.get(group.activePageId)?.bounds(null)
+    group.activePageId = id
+    next.bounds(null)
+    publishGroup(group)
+    return true
+  }
+
+  function groupPages(id) {
+    return tabs.get(id)?.group.pages ?? []
+  }
+
+  function publishedPages(id) {
+    return [...groupPages(id)].filter(pageId => tabs.get(pageId)?.published)
+  }
+
+  function pauseGroup(id) {
+    for (const pageId of groupPages(id)) agentBrowser.pause(pageId)
+  }
+
+  function releaseGroup(id) {
+    let released = false
+    for (const pageId of groupPages(id)) released = agentBrowser.release(pageId) || released
+    return released
+  }
+
+  function announce(id) {
+    const tab = tabs.get(id)
+    if (!tab || tab.published) return
+    tab.published = true
+    if (id === tab.group.tabId) notifyWindow('browser-review-link-opened', id)
+    publishGroup(tab.group)
+  }
+
+  function closePage(id) {
     const tab = tabs.get(id)
     if (!tab) return
     tabs.delete(id)
+    tab.group.pages.delete(id)
+    agentBrowser.release(id)
     tabFolders.delete(id)
     imageDrafts.clear(id)
     passwordImport.cancel(id)
     tab.close()
   }
 
-  function openTab(preview, folder) {
+  function close(id) {
+    const tab = tabs.get(id)
+    if (!tab) return
+    const group = tab.group
+    if (id === group.tabId) {
+      groups.delete(id)
+      for (const pageId of group.pages) closePage(pageId)
+    } else {
+      if (group.activePageId === id) selectPage(group, group.tabId)
+      closePage(id)
+      publishGroup(group)
+    }
+  }
+
+  function openTab(preview, folder, parent, openedBy = 'user') {
     const win = getWindow()
     const host = randomUUID()
     const id = 'browser:' + host
     const workspace = preview && { ...preview, host }
+    const group = parent ?? { id: randomUUID(), tabId: id, activePageId: id, pages: new Set(), lastRect: null }
     try {
-      tabs.set(id, createTab(win, id, workspace))
+      const tab = createTab(win, id, workspace, group, openedBy)
+      tabs.set(id, tab)
+      group.pages.add(id)
+      if (!parent) groups.set(id, group)
+      const [width, height] = win.getContentSize()
+      const zoom = win.webContents.getZoomFactor()
+      tab.bounds(group.lastRect ?? { x: 0, y: 0, width: width / zoom, height: height / zoom }, false)
       if (typeof folder === 'string' && folder) tabFolders.set(id, folder)
       if (workspace) workspacePreviews.set(host, workspace)
       return { success: true, id }
     } catch {
+      close(id)
       return fail('브라우저 탭을 열 수 없습니다.')
     }
+  }
+
+  function openAgentPage({ openerId }) {
+    const related = tabs.get(openerId)
+    const group = related && !related.workspace && tabs.get(related.group.tabId)?.published ? related.group : null
+    if (!group && openerId) return undefined
+    return openTab(undefined, tabFolders.get(openerId), group, openerId ? 'popup' : 'browser_open').id
   }
 
   function openerFolder(opener) {
@@ -566,6 +772,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   }
 
   function openLink(address, folder) {
+    if (isLocked()) return fail('먼저 앱 잠금을 해제해 주세요.')
     const url = linkUrl(address)
     if (!url) return fail('올바른 HTTP 또는 HTTPS 링크를 선택해 주세요.')
     const result = openTab(undefined, folder)
@@ -616,13 +823,68 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       return fail('기본 브라우저에서 링크를 열 수 없습니다.')
     }
   })
-  ipcMain.handle('browser-review-state', (event, id) => tabFor(event, id)?.state() ?? null)
+  ipcMain.handle('browser-review-state', (event, id) => allowed(event) ? groupState(groups.get(id)) : null)
+  function memberFor(event, request) {
+    if (!allowed(event)) return null
+    const group = groups.get(request?.tabId)
+    const tab = tabs.get(request?.pageId)
+    return group && tab?.group === group && tab.published && !tab.workspace && !tab.contents.isDestroyed() ? tab : null
+  }
+  ipcMain.handle('browser-agent-group-select', (event, request) => {
+    const tab = memberFor(event, request)
+    return tab && selectPage(tab.group, tab.id) ? success : fail('브라우저 페이지를 찾을 수 없습니다.')
+  })
+  ipcMain.handle('browser-agent-group-close', (event, request) => {
+    const tab = memberFor(event, request)
+    if (!tab || tab.id === tab.group.tabId) return fail('닫을 추가 페이지를 찾을 수 없습니다.')
+    close(tab.id)
+    return success
+  })
+  ipcMain.handle('browser-agent-group-thumbnail', async (event, request) => {
+    const tab = memberFor(event, request)
+    if (!tab) return null
+    const result = await tab.thumbnail()
+    return memberFor(event, request) === tab ? result : null
+  })
+  ipcMain.handle('browser-agent-direct-input', async (event, request) => {
+    const tab = memberFor(event, request)
+    return tab && tab.group.activePageId === tab.id && await agentBrowser.setDirectInput(tab.id, request.agentId, request.enabled)
+      ? success : fail('현재 조작 중인 브라우저 페이지를 다시 확인해 주세요.')
+  })
+  ipcMain.handle('browser-agent-permissions', event => allowed(event) ? agentBrowser.access.permissions() : [])
+  ipcMain.handle('browser-agent-origins', event => allowed(event) ? agentBrowser.access.origins() : [])
+  ipcMain.handle('browser-agent-openings', event => allowed(event) ? agentBrowser.openings() : [])
+  ipcMain.handle('browser-agent-stop-work', (event, request) => {
+    if (!allowed(event) || isLocked()) return fail('메인 창에서 잠금을 해제해 주세요.')
+    const actor = getBrowserAgent(request?.agentId)
+    if (!actor || !agentBrowser.stopWork(request?.tabId, actor.id)) return fail('에이전트에게 맡겨진 브라우저 탭을 찾을 수 없습니다.')
+    return interruptBrowserAgent(actor.shellId) ? success
+      : fail('브라우저 작업을 중지했습니다. 에이전트의 현재 턴은 계속 실행 중일 수 있습니다.')
+  })
+  for (const [action, mutate] of Object.entries({
+    'permission-decide': request => agentBrowser.access.decide(request),
+    'forget-origin': request => agentBrowser.access.forget(request.origin),
+    assign: request => agentBrowser.assignPages(publishedPages(request.tabId), request.agentId),
+    release: request => releaseGroup(request.tabId),
+    resume: request => agentBrowser.resumePages(publishedPages(request.tabId))
+  })) {
+    ipcMain.handle(`browser-agent-${action}`, (event, request) => {
+      if (!allowed(event)) return fail('메인 창에서 잠금을 해제해 주세요.')
+      try {
+        return request && mutate(request) ? success : fail('브라우저 탭, 에이전트 또는 사이트의 현재 상태를 확인해 주세요.')
+      } catch {
+        return fail('브라우저 조작 설정을 저장할 수 없습니다.')
+      }
+    })
+  }
   // The agents grouped by project for the element request, and the project the tab was opened from
   ipcMain.handle('browser-review-projects', async (event, id) => {
-    if (!tabFor(event, id)) return null
+    const tab = tabFor(event, id)
+    if (!tab) return null
     try {
       const projects = await agentProjects(listAgents(), repoFolders)
-      const preferred = await preferredProject(projects, tabFolders.get(id), repoFolders)
+      const preferred = await preferredProject(projects, tabFolders.get(tab.id), repoFolders)
+      if (tabFor(event, id) !== tab) return null
       return { projects: projects.map(({ folder, name, agents }) => ({ folder, name, agentIds: agents.map(agent => agent.id) })), preferred }
     } catch {
       return null
@@ -630,22 +892,31 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   })
   ipcMain.handle('browser-review-action', (event, id, request) => {
     const tab = tabFor(event, id)
+    if (tab) pauseGroup(tab.id)
     return tab ? tab.action(request, () => tabFor(event, id) === tab)
       : fail('열려 있는 브라우저 탭을 찾을 수 없습니다.')
   })
-  ipcMain.handle('browser-review-add-images', (event, id, source) => {
+  ipcMain.handle('browser-review-add-images', (event, id, source, pageId) => {
     const tab = tabFor(event, id)
     const unavailable = '열려 있는 브라우저 탭에서 다시 첨부해 주세요.'
-    if (!tab) return { ok: false, error: unavailable }
+    if (!tab || (pageId !== undefined && tab.id !== pageId)) return { ok: false, error: unavailable }
     const canUse = () => tabFor(event, id) === tab
-    if (source === 'clipboard') return imageDrafts.paste(id, canUse, unavailable)
-    if (source === 'files') return imageDrafts.pick(id, canUse, unavailable, selectImages)
+    if (source === 'clipboard') return imageDrafts.paste(tab.id, canUse, unavailable)
+    if (source === 'files') return imageDrafts.pick(tab.id, canUse, unavailable, selectImages)
     return { ok: false, error: '지원하지 않는 이미지 첨부 방식입니다.' }
   })
-  ipcMain.on('browser-review-remove-image', (event, id, imageId) => {
-    if (tabFor(event, id) && typeof imageId === 'string') imageDrafts.remove(id, [imageId])
+  ipcMain.on('browser-review-remove-image', (event, id, imageId, pageId) => {
+    const tab = pageId === undefined ? tabFor(event, id) : memberFor(event, { tabId: id, pageId })
+    if (tab && typeof imageId === 'string') imageDrafts.remove(tab.id, [imageId])
   })
-  ipcMain.on('browser-review-bounds', (event, id, rect) => tabFor(event, id)?.bounds(rect))
+  ipcMain.on('browser-review-bounds', (event, id, rect) => {
+    const tab = tabFor(event, id)
+    if (!tab) return
+    if (rect && ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return
+    const group = tab.group
+    if (rect && rect.width > 0 && rect.height > 0) group.lastRect = rect
+    tab.bounds(rect ?? null)
+  })
   ipcMain.on('browser-review-close', (event, id) => { if (allowed(event)) close(id) })
 
   ipcMain.handle('browser-review-import-data', async (event, id, request) => {
@@ -688,13 +959,13 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
         case 'sources': return { success: true, sources: await importSources.list(), autoImport }
         case 'start-import':
           if (!autoImport) return fail('브라우저에서 내보낸 CSV 파일을 선택해 주세요.')
-          return { success: true, importId: await passwordImport.start(id, request.id, () => tabFor(event, id) === tab) }
-        case 'finish-import': return { success: true, ...await passwordImport.finish(id, request.importId) }
+          return { success: true, importId: await passwordImport.start(tab.id, request.id, () => tabFor(event, id) === tab) }
+        case 'finish-import': return { success: true, ...await passwordImport.finish(tab.id, request.importId) }
         case 'copy-import-path':
-          passwordImport.copy(id, request.importId)
+          passwordImport.copy(tab.id, request.importId)
           return success
         case 'cancel-import':
-          if (typeof request.importId === 'string') passwordImport.cancel(id, request.importId)
+          if (typeof request.importId === 'string') passwordImport.cancel(tab.id, request.importId)
           return success
         case 'open-source':
           try {
@@ -708,7 +979,9 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
           await logins.save(origin, request.username, request.password)
           return success
         }
-        case 'fill': return await tab.fill(request.id, request.origin)
+        case 'fill':
+          pauseGroup(tab.id)
+          return await tab.fill(request.id, request.origin)
         case 'remove':
           await logins.remove(request.id)
           return success
@@ -741,15 +1014,23 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   return {
     openLink,
     openWorkspace,
+    agentTool: agentBrowser.tool,
     remote: {
-      list: () => [...tabs].flatMap(([id, tab]) => tab.remote.available ? [{ id, name: tab.remote.title }] : []),
-      tab: id => tabs.get(id)?.remote,
+      list: () => [...groups].flatMap(([id, group]) => {
+        const tab = tabs.get(group.activePageId)
+        return tab?.published && tab.remote.available ? [{ id, name: tab.remote.title }] : []
+      }),
+      tab: id => tabs.get(groups.get(id)?.activePageId)?.remote,
       recipients: () => listAgents().map(({ id, kind, status }) => ({ id, kind, status }))
     },
     ownsPage: contents => [...sessions.values()].includes(contents.session),
-    updateAgents: () => { for (const tab of tabs.values()) tab.publish() },
+    updateAgents: () => {
+      agentBrowser.update()
+      for (const group of groups.values()) publishGroup(group)
+    },
     close: () => {
       logins.invalidate()
+      agentBrowser.close()
       for (const id of tabs.keys()) close(id)
     },
     async resetLogins() {

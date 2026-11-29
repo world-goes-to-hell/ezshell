@@ -7,7 +7,7 @@ const SELECTION_SETTLE_MS = 0
 const COPY_TOAST_DURATION_MS = 8000
 
 /** Copy text to the clipboard and show a short confirmation toast. */
-export async function copyToClipboard(text: string): Promise<boolean> {
+export async function copyToClipboard(text: string, { duration = COPY_TOAST_DURATION_MS } = {}): Promise<boolean> {
   if (!text) return false
   try {
     await navigator.clipboard.writeText(text)
@@ -16,7 +16,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
       type: 'success',
       title: '복사됨',
       message: lineCount > 1 ? `${lineCount}줄을 클립보드에 복사했습니다` : `${text.length}자를 클립보드에 복사했습니다`,
-      duration: COPY_TOAST_DURATION_MS,
+      duration,
       copiedText: text.trim() ? text : undefined,
     })
     return true
