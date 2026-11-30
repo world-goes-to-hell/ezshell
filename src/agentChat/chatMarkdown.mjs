@@ -45,8 +45,21 @@ export function createMarkdown(localLinks = false) {
   return md
 }
 
+function createChatMarkdown() {
+  const md = createMarkdown(true)
+  for (const rule of ['fence', 'code_block']) {
+    const render = md.renderer.rules[rule]
+    md.renderer.rules[rule] = (tokens, index, options, env, self) => {
+      const html = render(tokens, index, options, env, self)
+      if (!tokens[index].content || tokens[index].content === '\n') return html
+      return `<div class="agent-chat-code-block">${html}<button type="button" class="agent-chat-code-copy" aria-label="코드 블록 복사"><span aria-live="polite">복사</span></button></div>\n`
+    }
+  }
+  return md
+}
+
 let chatMarkdown
-const chat = () => chatMarkdown ??= createMarkdown(true)
+const chat = () => chatMarkdown ??= createChatMarkdown()
 
 export function renderChatMarkdown(text) {
   return chat().render(text)

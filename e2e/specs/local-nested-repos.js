@@ -196,6 +196,28 @@ function fixture() {
       `${row('payments')}?.textContent.includes('저장소 설정 확인 필요')
         && !${row('services/catalog')}?.querySelector('[data-result="received"]')`))
 
+    await js(`document.querySelector('#workspace-tab-run').click()`)
+    const runProject = `document.querySelector('select[aria-label="실행 프로젝트"]')`
+    const selectRunProject = async folder => {
+      await js(`${runProject}.value = ${JSON.stringify(folder)}; ${runProject}.dispatchEvent(new Event('change', { bubbles: true }))`)
+    }
+    if (!await until(`!!${runProject}`)) throw new Error('Missing Workspace Run project selector')
+    await selectRunProject(parent)
+    check('Workspace Run lists only the selected project’s repositories even without presets', await until(
+      `!!document.querySelector('.workspace-runs .nested-repositories[data-nested-root=' + CSS.escape(${JSON.stringify(parent)}) + ']')
+        && !${section} && document.querySelector('.workspace-runs-total')?.textContent === '0개'`))
+    await selectRunProject(project)
+    if (!await until(`!!${row('services/catalog')} && document.querySelector('.workspace-runs')?.contains(${section})`)) {
+      throw new Error('Missing catalog repository in Workspace Run')
+    }
+    await shot('local-nested-repos-run')
+    await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
+    if (!await until(`!!${menuItem('최신으로 받기')}`)) throw new Error('Missing Workspace Run pull action')
+    await js(`${menuItem('최신으로 받기')}.click()`)
+    check('pulling from Workspace Run fast-forwards the selected repository', await until(
+      `${row('services/catalog')}?.querySelector('[data-result="received"]')?.textContent === '받음 2'`)
+      && git(catalog, 'rev-parse', 'HEAD') === autoHead)
+
     const branchDialog = 'document.querySelector(".nested-branch-dialog")'
     const branch = name => `${branchDialog}?.querySelector('[data-branch="${name}"]')`
     await js(`[...${section}.querySelectorAll('.nested-repository-filter button')].find(button =>
@@ -209,11 +231,13 @@ function fixture() {
     await js(`${branchDialog}.querySelector('input').focus()`)
     await type('main')
     await enter()
-    check('filter and Enter switch branches and refresh the repository and project summary', await until(
+    check('switching branches from Workspace Run refreshes the repository and project summary', await until(
       `!${branchDialog} && ${row('services/catalog')}?.querySelector('.nested-repository-ref')?.textContent.trim() === 'main'
         && ${card}?.querySelector('.nested-repository-summary .nested-repository-branch')?.textContent === 'main'`)
       && git(catalog, 'branch', '--show-current') === 'main')
 
+    await js(`document.querySelector('#workspace-tab-changes').click()`)
+    if (!await until(`!!${row('services/catalog')}`)) throw new Error('Repository controls did not return in Workspace Changes')
     await js(`${row('services/catalog')}.querySelector('.nested-repository-open').click()`)
     const hasShell = name => `(() => {
       const tab = [...document.querySelectorAll('.terminal-tab[data-tab-id^="local:"]')].find(tab =>

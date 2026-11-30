@@ -26,7 +26,7 @@ npm run build:publish   # GitHub Releases 배포 (설치형·latest.yml 만, ele
 `npm run build` 뒤 `npm run e2e` (전부) 또는 `npm run e2e -- shortcuts` (하나). `e2e/run.js`는 명세마다 임시 프로필로 빌드된 앱을 띄우고 CDP로 조작한 뒤 끝낸다. 화면 캡처는 `e2e/.out/`에 둔다. `ssh-` 명세에서는 실행기가 `e2e/support/sshd.js`로 시험용 서버를 띄운다. 새 명세는 `e2e/support/driver.js`를 쓰고 콘솔 오류와 CSP 거부는 `pageProblems`로 확인한다. [명세와 도우미](docs/architecture/screen-tests.md)
 
 - 앱은 `npx` 를 거치지 않고 Electron 실행 파일로 직접 띄운다 (`npx` 를 끝내면 Electron 이 남아 디버깅 포트를 잡고, 다음 명세가 옛 앱에 붙는다).
-- 명세를 쓸 때: 앞에 있지 않은 탭은 `display: none` 이 아니라 `visibility: hidden` 으로 숨는다 (탭 내용이 배치를 유지한다). 보이는 탭을 고를 때 `offsetParent` 만 보면 숨은 탭도 잡힌다.
+- 명세를 쓸 때: 앞에 있지 않은 탭은 `display: none` 이 아니라 `visibility: hidden` 으로 숨는다 (탭 내용이 배치를 유지한다). 보이는 탭을 고를 때 `offsetParent` 만 보면 숨은 탭도 잡힌다. 숨은 탭의 터미널(`.xterm`)은 `content-visibility: hidden` 이라 그리기를 멈춘다: 숨은 탭 터미널의 줄(`.xterm-rows`)은 앞으로 가져온 뒤에 읽는다.
 - 바꾸면 안 되는 것: 같은 이유로 탭 내용 안에서 숨김을 풀 때 `visibility: visible` 을 쓰지 않고 `inherit` 를 쓴다. 자식의 `visible` 은 숨은 탭을 뚫고 앞 탭 위에 그려진다 (`docs/fix/2026-11-25-chat-time-shows-through-hidden-tab.md`).
 - 화면 시험은 기본으로 `EZSHELL_TEST_HIDDEN_WINDOWS=1`을 켜 모든 창을 모니터 밖에 표시한다. CDP가 페이지 내부 포커스와 입력을 처리한다. 실제 창이 필요한 `local-work-overview`, `window-place`는 기본 실행에서 이유를 알리고 건너뛴다. 사용자가 실제 창을 봐도 되는 경우에 `npm run e2e -- --visible <명세>`로 실행한다.
 - 패키징된 앱은 숨김 모드를 읽지 않는다. 실제 창을 띄우기로 한 경우 `E2E_APP=<release/.../win-unpacked/ezShell.exe 의 전체 경로> npm run e2e -- --visible`로 실행한다.

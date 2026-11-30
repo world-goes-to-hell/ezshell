@@ -15,7 +15,8 @@ import { AGENT_PROVIDER_ICONS, AGENT_PROVIDER_NAMES } from '../ui/agentProviderI
 import { useShortcutsStore } from '../../stores/shortcutsStore'
 import { useWorkspacePanelStore } from '../../stores/workspacePanelStore'
 import { matchesBinding } from '../../lib/shortcutMatch'
-import { LOCAL_PATH_LINK, renderChatMarkdown } from '../../lib/markdownRender'
+import { LOCAL_PATH_LINK } from '../../lib/markdownRender'
+import { ChatMarkdown } from './ChatMarkdown'
 import { isWorkspaceWebDocument } from '../../lib/workspaceDetails'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { outputFileName } from '../../lib/terminalText'
@@ -86,13 +87,6 @@ function estimateItem(item: AgentChatItem): number {
   if (item.kind === 'output') return Math.min(380, 24 + (item.text?.split('\n').length ?? 1) * 17) + timeHeight
   if (item.kind !== 'assistant') return item.kind === 'user' ? 44 : 32
   return Math.min(1000, 48 + Math.ceil((item.text?.length ?? 0) / 90) * 20) + timeHeight
-}
-
-// Links are handled by the cover (a menu to open them), so the answer itself only draws them
-function Markdown({ text }: { text: string }) {
-  const html = useMemo(() => renderChatMarkdown(text), [text])
-  // eslint-disable-next-line react/no-danger -- inert HTML from markdownRender (html: false, links checked, no images)
-  return <div className="agent-chat-md" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
 interface LinkMenu {
@@ -364,7 +358,7 @@ const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, wait
       return (
         <div className="agent-chat-incoming">
           <div className="agent-chat-assistant">
-            <Markdown text={answer} />
+            <ChatMarkdown text={answer} />
             {(onPin || onQuote || onHandoff) && (
               <div className="agent-chat-answer-actions">
                 {onQuote && answer.trim() && <ChatQuoteReply onClick={() => onQuote(answer)} />}

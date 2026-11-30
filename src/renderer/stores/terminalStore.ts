@@ -40,7 +40,8 @@ export interface TerminalInfo {
   /** `cwd`: the local folder of the work it was opened in (the sidebar lists it under that worktree) */
   browser?: { group: string | null; cwd?: string }
   /** A local terminal. A reassigned main shell can have a different id from its tab. */
-  local?: { shell: string; shellId?: string; cwd?: string; workspaceLabel?: string }
+  /** `ended`: the tab's own shell (its first pane) has exited; the sidebar marks the tab 종료됨 */
+  local?: { shell: string; shellId?: string; cwd?: string; workspaceLabel?: string; ended?: boolean }
 }
 
 export type SplitDirection = 'horizontal' | 'vertical' | 'quad' | 'tri-bottom' | 'tri-top' | 'tri-right' | 'tri-left'

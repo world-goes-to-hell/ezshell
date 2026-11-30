@@ -568,12 +568,23 @@ async function run() {
     await js(`${mergeTarget}.click()`)
     check('two agent panes group horizontally below their shared session', await until(`
       ${owner('codex-1')} === ${JSON.stringify(targetId)} && ${row('codex-1')}.parentElement === ${row('codex-3')}.parentElement &&
-      ${row('codex-3')}.parentElement.children.length === 2 &&
+      ${row('codex-3')}.parentElement.querySelectorAll(':scope > .local-agent-chip').length === 2 &&
       getComputedStyle(${row('codex-3')}.parentElement).flexDirection === 'row'
     `))
     check('each agent icon focuses its own pane even when grouped under one session', await focusAgent('codex-1') && await focusAgent('codex-3'))
     await driver.shot('local-agent-status')
 
+    // 2026-11-30 user request: the chips start under the row's icon, "3세션" ends their line, a running shell has no dot
+    check('a split tab lists its chips from the icon on, with the session count at the right end and no running dot', await js(`(() => {
+      const item = ${row('codex-3')}.closest('.local-terms-item')
+      const strip = item.querySelector(':scope > .local-agent-strip')
+      const badge = strip?.querySelector(':scope > .local-terms-panes')
+      const icon = item.querySelector('.local-terms-icon').getBoundingClientRect()
+      const chip = strip?.querySelector('.local-agent-chip')?.getBoundingClientRect()
+      return !!badge && badge === strip.lastElementChild && !item.querySelector('.local-terms-row .local-terms-panes')
+        && Math.abs(strip.getBoundingClientRect().right - badge.getBoundingClientRect().right) < 8
+        && !!chip && Math.abs(chip.left - icon.left) < 4 && !item.querySelector('.local-terms-dot')
+    })()`))
     const mapCell = id => `document.querySelector('.pane-map .pane-map-cell[data-agent-id="${id}"]')`
     await js(`${row('codex-3')}.closest('.local-terms-item').querySelector('.local-terms-panes').click()`)
     check('the layout map shows an agent in its exact pane and keeps the plain shell numbered', await until(`
@@ -659,7 +670,8 @@ async function run() {
     await js(`${session('claude-2')}.querySelector('.local-terms-close').click()`)
     await until(`document.querySelector('.confirm-dialog .btn-danger')?.textContent === '모두 종료'`)
     await answer('모두 종료')
-    const compactBadge = `${session('codex-3')}?.querySelector('.local-worktree-row > .local-terms-panes')`
+    // The session count closes the chips' line (2026-11-30), not the worktree's name line
+    const compactBadge = `${session('codex-3')}?.querySelector(':scope > .local-agent-strip > .local-terms-panes')`
     check('closing the second tab moves the split badge and agents into the worktree card', await until(`
       ${session('codex-3')}?.matches('.local-worktree') && ${compactBadge}?.textContent === '3세션' &&
       !${session('codex-3')}?.querySelector('.local-terms-item, .local-worktree-fold') &&

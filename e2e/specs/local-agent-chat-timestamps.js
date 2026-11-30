@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { connect, createChecks, openLocalAgent, unlock } = require('../support/driver')
+const { connect, createChecks, openLocalAgent, pages, unlock } = require('../support/driver')
 
 const { check, finish } = createChecks()
 const profile = process.env.E2E_PROFILE
@@ -11,6 +11,11 @@ const timeOf = row => `${row}?.querySelector('.agent-chat-timestamp')`
 const visible = row => `(${timeOf(row)} && getComputedStyle(${timeOf(row)}).visibility === 'visible')`
 const shortAnswer = rowOf('time-short-answer:0')
 const codeRow = rowOf('time-code:0')
+const codeSamples = [
+  ['js', 'const state = "<ready>"\nconsole.log(state)'],
+  ['powershell', 'Get-Process' + ' | Select-Object -Property Id, ProcessName, WorkingSet64'.repeat(8)],
+  ['sql', "SELECT id,\n       status\nFROM fixture_jobs\nWHERE attempts < 3\n  AND status = 'ready';"],
+]
 
 function reportConversation() {
   const session = 'a0931449-779a-4ffc-9798-74ccf6be0760'
@@ -24,7 +29,8 @@ function reportConversation() {
     answer('time-short-answer', '확인했습니다.'),
     prompt('time-long', '배포 전 점검과 검토가 필요한 항목을 순서대로 설명해 주세요. '.repeat(5).trim()),
     prompt('time-multiline', '첫째 줄은 변경 사항입니다.\n둘째 줄은 확인 순서입니다.\n셋째 줄은 결과입니다.'),
-    answer('time-code', '확인 절차입니다.\n\n[배포 문서](https://example.com/notes "배포 문서")\n\n```js\nconst state = "ready"\nconsole.log(state)\n```'),
+    answer('time-code', '확인 절차입니다.\n\n[배포 문서](https://example.com/notes "배포 문서")\n\n' +
+      codeSamples.map(([language, text]) => '```' + language + '\n' + text + '\n```').join('\n\n')),
     answer('time-narrow', '마쳤습니다.')
   ]
   fs.writeFileSync(transcript, entries.map(entry => JSON.stringify(entry) + '\n').join(''))
@@ -173,6 +179,42 @@ async function run() {
     const log = `${cover}?.querySelector('.agent-chat-log')`
     await js(`${log}?.scrollTo({ top: ${log}.scrollHeight, behavior: 'instant' })`)
     await hoverTime('kakao-narrow-answer', narrowAnswer, false)
+
+    const blocks = `(${codeRow}?.querySelectorAll('.agent-chat-code-block') ?? [])`
+    if (!await until(`${blocks}.length === ${codeSamples.length}`)) throw new Error('Missing Markdown code block copy controls')
+    await js(`navigator.clipboard.writeText = async text => { window.copiedChatCode = text }`)
+    const command = `${blocks}[1]`
+    await js(`${command}.scrollIntoView({ block: 'center' })`)
+    check('a long command scrolls while its copy button stays in place', await js(`(() => {
+      const pre = ${command}.querySelector('pre')
+      const button = ${command}.querySelector('.agent-chat-code-copy')
+      const initial = button.getBoundingClientRect()
+      pre.scrollLeft = pre.scrollWidth
+      const scrolled = button.getBoundingClientRect()
+      return pre.scrollLeft > 0 && initial.left === scrolled.left && initial.top === scrolled.top
+        && scrolled.width > 0 && scrolled.right <= pre.getBoundingClientRect().right
+    })()`))
+    for (const [index, [language, text]] of codeSamples.entries()) {
+      const button = `${blocks}[${index}].querySelector('.agent-chat-code-copy')`
+      await js(`window.copiedChatCode = null; ${button}.scrollIntoView({ block: 'center' })`)
+      await click(...await center(button))
+      check(`${language} copies only the complete block text`, await until(
+        `window.copiedChatCode === ${JSON.stringify(text)} && ${button}.textContent === '복사됨'`))
+    }
+    await shot('local-agent-chat-code-copy')
+
+    const openPages = new Set((await pages()).map(page => page.id))
+    await js(`${codeRow}.querySelector('.agent-chat-pin').click()`)
+    const pinned = await connect(page => !openPages.has(page.id), { focus: false })
+    try {
+      const sqlCopy = "document.querySelector('.pinned-reply-message code.language-sql')?.closest('.agent-chat-code-block').querySelector('.agent-chat-code-copy')"
+      if (!await pinned.until(`!!${sqlCopy}`)) throw new Error('Missing SQL code block in the pinned reply')
+      await pinned.js(`navigator.clipboard.writeText = async text => { window.copiedChatCode = text }; ${sqlCopy}.click()`)
+      check('the pinned reply copies the same SQL text', await pinned.until(
+        `window.copiedChatCode === ${JSON.stringify(codeSamples[2][1])} && ${sqlCopy}.textContent === '복사됨'`))
+    } finally {
+      pinned.close()
+    }
   } finally {
     driver.close()
   }

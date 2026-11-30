@@ -106,6 +106,13 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   const fitRef = useRef<FitAddon | null>(null)
   const pasteRef = useRef<(() => void) | undefined>(undefined)
   const [exit, setExit] = useState<{ code: number | null } | null>(null)
+  // The sidebar marks a tab whose own shell ended (2026-11-30: its always-green dot said nothing); a restart clears it
+  useEffect(() => {
+    const { terminals, updateTerminalMeta } = useTerminalStore.getState()
+    const local = terminals.get(tabId)?.local
+    if (!local || (local.shellId ?? tabId) !== shellId || Boolean(local.ended) === Boolean(exit)) return
+    updateTerminalMeta(tabId, { local: { ...local, ended: Boolean(exit) } })
+  }, [exit, tabId, shellId])
   // A development server started from a run preset: restarted there (실행 구성), not as a plain shell
   const [development, setDevelopment] = useState(false)
   const [restarting, setRestarting] = useState(false)

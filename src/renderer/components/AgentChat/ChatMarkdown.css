@@ -1,0 +1,31 @@
+.agent-chat-code-block {
+  position: relative;
+}
+
+.agent-chat-md .agent-chat-code-block > pre {
+  padding-block-start: 32px;
+}
+
+.agent-chat-code-copy {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--chat-border, var(--border));
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-chat-code-copy:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.agent-chat-code-copy:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}

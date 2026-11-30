@@ -13,7 +13,6 @@ import { runPresetAction, worktreeRuns } from '../../stores/runPresetStore'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
 import { menuSections, TerminalContextMenu, type TerminalMenuAction, type TerminalMenuEntry, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
-import { LocalSessionAgents } from './LocalSessionAgents'
 import { RunPresetAddButton, RunPresetsSection, requestAddRunPreset } from './RunPresetsSection'
 import { NestedRepositorySummary } from './NestedRepositories'
 import { useNestedRepositories, useNestedRepositoryProjects } from '../../stores/nestedRepositoryStore'
@@ -92,6 +91,8 @@ interface LocalProjectsTreeProps {
   currentTabId: string | null
   renderTab: (tabId: string, label?: string) => ReactNode
   renderTabActions: (tabId: string, name: string) => ReactNode
+  /** The line under a local tab's row: its agents and, for a split tab, the session count */
+  renderTabStrip: (tabId: string, name: string) => ReactNode
   onOpenWorktree: (project: ProjectNode, worktree: WorktreeNode) => void
   /** A new local terminal in the worktree, even when one is open there (the row's click goes to that one) */
   onOpenTerminal?: (project: ProjectNode, worktree: WorktreeNode) => void
@@ -125,7 +126,7 @@ type TaskMenu = {
 /** Registered folders → worktrees → the local terminals open in each (with their agents) */
 // Past agent sessions are not listed here: the agent history of the right panel shows them (user's choice)
 export function LocalProjectsTree({
-  nodes, folded, onToggleFold, tabsOf, currentTabId, renderTab, renderTabActions, onOpenWorktree, onOpenTerminal, onStartDevelopmentTask, renderServers, onDropOnProject, onRemoveProject
+  nodes, folded, onToggleFold, tabsOf, currentTabId, renderTab, renderTabActions, renderTabStrip, onOpenWorktree, onOpenTerminal, onStartDevelopmentTask, renderServers, onDropOnProject, onRemoveProject
 }: LocalProjectsTreeProps) {
   useNestedRepositoryProjects(nodes.filter(node => !node.note))
   const nestedSummaries = useNestedRepositories(state => state.summaries)
@@ -351,6 +352,7 @@ export function LocalProjectsTree({
                           <span className="local-worktree-label">
                             <span className="local-worktree-name">{rowName}</span>
                             {worktree.isMain && project.worktrees.length > 1 && <span className="local-worktree-tag">기본</span>}
+                            {singleTab?.kind === 'local' && !singleTab.connected && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
                           </span>
                           {worktree.branch && !merged && (
                             <span className="local-worktree-branch" title={worktree.branch}>
@@ -374,7 +376,7 @@ export function LocalProjectsTree({
                           </button>
                         )}
                       </div>
-                      {singleTab && <LocalSessionAgents tabId={singleTab.id} />}
+                      {singleTab && renderTabStrip(singleTab.id, singleTab.name)}
                       {hasChildren && isTreeOpen && (
                         <div className="local-worktree-content">
                           <ul className="local-terms-list is-nested">

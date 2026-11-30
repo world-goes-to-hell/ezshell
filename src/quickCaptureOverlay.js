@@ -146,6 +146,14 @@ const page = `<!doctype html>
   #review-comment #cancel { margin-right: auto; }
   #review-comment #work { font-weight: 600; }
   #work-description { margin: 7px 0 0; color: var(--capture-muted); text-align: right; font-size: 12px; }
+  #cancel-confirmation { width: min(360px, calc(100% - 24px)); padding: 16px; color: var(--capture-text);
+    background: var(--capture-surface); border: 1px solid var(--capture-border); border-radius: var(--capture-panel-radius);
+    box-shadow: 0 10px 25px #0005, 0 2px 6px #0004; }
+  #cancel-confirmation::backdrop { background: #10151c59; }
+  #cancel-question { margin: 0; font-size: 15px; font-weight: 600; }
+  #cancel-description { margin: 8px 0 0; color: var(--capture-muted); }
+  #cancel-confirmation .actions { flex-wrap: wrap; margin-top: 14px; }
+  #confirm-cancel { border-color: var(--capture-danger); color: var(--capture-danger); font-weight: 600; }
   :is(button, textarea, select, input):focus-visible { outline: 2px solid var(--capture-focus); outline-offset: 1px; }
   :is(button, select, input):disabled { opacity: .55; cursor: default; }
   /* The quick work picker: projects on the left, the chosen project's agents on the right (2026-11-29 user request) */
@@ -424,6 +432,14 @@ const page = `<!doctype html>
     <button id="force-send" type="button">강제로 보내기</button>
   </div>
 </form>
+<dialog id="cancel-confirmation" role="alertdialog" aria-labelledby="cancel-question" aria-describedby="cancel-description">
+  <h2 id="cancel-question">작업을 취소하시겠습니까?</h2>
+  <p id="cancel-description">편집 중인 캡처와 표시, 코멘트가 모두 사라집니다.</p>
+  <div class="actions">
+    <button id="keep-editing" type="button" autofocus>계속 편집</button>
+    <button id="confirm-cancel" type="button">확인</button>
+  </div>
+</dialog>
 <script>${EDITOR_SCRIPT}</script>
 <script>
   const snapshot = document.querySelector('#snapshot')
@@ -1069,11 +1085,32 @@ const page = `<!doctype html>
       editor.removeShot(current)
       enterSelect()
     }
-    // Closing the window works even while main is looking up projects or waiting for a send.
-    // Choosing a new region with earlier captures goes back to them instead, and several captures need a second press.
+    const cancelConfirmation = document.querySelector('#cancel-confirmation')
+    const confirmCancel = document.querySelector('#confirm-cancel')
+    function closeCapture() {
+      // Main closes the window when it is waiting on us; otherwise (a lookup or send in progress) close it here.
+      if (accept) submit({ action: 'close' })
+      else window.close()
+    }
+    document.querySelector('#keep-editing').onclick = () => cancelConfirmation.close()
+    confirmCancel.onclick = () => {
+      confirmCancel.disabled = true
+      closeCapture()
+    }
+    cancelConfirmation.addEventListener('keydown', event => {
+      // Keep editor shortcuts outside the modal, including Escape from the focused button.
+      event.stopPropagation()
+      if (event.key !== 'Escape' || event.isComposing) return
+      event.preventDefault()
+      if (!event.repeat && !confirmCancel.disabled) cancelConfirmation.close()
+    })
     const cancel = () => {
       const shots = count()
       if (review.hidden && shots) return enterReview(shots - 1)
+      if (!review.hidden && !reviewComment.hidden && shots) {
+        if (!cancelConfirmation.open) cancelConfirmation.showModal()
+        return
+      }
       if (shots > 1 && Date.now() - leaving > 3000) {
         leaving = Date.now()
         const warning = 'Esc 를 한 번 더 누르면 캡처 ' + shots + '장을 모두 버립니다.'
@@ -1081,9 +1118,7 @@ const page = `<!doctype html>
         setTimeout(() => { if (status.textContent === warning) message('') }, 3000)
         return
       }
-      // Main closes the window when it is waiting on us; otherwise (a lookup or send in progress) close it here
-      if (accept) submit({ action: 'close' })
-      else window.close()
+      closeCapture()
     }
     document.querySelector('#cancel').addEventListener('click', cancel)
     document.addEventListener('contextmenu', event => {

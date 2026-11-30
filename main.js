@@ -52,6 +52,14 @@ const { createDbConnections } = require('./src/dbClient/connections.js');
 const { createDiscoveryCache } = require('./src/dbClient/discovery.js');
 const { createLocalShells } = require('./src/localShell.js');
 const { isLocalFilePath } = require('./src/localKeyPath.js');
+// Programs installed after the app started: their PATH folders are read from the registry before a local
+// shell opens and on window focus (docs/plan/2026-11-30-fresh-path-for-shells.md)
+// The screen tests' fake-agent app narrows the PATH on purpose (e2e/support/localAgentApp.js): the user's
+// folders must not come back into it, the real Claude Code would start in place of the fake one
+const freshPath = require('./src/windowsPath.js').createPathRefresher({ enabled: !process.env.EZSHELL_TEST_AGENT_PROFILE });
+const FRESH_PATH_WAIT_MS = 1500;
+// Back from an installer: run tasks and agents the app starts without a terminal see the new folders too
+app.on('browser-window-focus', () => { void freshPath.refresh(); });
 const windowState = require('./src/windowState.js');
 const nativeBackdrop = require('./src/nativeBackdrop.js');
 
@@ -1159,6 +1167,8 @@ ipcMain.handle('local-shell-open', async (event, size) => {
   if (!fromMainWindow(event)) return { success: false, error: '본창에서만 열 수 있습니다.' };
   if (isAppLocked) return { success: false, error: '먼저 잠금을 해제해 주세요.' };
   try {
+    // Read beside the agent bridge below; a slow registry delays the shell at most FRESH_PATH_WAIT_MS
+    const pathRead = Promise.race([freshPath.refresh(), new Promise(resolve => setTimeout(resolve, FRESH_PATH_WAIT_MS))]);
     // Resuming takes a key from the agent history list: the folder, agent and session id are the
     // ones main read from the transcript, never what the window sends
     const { resume, ...options } = size || {};
@@ -1189,6 +1199,8 @@ ipcMain.handle('local-shell-open', async (event, size) => {
     if ((options.claudeProfileId !== undefined || options.reuseClaudeProfile !== undefined) && !fromClaudeProfilesWindow(event)) {
       return { success: false, error: '본창에서만 Claude 계정을 선택할 수 있습니다.' };
     }
+    await pathRead;
+    if (!fromMainWindow(event) || isAppLocked) return { success: false, error: '먼저 잠금을 해제해 주세요.' };
     return { success: true, ...getLocalShells().open(options) };
   } catch (err) {
     return { success: false, error: err.message };

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { RiCloseLine, RiReplyLine } from 'react-icons/ri'
 import { splitQuotedReply } from '../../lib/chatQuote'
-import { renderChatMarkdown } from '../../lib/markdownRender'
+import { ChatMarkdown } from './ChatMarkdown'
 import './ChatQuote.css'
 
 type SelectionPosition = { text: string; x: number; y: number }
@@ -115,8 +115,7 @@ export function QuotedChatMessage({ text }: { text: string }) {
   return <>
     <div className="agent-chat-quote-markdown">
       {reply.quotes.map((quote, index) => (
-        // Markdown uses html: false and the chat's existing link checks.
-        <div key={index} className="agent-chat-md agent-chat-sent-quote" dangerouslySetInnerHTML={{ __html: renderChatMarkdown(quote) }} />
+        <ChatMarkdown key={index} className="agent-chat-sent-quote" text={quote} />
       ))}
     </div>
     {reply.body}

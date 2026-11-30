@@ -20,6 +20,7 @@ import { RunPresetDialog } from '../Sidebar/RunPresetDialog'
 import { RunStartOrderDialog } from '../Sidebar/RunStartOrderDialog'
 import { RunSuggestionsDialog } from '../Sidebar/RunSuggestions'
 import { WorkspaceNote } from './WorkspaceBrowser'
+import { WorkspaceRepositoryControls } from './WorkspaceRepositoryControls'
 import './WorkspaceRuns.css'
 
 const STATUS_FILTERS: readonly RunPanelStatus[] = ['running', 'crashed', 'unresponsive']
@@ -71,6 +72,7 @@ export function WorkspaceRuns({ folder }: { folder: string | null }) {
       </select>
       {runs && <span className="workspace-runs-total">{runs.presets.length}개</span>}
     </div>
+    {choice && <WorkspaceRepositoryControls root={choice} />}
     {runs ? <RunTable key={runs.worktreeKey} runs={runs} name={name} roots={roots} branch={tree?.branch ?? null} target={target} />
       : <WorkspaceNote>{!choice ? '실행 구성을 볼 프로젝트를 선택하세요.'
         : failed ? '실행 구성을 읽지 못했습니다.' : '실행 구성을 읽는 중…'}</WorkspaceNote>}

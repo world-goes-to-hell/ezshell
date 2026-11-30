@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { FaExclamation } from 'react-icons/fa'
 import {
   RiChat1Line, RiCircleLine,
@@ -52,13 +53,14 @@ export function localAgentAppearance(agent: AgentMessageSession, { compact = fal
   return { status, name, label, description, icons }
 }
 
-export function LocalSessionAgents({ tabId }: { tabId: string }) {
+/** `trailing`: shown at the right end of the strip, the split tab's "3세션" (2026-11-30 user request) */
+export function LocalSessionAgents({ tabId, trailing }: { tabId: string; trailing?: ReactNode }) {
   const agents = useAgentMessagesStore(state => state.snapshot.agents)
   const paneTabs = useAgentMessagesStore(state => state.panes)
   const tab = useTerminalStore(state => state.terminals.get(tabId))
   const focusTerminal = useTerminalStore(state => state.focusTerminal)
   const sessionAgents = agents.filter(agent => paneTabs[agent.shellId] === tabId)
-  if (sessionAgents.length === 0) return null
+  if (sessionAgents.length === 0 && !trailing) return null
 
   return (
     <div className="local-agent-strip" role="group" aria-label="이 세션의 에이전트">
@@ -86,6 +88,7 @@ export function LocalSessionAgents({ tabId }: { tabId: string }) {
           </button>
         )
       })}
+      {trailing}
     </div>
   )
 }

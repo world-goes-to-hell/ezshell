@@ -291,7 +291,9 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
       const terminal = terminals.get(id)
       if (!terminal) return []
       const kind: WorktreeTab['kind'] = terminal.local ? 'local' : terminal.browser ? 'browser' : terminal.db ? 'db' : 'ssh'
-      return [{ id, kind, name: kind === 'local' ? localTabName(terminal) : otherTabName(terminal), connected: terminal.connected, working: workingTabs.has(id) }]
+      // A local tab is "connected" while its own shell runs (a local tab's `connected` never changes)
+      const connected = kind === 'local' ? !terminal.local?.ended : terminal.connected
+      return [{ id, kind, name: kind === 'local' ? localTabName(terminal) : otherTabName(terminal), connected, working: workingTabs.has(id) }]
     })
 
   const closeLocalTab = async (id: string, name: string) => {
@@ -317,14 +319,20 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
     onClose(id)
   }
 
-  const renderTabActions = (id: string, name: string) => {
+  // The agents' chips under a local tab's row, with the split tab's "3세션" at the right end of that line
+  // (2026-11-30 user request: it sat on the name's line, away from the sessions it counts)
+  const renderTabStrip = (id: string, name: string) => {
     const tree = terminals.get(id)?.splitTree
+    const badge = tree && isSplitTree(tree) && paneIds(tree).length > 1
+      ? <PaneLayoutBadge tabId={id} tabName={name} tree={tree} currentPane={() => focusedPaneOf(id)} onPick={pane => focusTabPane(focusTerminal, id, pane)} />
+      : undefined
+    return <LocalSessionAgents tabId={id} trailing={badge} />
+  }
+
+  const renderTabActions = (id: string, name: string) => {
     return (
       <>
         <DevelopmentRunChips tabId={id} />
-        {tree && isSplitTree(tree) && paneIds(tree).length > 1 && (
-          <PaneLayoutBadge tabId={id} tabName={name} tree={tree} currentPane={() => focusedPaneOf(id)} onPick={pane => focusTabPane(focusTerminal, id, pane)} />
-        )}
         <button type="button" className="local-terms-close" onClick={() => void closeLocalTab(id, name)} title="탭과 열린 세션 모두 닫기" aria-label={`${name} 닫기`}>
           <RiCloseLine size={15} />
         </button>
@@ -359,17 +367,20 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
       )
     }
     const name = localTabName(terminal)
+    // A running shell has no mark (it was always green); only an ended one says so (2026-11-30 user request)
+    const ended = Boolean(terminal.local.ended)
     return (
       <li key={id} className="local-terms-item" data-local-session-id={id}>
-        <div className={`local-terms-row ${id === visibleId ? 'is-current' : ''}`}>
-          <button type="button" className="local-terms-open" onClick={() => focusTerminal(id)} title={`${name} 탭으로 이동`}>
+        <div className={`local-terms-row ${id === visibleId ? 'is-current' : ''}${ended ? ' is-ended' : ''}`}>
+          <button type="button" className="local-terms-open" onClick={() => focusTerminal(id)}
+            title={ended ? `${name} · 셸이 끝났습니다. 탭을 닫거나 다시 여세요.` : `${name} 탭으로 이동`}>
             <RiComputerLine size={15} className="local-terms-icon" />
             <span className="local-terms-name">{label ?? name}</span>
-            <span className={`local-terms-dot ${terminal.connected ? 'is-on' : ''}`} aria-hidden="true" />
+            {ended && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
           </button>
           {renderTabActions(id, label ?? name)}
         </div>
-        <LocalSessionAgents tabId={id} />
+        {renderTabStrip(id, label ?? name)}
       </li>
     )
   }
@@ -445,6 +456,7 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
               currentTabId={visibleId}
               renderTab={renderTab}
               renderTabActions={renderTabActions}
+              renderTabStrip={renderTabStrip}
               onOpenWorktree={openWorktree}
               onOpenTerminal={onOpenFolder ? (project, worktree) => onOpenFolder(worktree.path, worktree.branch ? `${project.name} · ${worktree.branch}` : folderLabel(worktree.path)) : undefined}
               onStartDevelopmentTask={onStartDevelopmentTask}

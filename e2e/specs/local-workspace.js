@@ -92,6 +92,16 @@ const { check, finish } = createChecks()
   await js(`${worktreeRow(feature)}.querySelector('.local-worktree-open').click()`)
   check('the worktree can be opened again', await until(`${featureSession} && ${featureSession} !== ${featureId}`))
 
+  // 2026-11-30: a running shell has no dot on its row; one that ended is marked 종료됨
+  check('a running worktree terminal shows no running dot and no ended mark', await until(`
+    !!${worktreeRow(feature)}?.querySelector('.local-worktree-open') && !${worktreeRow(feature)}.querySelector('.local-terms-dot, .local-terms-ended')
+  `))
+  await until(`document.activeElement?.classList.contains('xterm-helper-textarea')`, 10000)
+  await sleep(800)
+  await driver.type('exit')
+  await driver.enter()
+  check('a worktree terminal whose shell ended is marked 종료됨', await until(`${worktreeRow(feature)}?.querySelector('.local-terms-ended')?.textContent === '종료됨'`, 15000))
+
   // No half-height cap: the pane may grow until the session list keeps about three rows
   check('the pane is not capped at half of the list area', await js(`getComputedStyle(${q('.local-terms')}).maxHeight !== '50%'`), await js(`getComputedStyle(${q('.local-terms')}).maxHeight`))
 

@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState, type MouseEvent } from 'react'
 import { RiAddLine, RiArrowGoBackLine, RiCheckboxBlankLine, RiCheckboxMultipleBlankLine, RiCloseLine, RiFileCopyLine, RiFileTextLine, RiFolderOpenLine, RiSubtractLine } from 'react-icons/ri'
 import type { PinnedReply } from '../../types'
 import { usePopoutTheme } from '../../hooks/usePopoutTheme'
-import { LOCAL_PATH_LINK, renderChatMarkdown } from '../../lib/markdownRender'
+import { LOCAL_PATH_LINK } from '../../lib/markdownRender'
+import { ChatMarkdown } from './ChatMarkdown'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { menuSections, TerminalContextMenu } from '../Terminal/TerminalContextMenu'
 import { webLinkItems } from '../Terminal/TerminalWebLinkMenu'
@@ -62,9 +63,6 @@ export function PinnedReplyWindow() {
   useEffect(() => {
     if (pin) document.title = `${pin.title} · 띄운 답변`
   }, [pin])
-
-  // Inert HTML from markdownRender (html: false, links checked, no images), as in the chat view
-  const html = useMemo(() => (pin ? renderChatMarkdown(pin.text) : ''), [pin])
 
   const toggleFold = () => {
     const next = !folded
@@ -153,7 +151,7 @@ export function PinnedReplyWindow() {
           {error
             ? <p className="pinned-reply-empty">{error}</p>
             : pin
-              ? <div className="pinned-reply-message agent-chat-md" dangerouslySetInnerHTML={{ __html: html }} />
+              ? <ChatMarkdown className="pinned-reply-message" text={pin.text} />
               : <p className="pinned-reply-empty">불러오는 중…</p>}
         </div>
       )}

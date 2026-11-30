@@ -261,6 +261,14 @@
   pointer-events: none;
 }
 
+/* Only the terminals of a hidden tab skip rendering: xterm then sees its screen as off screen and stops
+   redrawing until the tab is in front again (2026-11-30 usage check: every hidden terminal redrew like the
+   front one while its agent wrote). Not the whole tab: a chat laid out while skipped (a theme changed from
+   the settings tab) kept stale positions after it came back. */
+.terminal-wrapper.hidden .xterm {
+  content-visibility: hidden;
+}
+
 .terminal-wrapper.visible {
   visibility: visible;
   pointer-events: auto;

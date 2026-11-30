@@ -64,7 +64,7 @@
   font: inherit;
 }
 
-.workspace-runs button {
+.workspace-run-list button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -81,9 +81,9 @@
   cursor: pointer;
 }
 
-.workspace-runs button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
-.workspace-runs button:disabled { opacity: .48; cursor: default; }
-.workspace-runs button:focus-visible,
+.workspace-run-list button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-primary); }
+.workspace-run-list button:disabled { opacity: .48; cursor: default; }
+.workspace-run-list button:focus-visible,
 .workspace-runs select:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .workspace-runs-commands button,
 .workspace-runs-recovery button { border-color: var(--border); }

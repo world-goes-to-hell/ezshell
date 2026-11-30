@@ -29,6 +29,15 @@ const { check, finish } = createChecks()
     const closed = await waitFor(async () => !(await pages()).some(isOverlay), 32, 25)
     return { closed, ms: Math.round(performance.now() - started) }
   }
+  // A click that closes its window: the release is not acknowledged once the window is gone, so it is not awaited.
+  const clickClosing = async (page, selector) => {
+    const [x, y] = await page.center(`document.querySelector(${JSON.stringify(selector)})`)
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+    void page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
+  }
+  const pressEscape = page => page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+    .then(() => page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }))
+  const cancelDialog = `document.querySelector('#cancel-confirmation')`
   const openOverlay = async () => {
     fs.writeFileSync(file('capture-request'), '')
     const overlay = await connect(isOverlay)
@@ -399,6 +408,7 @@ const { check, finish } = createChecks()
     await clickButton(placement, '#reselect')
     if (!await placement.until('document.querySelector("#review").hidden')) throw new Error('the selection did not reset')
   }
+  // The last reselect returned to the unselected state, where Escape still closes directly.
   void placement.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => {})
   if (!(await waitFor(async () => !(await pages()).some(isOverlay)))) throw new Error('placement fixture did not close')
   placement.close()
@@ -415,7 +425,21 @@ const { check, finish } = createChecks()
     check(`${theme.name} capture text, button, input border and focus meet contrast targets`,
       colors.text >= 4.5 && colors.edge >= 3 && colors.outline === 'solid', JSON.stringify(colors))
     await themed.shot('quick-capture-theme-' + theme.id)
-    void themed.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => {})
+    await pressEscape(themed)
+    const asksToCancel = await themed.until(`${cancelDialog}.open &&
+      document.querySelector('#cancel-question').textContent === '작업을 취소하시겠습니까?' &&
+      document.activeElement.id === 'keep-editing'`)
+    check(`${theme.name}: Escape asks before cancelling and focuses Continue editing`, asksToCancel)
+    if (!asksToCancel) throw new Error('The capture did not ask for cancellation confirmation')
+    if (theme.id === 'kakao-mode') await themed.shot('quick-capture-cancel-confirmation')
+    await clickButton(themed, '#keep-editing')
+    check(`${theme.name}: dismissing the confirmation restores the comment and selection`, await themed.until(`
+      !${cancelDialog}.open && !document.querySelector('#selection').hidden &&
+      document.querySelector('#comment').value === '이 영역을 확인해 주세요.' && document.activeElement.id === 'comment'
+    `))
+    await clickButton(themed, '#cancel')
+    if (!await themed.until(`${cancelDialog}.open`)) throw new Error('The Cancel button did not ask for confirmation')
+    await clickClosing(themed, '#confirm-cancel')
     if (!await waitFor(async () => !(await pages()).some(isOverlay))) throw new Error('the themed capture did not close')
     themed.close()
   }
@@ -709,14 +733,6 @@ const { check, finish } = createChecks()
   await main.shot('quick-capture-chat-thumbnail')
   // 2026-11-24 user request: 추가 캡처 takes another capture; the run is edited, copied and sent together
   const isChip = page => page.title === 'ezShell 캡처 보관'
-  // A click that closes its window: the release is not acknowledged once the window is gone, so it is not awaited
-  const clickClosing = async (page, selector) => {
-    const [x, y] = await page.center(`document.querySelector(${JSON.stringify(selector)})`)
-    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
-    void page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 })
-  }
-  const pressEscape = page => page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
-    .then(() => page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }))
   const keepMore = async overlay => {
     await clickClosing(overlay, '#more')
     if (!await waitFor(async () => !(await pages()).some(isOverlay))) throw new Error('추가 캡처 did not close the overlay')
@@ -780,9 +796,12 @@ const { check, finish } = createChecks()
   `), await secondShot.js(`JSON.stringify(document.querySelector('#comment').value)`))
   await secondShot.js('document.querySelector("#comment").blur()')
   await pressEscape(secondShot)
-  check('one Esc on two captures only warns', await secondShot.until(`
-    document.querySelector('#status').textContent.includes('한 번 더') && document.querySelector('#status').hasAttribute('data-error')
-  `) && (await pages()).some(isOverlay))
+  check('one Escape on two captures shows the cancellation confirmation', await secondShot.until(`${cancelDialog}.open`))
+  await pressEscape(secondShot)
+  check('Escape in the confirmation keeps both captures, marks and comment', await secondShot.until(`
+    !${cancelDialog}.open && window.captureEditor.shots().length === 2 && window.captureEditor.hasMarks() &&
+    document.querySelector('#comment').value === ${JSON.stringify(runComment + nl + '1.' + nl + '2. ')}
+  `))
   const sizes = await secondShot.js(`window.captureEditor.shots().map(shot => [shot.width, shot.height])`)
   if (fs.existsSync(file('capture-copied'))) fs.unlinkSync(file('capture-copied'))
   await clickClosing(secondShot, '#copy')
