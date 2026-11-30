@@ -75,6 +75,48 @@ describe('usage reports', () => {
     expect(messages.usageSnapshot()[0].usage).toMatchObject({ model: null, effort: null })
   })
 
+  // /clear: the new session's status line can arrive before its SessionStart hook (2026-11-30)
+  it('keep a report from a session the hook has not named yet and show it once the hook names it', async () => {
+    const { sent, claude } = await setup()
+    const id = claude.env.EZSHELL_AGENT_ID
+    const before = '8b6cc28f-1111-4222-8333-444455556666'
+    const after = '449bf555-1111-4222-8333-444455556666'
+    messages.setHookSession(id, before)
+    messages.setUsage(id, { ...usage, sessionId: before })
+    expect(messages.setUsage(id, { ...usage, sessionId: after, context: { percent: 0, size: 1000000 } })).toBe(false)
+    expect(messages.usageSnapshot()[0].usage).toMatchObject({ sessionId: before, context: { percent: 38 } })
+
+    messages.setHookSession(id, after)
+    expect(messages.usageSnapshot()[0].usage).toMatchObject({ sessionId: after, context: { percent: 0 } })
+    expect(sent.filter(item => item.channel === 'agent-usage').at(-1).payload.usage).toMatchObject({ sessionId: after, context: { percent: 0 } })
+  })
+
+  // Codex writes the new session's file only with the next prompt: keep the windows and show an empty context
+  it('keep the model and windows with an empty context when /clear starts a new session', async () => {
+    const { sent } = await setup()
+    const id = messages.register('codex', 'local:2', root, {}).env.EZSHELL_AGENT_ID
+    const before = '01a1ec18-9b8a-71c1-839d-2e31c010300f'
+    messages.setHookSession(id, before)
+    messages.setUsage(id, { ...usage, agent: 'codex', sessionId: before, model: 'gpt-6', context: { percent: 45, size: 1000000 } })
+    messages.setHookSession(id, '01a1ec18-9b8a-71c1-839d-2e31c0103010', { cleared: true })
+    expect(messages.usageSnapshot()[0].usage).toMatchObject({
+      model: 'gpt-6', sessionId: '01a1ec18-9b8a-71c1-839d-2e31c0103010', fiveHour: { percent: 23 }, context: { percent: 0, size: 1000000 }
+    })
+    expect(sent.filter(item => item.channel === 'agent-usage').at(-1).payload.usage).toMatchObject({ context: { percent: 0 } })
+    // Another session that is not a /clear (a resume) still starts without the old numbers
+    messages.setHookSession(id, '01a1ec18-9b8a-71c1-839d-2e31c0103011')
+    expect(messages.usageSnapshot()).toEqual([])
+  })
+
+  it('drop a held report when the hook names another session', async () => {
+    const { claude } = await setup()
+    const id = claude.env.EZSHELL_AGENT_ID
+    messages.setHookSession(id, '8b6cc28f-1111-4222-8333-444455556666')
+    messages.setUsage(id, { ...usage, sessionId: '449bf555-1111-4222-8333-444455556666' })
+    messages.setHookSession(id, '77777777-1111-4222-8333-444455556666')
+    expect(messages.usageSnapshot()).toEqual([])
+  })
+
   it('take a report by shell token for the Claude typed in that shell (no agent token there)', async () => {
     const { sent, claude } = await setup()
     const shell = messages.registerShell('local:1')

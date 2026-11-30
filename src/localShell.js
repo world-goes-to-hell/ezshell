@@ -2167,7 +2167,9 @@ function createLocalShells({
         if (entry.codexInput && report.event === 'UserPromptSubmit') entry.codexInput.submitted = true;
       }
       const session = state.sessionId;
-      if (session && session !== oldSession) agents?.setHookSession?.(agentId, session);
+      if (session && session !== oldSession) {
+        agents?.setHookSession?.(agentId, session, { cleared: report.event === 'SessionStart' && report.source === 'clear' });
+      }
       if (report.kind === 'codex' && !report.subagent) clearCodexReview(entry);
       reconcileHooks(entry);
       publishHookStatus(entry, before);

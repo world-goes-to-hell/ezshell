@@ -51,7 +51,10 @@
   color: var(--accent);
   opacity: 0;
   pointer-events: none;
-  animation: bd-zz 2.6s ease-in-out infinite;
+  /* A few floats each time the window comes back (ByteDaemonStatus remounts them on focus), then gone: an
+     endless animation kept the GPU drawing a frame at every screen refresh, more while the pointer moved
+     (docs/fix/2026-11-30-cursor-blink-and-idle-animations.md) */
+  animation: bd-zz 2.6s ease-in-out 3 backwards;
 }
 
 .bd-zz.is-second { animation-delay: 1.3s; right: -4px; }

@@ -84,7 +84,7 @@ export function NestedRepositoryBranchDialog({ project, root, folder, onClose }:
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content className="modal-content nested-branch-dialog">
-          <Dialog.Title className="modal-title"><RiGitBranchLine size={18} aria-hidden="true" /> {problem ? '체크아웃 문제' : '브랜치 바꾸기'}</Dialog.Title>
+          <Dialog.Title className="modal-title"><RiGitBranchLine size={18} aria-hidden="true" /> {problem ? '체크아웃 문제' : '브랜치 변경'}</Dialog.Title>
           <Dialog.Description className="nested-branch-folder">{folder}</Dialog.Description>
           {notice && <NestedCheckoutNotice branch={notice.branch} result={notice.result} onClose={onClose} />}
           {problem && !notice && <>
@@ -94,7 +94,7 @@ export function NestedRepositoryBranchDialog({ project, root, folder, onClose }:
           </>}
           {!problem && !notice && <form onSubmit={event => { event.preventDefault(); void apply(selected) }}>
             <div className="form-group nested-branch-filter">
-              <input type="search" aria-label="브랜치 검색" placeholder="이름으로 거르기" value={query} disabled={saving}
+              <input type="search" aria-label="브랜치 검색" placeholder="브랜치 명" value={query} disabled={saving}
                 onChange={event => { setQuery(event.target.value); setSelectedKey(null) }} onKeyDown={moveSelection} />
             </div>
             {!branches && <p className="nested-branch-message" role="status">브랜치를 읽는 중…</p>}

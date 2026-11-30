@@ -285,14 +285,25 @@ function createCodexUsageWatcher({ agents, setUsage, setVerifiedSession = () => 
       })
     }
     let usage = null
+    // /compact writes `compacted`, then a token count of the compaction request itself: the context stays
+    // empty until a later token count (the next answer). A `compacted` record beyond the tail is not seen.
+    let compacting = false
+    let emptied = false
     for (const line of lines) {
       readContext(line)
       if (resumeId) readTurn(line)
-      if (line.type === 'event_msg' && line.payload?.type === 'token_count' && line.payload.rate_limits) usage = line.payload
+      if (line.type === 'compacted') compacting = emptied = true
+      if (line.type === 'event_msg' && line.payload?.type === 'token_count' && line.payload.rate_limits) {
+        usage = line.payload
+        if (compacting) compacting = false
+        else emptied = false
+      }
     }
     // An oversized append or a replaced file can leave a gap in the turn history.
     if (!turn && (grewBy > TURN_CONTEXT_LOOKBACK_BYTES || size < previousSize)) turn = null
-    return { usage: codexUsageFromTokenCount(usage ?? {}, model, effort, id), turn }
+    const read = codexUsageFromTokenCount(usage ?? {}, model, effort, id)
+    const shown = emptied && read?.context ? { ...read, context: { ...read.context, percent: 0 } } : read
+    return { usage: shown, turn }
   }
 
   async function tick() {

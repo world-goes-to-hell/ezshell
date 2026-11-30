@@ -129,6 +129,9 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   const reconnects = new Map()
   // agent id → latest usage (agentUsage.js shape)
   const usages = new Map()
+  // agent id → a report from a session its hooks have not named yet (/clear: the new session's status line
+  // can come before its SessionStart hook); shown once a hook names that session
+  const heldUsages = new Map()
   // Private per-agent hook history. It is deliberately absent from the renderer snapshot.
   const hookEvents = new Map()
   const hookSessions = new Map()
@@ -319,10 +322,19 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     return binding.saved
   }
 
-  function setHookSession(id, sessionId) {
+  /** `cleared`: the CLI's /clear started this session (same CLI, model and account, empty conversation) */
+  function setHookSession(id, sessionId, { cleared = false } = {}) {
     if (!agents.get(id)?.active || hookSessions.get(id) === sessionId) return
     hookSessions.set(id, sessionId)
-    clearUsage(id)
+    const previous = usages.get(id)
+    const held = heldUsages.get(id)
+    heldUsages.delete(id)
+    if (held?.sessionId === sessionId) setUsage(id, held)
+    else if (cleared && previous) {
+      // The status line (Claude) or the new session file (Codex: only with the next prompt) brings the
+      // real numbers later; until then the windows still hold and the context is empty
+      setUsage(id, { ...previous, sessionId, context: previous.context && { ...previous.context, percent: 0 } })
+    } else clearUsage(id)
     const launch = codexRoleLaunches.get(id)
     if (!launch) return
     launch.hookId ??= sessionId
@@ -340,6 +352,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   function forgetHookData(id) {
     hookEvents.delete(id)
     hookSessions.delete(id)
+    heldUsages.delete(id)
     clearTimeout(stopChecks.get(id)?.timer)
     stopChecks.delete(id)
     escalated.delete(id)
@@ -1201,7 +1214,10 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     const clean = sanitizeUsage(value, agent.kind)
     if (!clean) return false
     const sessionId = hookSessions.get(agentId)
-    if (sessionId && clean.sessionId && clean.sessionId.toLowerCase() !== sessionId) return false
+    if (sessionId && clean.sessionId && clean.sessionId.toLowerCase() !== sessionId) {
+      heldUsages.set(agentId, clean)
+      return false
+    }
     if (sessionId) clean.sessionId = sessionId
     const previous = usages.get(agentId)
     // A long Codex turn can push its settings out of the transcript tail while usage keeps arriving.

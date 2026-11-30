@@ -80,7 +80,7 @@ async function run() {
     fs.unlinkSync(file('test-inbox-draft-notice'))
     check('the single terminal shows its agent under the worktree heading', await until(`
       ${owner('codex-1')} === ${paneTab('codex-1')} && ${session('codex-1')}?.matches('.local-worktree') &&
-      ${row('codex-1')}.parentElement.previousElementSibling?.matches('.local-worktree-row') &&
+      ${row('codex-1')}?.closest('.local-agent-strip')?.previousElementSibling?.matches('.local-worktree-row') &&
       !${session('codex-1')}?.querySelector('.local-terms-item')
     `))
     const border = element => `getComputedStyle(${element}, '::after')`
@@ -109,7 +109,7 @@ async function run() {
     for (const [index, agent] of ['codex-1', 'claude-2'].entries()) {
       check(agent + ' has only the logo and its filled idle mark beneath its own session information', await until(`
         ${owner(agent)} && ${owner(agent)} === ${paneTab(agent)} &&
-        ${row(agent)}.parentElement.previousElementSibling?.matches('.local-terms-row') &&
+        ${row(agent)}?.closest('.local-agent-strip')?.previousElementSibling?.matches('.local-terms-row') &&
         ${row(agent)}.textContent.trim() === '' && ${row(agent)}.childElementCount === 1 &&
         ${row(agent)}.firstElementChild.childElementCount === 2 &&
         ${row(agent)}.firstElementChild.firstElementChild.matches('.local-agent-provider') &&

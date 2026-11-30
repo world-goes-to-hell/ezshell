@@ -681,16 +681,15 @@
 .is-tree .workspace-git-mark { margin-inline-start: 4px; }
 .is-tree .workspace-git-mark[data-staged] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--success) 60%, transparent); }
 
-/* Which agent changed an uncommitted file (docs/plan/2026-11-28-agent-file-owners.md): its role, and the overlap
-   when another agent changed it too */
+/* An uncommitted file's agent or overlap badge (docs/plan/2026-11-28-agent-file-owners.md) */
 .workspace-git-owners {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  gap: 3px;
   min-width: 0;
   overflow: hidden;
 }
+.workspace-git-owners[data-overlap] { flex-shrink: 0; }
 .workspace-git-owner {
   min-width: 0;
   overflow: hidden;

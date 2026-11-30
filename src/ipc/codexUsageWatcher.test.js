@@ -228,6 +228,19 @@ describe('createCodexUsageWatcher', () => {
     expect(reports.map(r => [r.agentId, r.usage.fiveHour.percent])).toEqual([['codex-1', 3], ['codex-2', 4]])
   })
 
+  // Codex 0.172 /compact writes `compacted`, then a token count of the compaction request itself (larger than
+  // the context before it): the context is empty until the next answer (2026-11-30)
+  it('reads the context as 0% after a compaction until the next answer, keeping the windows', async () => {
+    const compacted = { type: 'compacted', payload: { message: '', replacement_history: [], window_number: 1 } }
+    const file = rollout('mine', { lines: [tokenCount(10, 26855), compacted, tokenCount(11, 28041)] })
+    const { watcher, reports } = setup([{ ...agent, cwd: work }])
+    await watcher.tick()
+    expect(reports.at(-1).usage).toMatchObject({ fiveHour: { percent: 11 }, context: { percent: 0, size: 200000 } })
+    fs.appendFileSync(file, jsonl([tokenCount(12, 30000)]))
+    await watcher.tick()
+    expect(reports.at(-1).usage).toMatchObject({ fiveHour: { percent: 12 }, context: { percent: 15, size: 200000 } })
+  })
+
   it('reads the file again only when it grew', async () => {
     const file = rollout('mine', { lines: [tokenCount(10, 1)] })
     const { watcher, reports } = setup([{ ...agent, cwd: work }])

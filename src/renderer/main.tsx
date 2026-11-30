@@ -7,6 +7,7 @@ import { installCaptionDoubleClick } from './lib/captionDoubleClick'
 import { installSftpWindowReturn } from './lib/sftpDetach'
 import { installPointerAppearance } from './lib/pointerAppearance'
 import { installAgentWorkStyle } from './lib/agentWorkStyle'
+import { installCursorBlink } from './lib/terminalCursorBlink'
 
 // Suppress ResizeObserver loop warning (harmless)
 const resizeObserverErr = window.onerror
@@ -33,6 +34,8 @@ installAgentWorkStyle()
 installCaptionDoubleClick()
 installSftpWindowReturn()
 installPointerAppearance()
+// The terminal cursor blinks by one timer, not by a CSS animation redrawn every frame
+installCursorBlink()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

@@ -34,15 +34,16 @@ export function NestedRepositorySettings() {
 }
 
 /** `sameAs`: the branch the project's own line already shows; the nested repositories' branch is then not repeated */
-export function NestedRepositorySummary({ project, sameAs = null }: { project: string; sameAs?: string | null }) {
+/**
+ * The nested repositories on a project's line: their count (`showCount`: a folder that is not a Git
+ * repository puts it in its Git mark instead) and how many have commits to pull. Their branches are on
+ * their own cards below (2026-11-30 user request: the common branch read as the plain folder's own).
+ */
+export function NestedRepositorySummary({ project, showCount }: { project: string; showCount: boolean }) {
   const summary = useNestedRepositories(state => state.summaries[pathKey(project)])
-  if (!summary?.count) return null
-  const branch = summary.branch ?? (summary.detached ? '분리된 HEAD' : '브랜치 여러 개')
-  // 2026-11-30 user report: a project and its nested repositories on main showed "main" twice
-  const showBranch = summary.readable && !(sameAs && summary.branch === sameAs)
+  if (!summary?.count || (!showCount && summary.behind === 0)) return null
   return <span className="nested-repository-summary">
-    {showBranch && <span className="nested-repository-branch" title={`하위 저장소 브랜치: ${branch}`}><RiGitBranchLine size={11} aria-hidden="true" /><span>{branch}</span></span>}
-    <span title={`하위 저장소 ${summary.count}개`}>{summary.count}개</span>
+    {showCount && <span title={`하위 Git 저장소 ${summary.count}개`}>하위 {summary.count}개</span>}
     {summary.behind > 0 && <span className="nested-repository-behind" title={`받을 커밋이 있는 저장소 ${summary.behind}개`}>↓{summary.behind}개</span>}
   </span>
 }
@@ -200,7 +201,7 @@ export function NestedRepositoryList({ root, onAddPreset }: {
                   <span className="nested-repository-name">{repo.folder}</span>
                 </button>
                 {state && <button type="button" className="nested-repository-ref" data-different={state.branch !== branch || undefined}
-                  aria-label={`${repo.folder} 브랜치 바꾸기`} title={`${state.branch ?? '분리된 HEAD'} · 브랜치 바꾸기`}
+                  aria-label={`${repo.folder} 브랜치 변경`} title={`${state.branch ?? '분리된 HEAD'} · 브랜치 변경`}
                   onClick={() => setBranchFolder(repo.folder)}>
                   {state.branch ?? '분리된 HEAD'}
                 </button>}
@@ -240,7 +241,7 @@ export function NestedRepositoryList({ root, onAddPreset }: {
           ],
           [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openExplorer(menu.repository) }],
           [
-            { label: '브랜치 바꾸기…', icon: RiGitBranchLine, onSelect: () => setBranchFolder(menu.repository.folder) },
+            { label: '브랜치 변경…', icon: RiGitBranchLine, onSelect: () => setBranchFolder(menu.repository.folder) },
             { label: '원격 주소…', icon: RiLinksLine, onSelect: () => setRemoteFolder(menu.repository.folder) },
             { label: '기동 설정…', icon: RiPlayLine, onSelect: () => onAddPreset(menu.repository.folder) },
             { label: '따로 로컬 작업으로 올리기', icon: RiFolderOpenLine, onSelect: () => promote(menu.repository) }

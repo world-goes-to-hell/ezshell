@@ -23,6 +23,15 @@ describe('claudeUsageFromStatus', () => {
     expect(claudeUsageFromStatus(null)).toBeNull()
     expect(claudeUsageFromStatus('nope')).toBeNull()
   })
+
+  // Claude Code 2.1 runs the status line right after /compact and /clear with the window but no usage yet
+  // (current_usage null until the next API call): the context is empty then, not unknown (2026-11-30)
+  it('reads a context window without usage, as right after /compact or /clear, as 0%', () => {
+    expect(claudeUsageFromStatus({
+      model: { id: 'x' },
+      context_window: { used_percentage: null, remaining_percentage: null, current_usage: null, context_window_size: 200000, total_input_tokens: 0 }
+    }).context).toEqual({ percent: 0, size: 200000 })
+  })
 })
 
 describe('codexUsageFromTokenCount', () => {

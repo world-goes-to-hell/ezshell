@@ -172,6 +172,13 @@ const { check, finish } = createChecks()
   const projectRow = folder => `[...document.querySelectorAll('.project-row')].find(row => row.dataset.folder === ${JSON.stringify(folder)})`
   const chooseProject = (overlay, folder) => overlay.js(`${projectRow(folder)}?.querySelector('.project').click()`)
   const projectNames = `[...document.querySelectorAll('.project-name')].map(name => name.textContent).join('|')`
+  const setClaudeStatus = async status => {
+    fs.writeFileSync(file('claude-2-program-status'), `state=${status}:app=claude`)
+    if (!await main.until(`window.electronAPI.agentMessagesSnapshot().then(({ agents }) =>
+      agents.find(agent => agent.id === 'claude-2')?.status === ${JSON.stringify(status)})`)) {
+      throw new Error('The capture fixture did not report Claude as ' + status)
+    }
+  }
   const openChat = async (project, agent) => {
     await main.send('Page.bringToFront')
     await pickTabGroup(main, project)
@@ -413,6 +420,7 @@ const { check, finish } = createChecks()
   if (!(await waitFor(async () => !(await pages()).some(isOverlay)))) throw new Error('placement fixture did not close')
   placement.close()
 
+  await setClaudeStatus('working')
   for (const theme of [
     { name: 'Minimal Dark', id: 'minimal-dark', scheme: 'dark', surface: 'rgb(23, 24, 27)', accent: 'rgb(47, 111, 237)' },
     { name: '카톡 모드', id: 'kakao-mode', scheme: 'light', surface: 'rgb(248, 251, 255)', accent: 'rgb(128, 88, 0)' }
@@ -425,6 +433,21 @@ const { check, finish } = createChecks()
     check(`${theme.name} capture text, button, input border and focus meet contrast targets`,
       colors.text >= 4.5 && colors.edge >= 3 && colors.outline === 'solid', JSON.stringify(colors))
     await themed.shot('quick-capture-theme-' + theme.id)
+    await clickButton(themed, '#work')
+    if (!await themed.until(`!!document.querySelector('#agents .agent')`)) throw new Error('the picker did not open')
+    const restingBackground = await themed.js(`getComputedStyle(document.querySelector('#agents .agent')).backgroundColor`)
+    check(`${theme.name}: a resting agent has no working badge`, await themed.js(`!document.querySelector('#agents .agent-working')`))
+    await chooseProject(themed, tools)
+    check(`${theme.name}: the working agent has a legible badge and highlighted row`, await themed.js(`(() => {
+      const agent = document.querySelector('#agents .agent')
+      const badge = agent.querySelector('.agent-working')
+      if (!badge) return false
+      const row = getComputedStyle(agent), mark = getComputedStyle(badge), work = getComputedStyle(document.querySelector('#work'))
+      return badge.innerText === '작업 중' && agent.getAttribute('aria-label').includes('작업 중') &&
+        mark.backgroundColor === work.backgroundColor && mark.color === work.color &&
+        row.backgroundColor !== ${JSON.stringify(restingBackground)} && row.boxShadow.includes('inset')
+    })()`))
+    await clickButton(themed, '#back')
     await pressEscape(themed)
     const asksToCancel = await themed.until(`${cancelDialog}.open &&
       document.querySelector('#cancel-question').textContent === '작업을 취소하시겠습니까?' &&
@@ -574,6 +597,14 @@ const { check, finish } = createChecks()
       details.bottom <= bounds.bottom && left.right < bounds.left && bounds.bottom < below.top &&
       Math.abs(bounds.left - below.left) < 1 && Math.abs(left.bottom - below.bottom) < 1
   })()`))
+  check('the working label fits inside the narrow pane and the pane stays highlighted', await overlay.js(`(() => {
+    const pane = document.querySelector('.panes .agent.pane')
+    const badge = pane.querySelector('.agent-working')
+    if (!badge) return false
+    const bounds = pane.getBoundingClientRect(), mark = badge.getBoundingClientRect()
+    return badge.innerText === '작업 중' && pane.dataset.state === 'working' && getComputedStyle(pane).boxShadow.includes('inset') &&
+      mark.left > bounds.left && mark.right < bounds.right && mark.top > bounds.top && mark.bottom < bounds.bottom
+  })()`))
   await overlay.shot('quick-capture-layout')
   fs.unlinkSync(splitFixture)
   await clickButton(overlay, '.view-toggle [data-view="list"]')
@@ -609,6 +640,7 @@ const { check, finish } = createChecks()
   check('back preserves the region and comment', await overlay.js(`
     !document.querySelector('#selection').hidden && document.querySelector('#comment').value === ${JSON.stringify(comment)}
   `))
+  await setClaudeStatus('idle')
   await clickButton(overlay, '#work')
   await overlay.until('!document.querySelector("#picker").hidden')
   await chooseProject(overlay, service)
@@ -706,7 +738,7 @@ const { check, finish } = createChecks()
   check('the next quick work keeps the star and offers the agent last sent to', await second.until(`
     ${projectNames} === ${JSON.stringify(`${toolsName}|${serviceName}`)} &&
     ${projectRow(service)}.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
-    !document.querySelector('#recent').hidden && document.querySelector('#recent-target').textContent.endsWith('codex-1')
+    !document.querySelector('#recent').hidden && document.querySelector('#recent-target .agent-title').textContent.endsWith('codex-1')
   `))
   await second.click(...await second.center(`${projectRow(tools)}.querySelector('.project-star')`))
   check('the star comes off again', await second.until(`
@@ -829,6 +861,7 @@ const { check, finish } = createChecks()
   if (!await sendSecond.until('document.hasFocus() && document.querySelector("#review").hidden')) throw new Error('the next capture did not open')
   await setViewport(sendSecond, 1280, 880, 1.25)
   await selectRegion(sendSecond, [700, 120], [1000, 360])
+  await setClaudeStatus('working')
   await clickButton(sendSecond, '#work')
   await sendSecond.until('!document.querySelector("#picker").hidden')
   check('the recent target wraps its full role clear of Resend', await sendSecond.js(`(() => {
@@ -838,16 +871,20 @@ const { check, finish } = createChecks()
     try {
       const recent = document.querySelector('#recent')
       const title = recent.querySelector('.agent-title')
-      const resend = recent.querySelector('#recent-send').getBoundingClientRect()
+      const resend = recent.querySelector('#recent-send')
+      const badge = recent.querySelector('.agent-working')
       const range = document.createRange()
       range.selectNodeContents(title)
       const lines = [...range.getClientRects()]
       return !recent.hidden && title.textContent === ${JSON.stringify(toolsName + ' · ' + claudeRole + ' · claude-2')} &&
-        lines.length > 1 && lines.every(line => line.right < resend.left && line.bottom < recent.getBoundingClientRect().bottom)
+        badge?.innerText === '작업 중' && resend.getAttribute('aria-label').includes('작업 중') &&
+        badge.getBoundingClientRect().right < resend.getBoundingClientRect().left &&
+        lines.length > 1 && lines.every(line => line.right < resend.getBoundingClientRect().left && line.bottom < recent.getBoundingClientRect().bottom)
     } finally {
       review.style.width = width
     }
   })()`))
+  await setClaudeStatus('idle')
   await chooseProject(sendSecond, service)
   await clickClosing(sendSecond, '.agent')
   check('바로작업 sends both captures to Codex in one message, the marked one first', await waitFor(() => {

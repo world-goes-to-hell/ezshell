@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { DaemonStatusIcon } from './DaemonArt'
 import { ByteDaemonHome } from './ByteDaemonHome'
 import { CatchBugGame } from './CatchBugGame'
@@ -89,6 +89,15 @@ export function ByteDaemonStatus() {
     }
   }, [open, close])
 
+  // The z's float three times when the window comes back, then rest (remounted by key): an endless
+  // animation made the screen redraw at every refresh (docs/fix/2026-11-30-cursor-blink-and-idle-animations.md)
+  const [zzRun, setZzRun] = useState(0)
+  useEffect(() => {
+    const replay = () => setZzRun(run => run + 1)
+    window.addEventListener('focus', replay)
+    return () => window.removeEventListener('focus', replay)
+  }, [])
+
   if (!shown) return null
 
   return (
@@ -103,7 +112,7 @@ export function ByteDaemonStatus() {
         }}>
         <DaemonStatusIcon asleep className="bd-icon-asleep" />
         <DaemonStatusIcon asleep={false} className="bd-icon-awake" />
-        <i className="bd-zz" aria-hidden="true">z</i><i className="bd-zz is-second" aria-hidden="true">z</i>
+        <i key={`zz-${zzRun}`} className="bd-zz" aria-hidden="true">z</i><i key={`zz2-${zzRun}`} className="bd-zz is-second" aria-hidden="true">z</i>
       </button>
       {open && <ByteDaemonPanel onClose={() => close(true)} />}
     </div>

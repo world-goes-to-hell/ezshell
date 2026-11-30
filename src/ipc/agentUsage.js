@@ -35,7 +35,9 @@ function claudeUsageFromStatus(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const context = input.context_window
   const limits = input.rate_limits
-  const contextPercent = percent(context?.used_percentage)
+  // Right after /compact or /clear Claude Code sends the window with no usage until its next API call:
+  // the context is empty then, so 0% (no window at all stays unknown)
+  const contextPercent = percent(context?.used_percentage) ?? (number(context?.context_window_size) ? 0 : null)
   return {
     agent: 'claude',
     model: text(input.model?.display_name) ?? text(input.model?.id),

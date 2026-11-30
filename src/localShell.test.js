@@ -1160,7 +1160,7 @@ printf "run:<%s><%s><%s><%s>\n" "$AGY_CLI_OSC7501" "$AGY_CLI_OSC7501_MESSAGES" "
       expect(status()).toBe('idle')
       shells.reportAgentHook(id, 'claude-1', turn)
       expect(status()).toBe('working')
-      expect(setHookSession).toHaveBeenCalledExactlyOnceWith('claude-1', sessionId)
+      expect(setHookSession).toHaveBeenCalledExactlyOnceWith('claude-1', sessionId, { cleared: false })
       expect(shells.agentOf(id)).toMatchObject({ sessionId, status: 'working' })
 
       vi.setSystemTime(20_100)

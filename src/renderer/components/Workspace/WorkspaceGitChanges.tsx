@@ -31,14 +31,16 @@ interface FileRowProps {
   owner?: WorkspaceFileOwner
 }
 
-/** Who changed a file: the most recent agent's role, and the overlap when another agent changed it too */
-function OwnerChips({ owner }: { owner: WorkspaceFileOwner }) {
+/** A file's agent or overlap badge, with all names in the tooltip */
+function OwnerBadge({ owner }: { owner: WorkspaceFileOwner }) {
   const [first] = owner.agents
   if (!first) return null
+  const overlap = overlaps(owner)
   return (
-    <span className="workspace-git-owners" title={ownersTitle(owner)} data-overlap={overlaps(owner) || undefined} data-uncertain={owner.uncertain || undefined}>
-      <span className="workspace-git-owner" data-kind={first.kind}>{agentChip(first)}{owner.uncertain && '?'}</span>
-      {overlaps(owner) && <span className="workspace-git-overlap">겹침 {owner.agents.length}</span>}
+    <span className="workspace-git-owners" title={ownersTitle(owner)} data-overlap={overlap || undefined} data-uncertain={owner.uncertain || undefined}>
+      {overlap
+        ? <span className="workspace-git-overlap">작업 겹침 {owner.agents.length}</span>
+        : <span className="workspace-git-owner" data-kind={first.kind}>{agentChip(first)}{owner.uncertain && '?'}</span>}
     </span>
   )
 }
@@ -87,7 +89,7 @@ function GitFileRow({ root, file, hash, label, tree, select, owner }: FileRowPro
           {!tree && <span className="workspace-git-mark" data-kind={file.kind} aria-label={FILE_KIND_LABELS[file.kind]}>{FILE_KIND_MARKS[file.kind]}</span>}
           <span className="workspace-git-file-name" dir="auto">{name}</span>
           {folder && <span className="workspace-git-file-folder" dir="auto">{folder}</span>}
-          {owner && <OwnerChips owner={owner} />}
+          {owner && <OwnerBadge owner={owner} />}
           {tree && <LineCounts added={tree.changed.added} removed={tree.changed.removed} />}
           {tree && (
             <span className="workspace-git-mark" data-kind={file.kind} data-staged={tree.changed.staged || undefined}

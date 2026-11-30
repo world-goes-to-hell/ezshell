@@ -53,7 +53,7 @@ export function localAgentAppearance(agent: AgentMessageSession, { compact = fal
   return { status, name, label, description, icons }
 }
 
-/** `trailing`: shown at the right end of the strip, the split tab's "3세션" (2026-11-30 user request) */
+/** `trailing`: the split tab's fixed session count, alongside the scrollable agent chips. */
 export function LocalSessionAgents({ tabId, trailing }: { tabId: string; trailing?: ReactNode }) {
   const agents = useAgentMessagesStore(state => state.snapshot.agents)
   const paneTabs = useAgentMessagesStore(state => state.panes)
@@ -64,30 +64,32 @@ export function LocalSessionAgents({ tabId, trailing }: { tabId: string; trailin
 
   return (
     <div className="local-agent-strip" role="group" aria-label="이 세션의 에이전트">
-      {sessionAgents.map(agent => {
-        const { status, icons } = localAgentAppearance(agent, { compact: true })
-        const tooltip = agentIdentityTooltip(agent, localAgentPaneLocation(tab, agent))
-        return (
-          <button
-            key={agent.id}
-            type="button"
-            className="local-agent-chip"
-            data-agent-id={agent.id}
-            data-agent-kind={agent.kind}
-            data-agent-work={isAgentWorking(agent) ? 'working' : 'idle'}
-            data-status={status}
-            data-messages={messagesUnreachable(agent) ? 'unreachable' : undefined}
-            {...tooltip}
-            aria-label={tooltip.title.replace(/\n/g, ', ')}
-            onClick={() => {
-              const pane = tabHost(tabId).querySelector<HTMLElement>(`[data-local-shell-id="${CSS.escape(agent.shellId)}"]`)
-              focusTabPane(focusTerminal, tabId, pane?.dataset.pane ?? MAIN_PANE)
-            }}
-          >
-            {icons}
-          </button>
-        )
-      })}
+      <div className="local-agent-scroll">
+        {sessionAgents.map(agent => {
+          const { status, icons } = localAgentAppearance(agent, { compact: true })
+          const tooltip = agentIdentityTooltip(agent, localAgentPaneLocation(tab, agent))
+          return (
+            <button
+              key={agent.id}
+              type="button"
+              className="local-agent-chip"
+              data-agent-id={agent.id}
+              data-agent-kind={agent.kind}
+              data-agent-work={isAgentWorking(agent) ? 'working' : 'idle'}
+              data-status={status}
+              data-messages={messagesUnreachable(agent) ? 'unreachable' : undefined}
+              {...tooltip}
+              aria-label={tooltip.title.replace(/\n/g, ', ')}
+              onClick={() => {
+                const pane = tabHost(tabId).querySelector<HTMLElement>(`[data-local-shell-id="${CSS.escape(agent.shellId)}"]`)
+                focusTabPane(focusTerminal, tabId, pane?.dataset.pane ?? MAIN_PANE)
+              }}
+            >
+              {icons}
+            </button>
+          )
+        })}
+      </div>
       {trailing}
     </div>
   )

@@ -20,6 +20,7 @@ import { LocalProjectsTree, buildProjectNodes, type ProjectNode, type WorktreeNo
 import { workTabsByWorktree } from '../../lib/tabGroups'
 import { effectiveSessionColor } from '../../lib/sessionEffectiveColor'
 import type { LocalDevelopmentTask } from '../../types'
+import { useNestedRepositories } from '../../stores/nestedRepositoryStore'
 import { DevelopmentRunChips } from '../Terminal/DevelopmentRunStatus'
 import './LocalTerminalList.css'
 
@@ -88,10 +89,13 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
   const { projects, refresh } = useLocalProjects()
   const nodes = useMemo(() => buildProjectNodes(projects), [projects])
   const worktreePaths = useMemo(() => nodes.flatMap(node => node.worktrees.map(tree => tree.path)), [nodes])
+  // Nested repositories are cards of their own under their work: the deepest folder takes a terminal opened there
+  const nestedGroups = useNestedRepositories(state => state.groups)
+  const nestedPaths = useMemo(() => Object.values(nestedGroups).flatMap(group => group?.repositories.map(repo => repo.path) ?? []), [nestedGroups])
   const assignment = useMemo(() => assignTabs(
     locals.map(([id, terminal]) => ({ id, cwd: terminal.local?.cwd })),
-    worktreePaths
-  ), [locals, worktreePaths])
+    [...worktreePaths, ...nestedPaths]
+  ), [locals, worktreePaths, nestedPaths])
   // Saved SSH sessions linked to each project, kept across restarts (lib/localProjectServers)
   const servers = useProjectServers()
   // The browser, SSH and DB tabs of each project's work, under a worktree like its terminals

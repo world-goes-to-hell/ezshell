@@ -98,6 +98,42 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
     localRows[0] !== '|' && !localRows.join(',').includes('|,|'), JSON.stringify(localRows))
   await pick('좌우 분할')
   check('좌우 분할 opens a second shell of this PC beside the first', await ready(2), JSON.stringify(await js(`${PANES}.map(el => el.className + ' | ' + el.textContent.slice(0, 80))`)))
+
+  const badge = `document.querySelector('.local-agent-strip > .local-terms-panes')`
+  const scrollPosition = await js(`(() => {
+    const badge = ${badge}
+    const strip = badge?.closest('.local-agent-strip')
+    const scroll = strip?.querySelector('.local-agent-scroll')
+    if (!scroll) return null
+    // Give the real chip strip overflow without starting agent CLIs in the shell fixture.
+    const chips = Array.from({ length: 5 }, () => {
+      const chip = document.createElement('span')
+      chip.className = 'local-agent-chip'
+      chip.style.inlineSize = '44px'
+      return chip
+    })
+    const oldWidth = strip.style.inlineSize
+    try {
+      strip.style.inlineSize = '180px'
+      scroll.append(...chips)
+      const firstChipLeft = chips[0].getBoundingClientRect().left
+      const before = badge.getBoundingClientRect()
+      scroll.scrollLeft = scroll.scrollWidth
+      const after = badge.getBoundingClientRect()
+      const hit = document.elementFromPoint(after.left + after.width / 2, after.top + after.height / 2)
+      if (badge.contains(hit)) badge.click()
+      return { scrolled: scroll.scrollLeft > 0 && chips[0].getBoundingClientRect().left < firstChipLeft - 1,
+        left: after.left - before.left, top: after.top - before.top, hit: badge.contains(hit) }
+    } finally {
+      chips.forEach(chip => chip.remove())
+      strip.style.inlineSize = oldWidth
+    }
+  })()`)
+  check('scrolling the chips leaves the session count fixed in both axes', scrollPosition?.scrolled &&
+    Math.abs(scrollPosition.left) < 1 && Math.abs(scrollPosition.top) < 1 && scrollPosition.hit, JSON.stringify(scrollPosition))
+  check('the session count is clickable after scrolling and opens the pane map', await until(`document.querySelectorAll('.pane-map button.pane-map-cell').length === 2`, 4000))
+  await js(`if (${badge}?.getAttribute('aria-expanded') === 'true') ${badge}.click()`)
+
   let r = await rects()
   check('side by side', r[0][0] < r[1][0] && Math.abs(r[0][3] - r[1][3]) < 4, JSON.stringify(r))
   const divider = "document.querySelector('.local-terminal-tab.is-split > .pane-divider-v')"

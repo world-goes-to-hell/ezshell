@@ -110,8 +110,9 @@ async function run() {
       ${row('a.txt')}?.querySelector('.workspace-git-owner')?.textContent === 'claude-1' &&
       ${row('b.txt')}?.querySelector('.workspace-git-owner')?.textContent === 'claude-2'
     `, 15000), await js(`[...document.querySelectorAll('.workspace-uncommitted .workspace-git-file')].map(r => r.dataset.path + ':' + (r.querySelector('.workspace-git-owners')?.textContent ?? '-')).join(' | ')`))
-    check('a file both agents changed shows the overlap with both names', await until(`
-      ${row('shared.txt')}?.querySelector('.workspace-git-overlap')?.textContent === '겹침 2' &&
+    check('a shared file shows only the overlap badge, with both names in its tooltip', await until(`
+      ${row('shared.txt')}?.querySelector('.workspace-git-overlap')?.textContent === '작업 겹침 2' &&
+      !${row('shared.txt')}.querySelector('.workspace-git-owner') &&
       ${row('shared.txt')}.querySelector('.workspace-git-owners').title.includes('claude-1') &&
       ${row('shared.txt')}.querySelector('.workspace-git-owners').title.includes('claude-2')
     `))

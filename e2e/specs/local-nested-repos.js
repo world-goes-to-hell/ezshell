@@ -80,20 +80,33 @@ function fixture() {
       window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
     const preset = `${card}?.querySelector('[data-run-preset="${saved.preset.id}"]')`
     const chip = kind => `${preset}?.querySelector('[data-kind="${kind}"]')`
-    check('plain parent shows common branch and count without a worktree header', await until(
-      `${card}?.querySelector('.nested-repository-summary')?.textContent === 'main3개↓1개'
-        && ${card}?.querySelector('.nested-repository-summary .nested-repository-behind')?.title === '받을 커밋이 있는 저장소 1개'
-        && !${card}?.querySelector('.local-worktree-row')`))
-    check('Git parent keeps its worktree and recognizes its submodule', await until(
-      `[...document.querySelectorAll('.local-project')].some(card => card.dataset.projectFolder === ${JSON.stringify(parent)}
-        && card.querySelector('.local-worktree-row') && card.querySelector('.nested-repository-summary')?.textContent.includes('1개'))`))
+    // 2026-11-30 user request: the nested repositories' branch read as the plain folder's own. A folder that is
+    // not a Git repository shows a red Git mark with its count; each nested repository is its own card below
+    const head = `${card}?.querySelector(':scope > .local-project-head')`
+    check('a plain parent shows a not-a-repository mark with the count, then the repositories to pull', await until(
+      `${head}?.querySelector('.local-project-git.is-not-repo')?.textContent === '하위 3개'
+        && ${head}?.querySelector('.nested-repository-summary')?.textContent === '↓1개'
+        && ${head}?.querySelector('.nested-repository-summary .nested-repository-behind')?.title === '받을 커밋이 있는 저장소 1개'
+        && !${card}?.querySelector(':scope > .local-worktrees > .local-worktree > .local-worktree-row')`))
+    const nestedCard = folder => `[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].find(item => item.dataset.nestedFolder === ${JSON.stringify(folder)})`
+    check('each nested repository is a local work card with its Git mark and branch', await until(
+      `${card}?.querySelectorAll('.local-project.is-nested-work').length === 3
+        && ${nestedCard('services/catalog')}?.querySelector('.local-project-name')?.textContent === 'services/catalog'
+        && ${nestedCard('services/catalog')}?.querySelector('.local-project-git:not(.is-not-repo)')?.textContent === 'feature/catalog'
+        && ${nestedCard('orders')}?.querySelector('.local-project-git')?.textContent === 'main'`),
+      await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => item.textContent).join(' | ')`))
+    const parentHead = `[...document.querySelectorAll('.local-project')].find(card => card.dataset.projectFolder === ${JSON.stringify(parent)})?.querySelector(':scope > .local-project-head')`
+    check('a Git parent shows its Git mark and branch, then its nested repository count', await until(
+      `${parentHead}?.querySelector('.local-project-git:not(.is-not-repo)')?.textContent === 'main'
+        && ${parentHead}?.querySelector('.nested-repository-summary')?.textContent.startsWith('하위 1개')
+        && [...document.querySelectorAll('.local-project')].some(card => card.dataset.projectFolder === ${JSON.stringify(parent)}
+          && card.querySelector('.local-worktree-row') && card.querySelector('.local-project.is-nested-work'))`))
     check('the sidebar shows the project branches without a duplicate repository list', await js(`!document.querySelector('.sidebar .nested-repositories')`))
     // 2026-11-30 user report: "main" twice on a project line, and details cut to "ma…"
     const parentCard = `[...document.querySelectorAll('.local-project')].find(card => card.dataset.projectFolder === ${JSON.stringify(parent)})`
     check('a Git project and its nested repositories on the same branch show that branch once', await until(
-      `${parentCard}?.querySelectorAll('.local-project-head .local-project-branch').length === 1
-        && !${parentCard}?.querySelector('.local-project-head .nested-repository-branch')
-        && ${parentCard}?.querySelector('.local-project-head .local-project-branch')?.textContent === 'main'`))
+      `${parentCard}?.querySelectorAll(':scope > .local-project-head .local-project-branch').length === 1
+        && ${parentCard}?.querySelector(':scope > .local-project-head .local-project-branch')?.textContent === 'main'`))
     const cutDetails = `[...document.querySelectorAll('.local-project-extras')].flatMap(box => {
       const edge = box.getBoundingClientRect()
       return [...box.querySelectorAll('.local-project-branch, .nested-repository-summary > *, .local-project-note')].filter(item => {
@@ -223,8 +236,8 @@ function fixture() {
     await js(`[...${section}.querySelectorAll('.nested-repository-filter button')].find(button =>
       button.textContent === '전체').click()`)
     await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
-    if (!await until(`!!${menuItem('브랜치 바꾸기…')}`)) throw new Error('Missing branch switch item')
-    await js(`${menuItem('브랜치 바꾸기…')}.click()`)
+    if (!await until(`!!${menuItem('브랜치 변경…')}`)) throw new Error('Missing branch switch item')
+    await js(`${menuItem('브랜치 변경…')}.click()`)
     check('the branch dialog shows the current branch and a remote-only branch', await until(
       `${branch('feature/catalog')}?.textContent.includes('현재') && ${branch('topic/next')}?.textContent.includes('원격')`))
     await shot('local-nested-repos-branches')
@@ -233,7 +246,7 @@ function fixture() {
     await enter()
     check('switching branches from Workspace Run refreshes the repository and project summary', await until(
       `!${branchDialog} && ${row('services/catalog')}?.querySelector('.nested-repository-ref')?.textContent.trim() === 'main'
-        && ${card}?.querySelector('.nested-repository-summary .nested-repository-branch')?.textContent === 'main'`)
+        && ${nestedCard('services/catalog')}?.querySelector('.local-project-git')?.textContent === 'main'`)
       && git(catalog, 'branch', '--show-current') === 'main')
 
     await js(`document.querySelector('#workspace-tab-changes').click()`)
@@ -391,6 +404,21 @@ function fixture() {
     }
     if (!await until(`!${remoteDialog}`)) throw new Error('The remote dialog did not close')
 
+    // A nested repository card without a terminal starts folded and opens to its own terminal row; a terminal
+    // opened there is listed under it and the card stays open (catalog, with a terminal from above, is open)
+    check('a nested card with an open terminal shows it, one without starts folded', await until(
+      `!!${nestedCard('services/catalog')}?.querySelector('.local-terms-item') && ${nestedCard('payments')}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === 'false'`))
+    await js(`${nestedCard('payments')}?.querySelector('.local-project-row')?.click()`)
+    if (!await until(`!!${nestedCard('payments')}?.querySelector('.local-worktree-open')`)) throw new Error('The nested card did not open')
+    await js(`${nestedCard('payments')}?.querySelector('.local-worktree-open')?.click()`)
+    check('a terminal opened from a nested repository card is listed under that card, which stays open', await until(
+      `!!${nestedCard('payments')}?.querySelector('.local-terms-item')
+        && ${nestedCard('payments')}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === 'true'
+        && [...${card}.querySelectorAll('.local-terms-item')].filter(item => item.querySelector('.local-terms-name')?.textContent === 'payments').length === 1`, 15000),
+      await js(`[...${card}.querySelectorAll('.local-terms-item')].map(item => item.textContent).join(' | ')`))
+    check('a nested repository Git could not read says so briefly, the reason in its tooltip', await js(
+      `${nestedCard('payments')}?.querySelector('.local-project-note')?.textContent === '확인 필요' && !!${nestedCard('payments')}?.querySelector('.local-project-note')?.title`))
+    await shot('local-nested-repos-nested-card')
     await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
     if (!await until(`!!${menuItem('따로 로컬 작업으로 올리기')}`)) throw new Error('Missing repository promotion')
     await js(`${menuItem('따로 로컬 작업으로 올리기')}.click()`)
