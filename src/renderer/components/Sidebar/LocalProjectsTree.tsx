@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
 import { SiNodedotjs, SiSpringboot, SiVuedotjs } from 'react-icons/si'
 import type { IconType } from 'react-icons'
@@ -15,7 +15,7 @@ import { toast } from '../../stores/toastStore'
 import { menuSections, TerminalContextMenu, type TerminalMenuAction, type TerminalMenuEntry, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import { LocalSessionAgents } from './LocalSessionAgents'
 import { RunPresetAddButton, RunPresetsSection, requestAddRunPreset } from './RunPresetsSection'
-import { NestedRepositoryList, NestedRepositorySummary } from './NestedRepositories'
+import { NestedRepositorySummary } from './NestedRepositories'
 import { useNestedRepositories, useNestedRepositoryProjects } from '../../stores/nestedRepositoryStore'
 import { assignProjectColors, projectColor } from '../../lib/localProjectColors'
 import { useProjectColors } from '../../hooks/useProjectColors'
@@ -96,7 +96,7 @@ interface LocalProjectsTreeProps {
   /** A new local terminal in the worktree, even when one is open there (the row's click goes to that one) */
   onOpenTerminal?: (project: ProjectNode, worktree: WorktreeNode) => void
   onStartDevelopmentTask?: (folder: string, task: LocalDevelopmentTask) => void
-  /** The saved SSH sessions linked to the project ("서버"), drawn above its worktrees */
+  /** The saved SSH sessions linked to the project, drawn above its worktrees */
   renderServers?: (project: ProjectNode) => ReactNode
   /** A sidebar session or a tab dropped on the project (the drag's text/plain) */
   onDropOnProject?: (project: ProjectNode, text: string) => void
@@ -131,7 +131,7 @@ export function LocalProjectsTree({
   const nestedSummaries = useNestedRepositories(state => state.summaries)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null)
-  // The project row's menu: its folder in the file manager
+  // The project row's menu works before its Git and nested repository information is loaded.
   const [folderMenu, setFolderMenu] = useState<{ position: { x: number; y: number }; folder: string; name: string } | null>(null)
   // Card colours: picked per project, the rest shared out by count and order (lib/localProjectColors.ts)
   const colorSettings = useProjectColors()
@@ -152,15 +152,18 @@ export function LocalProjectsTree({
   }
   const folderItem = (folder: string): TerminalMenuItem[] => canOpenFolder
     ? [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openInExplorer(folder) }] : []
-  const colorItem = (project: ProjectNode | undefined): TerminalMenuItem[] => project
-    ? [{ label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget(project) }] : []
   const projectItems = (folder: string): TerminalMenuAction[] => {
     const project = nodes.find(node => node.folder === folder)
-    if (!project?.isFolder || !nestedSummaries[pathKey(folder)]?.count) return menuSections(folderItem(folder), colorItem(project))
+    if (!project) return folderItem(folder)
+    // The project heading represents the registered folder, which may be a linked checkout or subfolder.
+    const folderKey = pathKey(folder)
+    const target = project.worktrees.find(tree => pathKey(tree.path) === folderKey) ?? { path: folder, branch: null, isMain: false }
+    const add: TerminalMenuItem[] = project.isFolder && nestedSummaries[folderKey]?.count
+      ? [{ label: '실행 구성 추가…', icon: RiAddLine, onSelect: () => requestAddRunPreset(folder) }] : []
     return menuSections<TerminalMenuItem>(
-      [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(project, project.worktrees[0]) }],
+      [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(project, target) }],
       folderItem(folder),
-      [{ label: '실행 구성 추가…', icon: RiAddLine, onSelect: () => requestAddRunPreset(folder) }, ...colorItem(project)]
+      [...add, { label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget(project) }]
     )
   }
   const openTasks = async (event: MouseEvent<HTMLElement>, worktree: WorktreeNode) => {
@@ -278,14 +281,17 @@ export function LocalProjectsTree({
                 <Chevron size={14} className="local-project-chevron" />
                 <RiFolder3Line size={14} className="local-project-icon" />
                 <span className="local-project-name">{project.name}</span>
-                {lone?.branch && (
-                  <span className="local-project-branch" title={lone.branch}>
-                    <RiGitBranchLine size={11} aria-hidden="true" />
-                    <span className="local-worktree-branch-name">{lone.branch}</span>
-                  </span>
-                )}
-                <NestedRepositorySummary project={project.folder} />
-                {project.note && <span className="local-project-note">{project.note}</span>}
+                {/* Each detail shows whole or not at all: a cut "ma…" said nothing (2026-11-30 user report) */}
+                <span className="local-project-extras">
+                  {lone?.branch && (
+                    <span className="local-project-branch" title={lone.branch}>
+                      <RiGitBranchLine size={11} aria-hidden="true" />
+                      <span className="local-worktree-branch-name">{lone.branch}</span>
+                    </span>
+                  )}
+                  <NestedRepositorySummary project={project.folder} sameAs={lone?.branch} />
+                  {project.note && <span className="local-project-note">{project.note}</span>}
+                </span>
               </button>
               {plainNested && isProjectOpen && <RunPresetAddButton folder={project.folder} />}
               {onRemoveProject && (
@@ -295,9 +301,9 @@ export function LocalProjectsTree({
                 </button>
               )}
             </div>
-            {isProjectOpen && renderServers?.(project)}
             {isProjectOpen && (
               <ul className="local-worktrees">
+                {renderServers?.(project)}
                 {project.worktrees.map(worktree => {
                   const tabs = tabsOf(worktree.path)
                   const treeKey = worktreeFoldKey(worktree.path)
@@ -315,18 +321,22 @@ export function LocalProjectsTree({
                   const merged = lone === worktree
                   const rowName = merged ? (singleTab && !singleTab.name.startsWith(project.name) ? singleTab.name : '로컬 터미널') : name
                   const shownNames = [name, project.name, worktree.branch && `${project.name} · ${worktree.branch}`]
-                  const presets = <RunPresetsSection folder={worktree.path} projectName={project.name} roots={project.worktrees.map(tree => tree.path)} />
-                  const nested = <NestedRepositoryList root={worktree.path}
-                    onAddPreset={relative => requestAddRunPreset(worktree.path, { relative })} />
+                  const runKey = `r:${pathKey(worktree.path)}`
+                  const presets = <RunPresetsSection folder={worktree.path} projectName={project.name}
+                    roots={project.worktrees.map(tree => tree.path)} standalone={merged}
+                    expanded={!folded.has(runKey)} onToggle={() => onToggleFold(runKey)} />
                   if (plainNested) return (
-                    <li key={treeKey} className="local-worktree is-folder" data-worktree-path={worktree.path}>
-                      {tabs.length > 0 && <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>}
+                    <Fragment key={treeKey}>
+                      {tabs.length > 0 && (
+                        <li className="local-worktree is-folder" data-worktree-path={worktree.path}>
+                          <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>
+                        </li>
+                      )}
                       {presets}
-                      {nested}
-                    </li>
+                    </Fragment>
                   )
-                  return (
-                    <li key={treeKey} className={`local-worktree${tabs.length > 0 ? ' has-tabs' : ''}${isCurrent ? ' is-current' : ''}${merged ? ' is-lone' : ''}`}
+                  const terminal = (
+                    <li className={`local-worktree${tabs.length > 0 ? ' has-tabs' : ''}${isCurrent ? ' is-current' : ''}${merged ? ' is-lone' : ''}`}
                       data-worktree-path={worktree.path} data-local-session-id={singleTab?.id}
                       data-agent-work={worktreeWorking ? 'working' : undefined}>
                       <div className="local-worktree-row" onContextMenu={onStartDevelopmentTask ? event => void openTasks(event, worktree) : undefined}>
@@ -378,10 +388,10 @@ export function LocalProjectsTree({
                       )}
                       {/* The project's run presets as this worktree runs them (docs/plan/2026-11-25-local-project-run.md):
                           the presets are shared, each worktree has its own servers and states */}
-                      {presets}
-                      {nested}
+                      {!merged && presets}
                     </li>
                   )
+                  return <Fragment key={treeKey}>{terminal}{merged && presets}</Fragment>
                 })}
               </ul>
             )}

@@ -50,8 +50,8 @@ describe('run preset rows', () => {
 
   it('heads the list with what runs and offers 모두 실행 or 모두 중지', () => {
     const presets = [preset(), preset({ id: 'p2', inAll: false })]
-    expect(runHead(presets, {})).toEqual({ label: '실행', all: 'start', canStartAll: true })
-    expect(runHead(presets, { p1: state({ status: 'running' }) })).toEqual({ label: '실행 · 1개 실행 중', all: 'stop', canStartAll: false })
+    expect(runHead(presets, {})).toEqual({ active: 0, label: '실행', all: 'start', canStartAll: true })
+    expect(runHead(presets, { p1: state({ status: 'running' }) })).toEqual({ active: 1, label: '실행 · 1개 실행 중', all: 'stop', canStartAll: false })
   })
 
   it('names the kind and the folder', () => {

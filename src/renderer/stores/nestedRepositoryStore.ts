@@ -26,6 +26,7 @@ interface Summary {
 
 interface State {
   groups: Record<string, Group | undefined>
+  listViews: Record<string, { expanded: boolean; showAll: boolean } | undefined>
   summaries: Record<string, Summary | undefined>
   progress: Record<string, Record<string, NestedRepositoryPullResult> | undefined>
   lastPulled: Record<string, number | undefined>
@@ -34,7 +35,7 @@ interface State {
 }
 
 export const useNestedRepositories = create<State>(() => ({
-  groups: {}, summaries: {}, progress: {}, lastPulled: {}, trusted: {}, autoFetchEnabled: true
+  groups: {}, listViews: {}, summaries: {}, progress: {}, lastPulled: {}, trusted: {}, autoFetchEnabled: true
 }))
 let sequence = 0
 const revisions = new Map<string, number>()
@@ -158,6 +159,7 @@ export function useNestedRepositoryProjects(projects: Project[]) {
     useNestedRepositories.setState(state => ({
       summaries: Object.fromEntries(Object.entries(state.summaries).filter(([id]) => active.has(id))),
       groups: Object.fromEntries(Object.entries(state.groups).filter(([id]) => roots.has(id))),
+      listViews: Object.fromEntries(Object.entries(state.listViews).filter(([id]) => roots.has(id))),
       progress: Object.fromEntries(Object.entries(state.progress).filter(([id]) => roots.has(id))),
       trusted: Object.fromEntries(Object.entries(state.trusted).filter(([id]) => active.has(id)))
     }))

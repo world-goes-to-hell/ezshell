@@ -70,16 +70,21 @@ fs.writeFileSync(path.join(folder, 'service.cjs'), 'console.log(process.argv[2] 
     })()`, 15000))
     check('the head offers stopping the bundle', await until(`${go}.textContent.trim() === '주문 개발 중지'`))
     await js(`document.querySelector('.sidebar').style.setProperty('--sidebar-width', '180px')`)
-    check('a narrow sidebar keeps the running title and bundle controls in view', await until(`(() => {
-      const head = document.querySelector('.run-presets-head')
-      const title = head.firstElementChild
+    check('a narrow sidebar keeps the run section title, fold arrow and bundle controls in view', await until(`(() => {
+      const head = document.querySelector('.run-presets .local-section-row')
+      const title = head.querySelector('.local-worktree-name')
       const bounds = head.getBoundingClientRect()
-      return head.clientWidth < 160 && title.textContent === '실행 · 2개 실행 중' &&
-        title.scrollWidth <= title.clientWidth && [...head.querySelectorAll('button')].every(button => {
-          const rect = button.getBoundingClientRect()
+      return head.clientWidth < 180 && title.textContent === '실행 구성' && title.scrollWidth <= title.clientWidth
+        && [...head.querySelectorAll('button, .local-section-chevron')].every(element => {
+          const rect = element.getBoundingClientRect()
           return rect.width > 0 && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && rect.bottom <= bounds.bottom + 1
         })
     })()`))
+    const runToggle = `document.querySelector('.run-presets .local-section-toggle')`
+    await js(`${runToggle}.click()`)
+    check('the folded section shows both active bundle presets', await until(
+      `${runToggle}.querySelector('.local-worktree-tag')?.textContent === '2개 실행 중' && !${go}`))
+    await js(`${runToggle}.click()`)
     await js(`document.querySelector('.sidebar').style.removeProperty('--sidebar-width')`)
     await shot('local-run-bundle-running')
     await js(`${go}.click()`)

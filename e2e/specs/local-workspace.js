@@ -240,5 +240,28 @@ const { check, finish } = createChecks()
   check('the project files are still on disk', fs.existsSync(path.join(repo, 'README.md')) && fs.existsSync(path.join(feature, 'README.md')))
   check('the open local terminals stay', await js(`document.querySelectorAll('.terminal-tab').length === ${tabsBefore}`), `${tabsBefore} → ${await js(`document.querySelectorAll('.terminal-tab').length`)}`)
 
+  // Both project headings offer a new terminal, including a plain folder with no nested repositories.
+  await registerProjects(feature, otherProject)
+  const featureCard = projectCard(feature)
+  if (!await until(`!!${featureCard}?.querySelector('.local-worktree-tag') && !!${secondCard}?.querySelector('.local-project-row')`, 15000)) {
+    throw new Error('The linked checkout and plain folder did not load')
+  }
+  const plainRow = `${secondCard}.querySelector('.local-project-row')`
+  if (await js(`${plainRow}.getAttribute('aria-expanded') === 'true'`)) await js(`${plainRow}.click()`)
+  const firstAction = q('.terminal-menu [role="menuitem"]')
+  const launchFromProject = async folder => {
+    const count = `window.electronAPI.localShellList().then(shells => shells.filter(shell => shell.cwd?.toLowerCase() === ${JSON.stringify(folder.toLowerCase())}).length)`
+    const before = await js(count)
+    await js(`${projectCard(folder)}.querySelector('.local-project-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    if (!await until(`${firstAction}?.textContent.trim() === '터미널 실행'`, 5000)) {
+      const menu = await js(`${q('.terminal-menu')}?.textContent`)
+      throw new Error(`Missing first action for ${folder}: ${menu}`)
+    }
+    await driver.pick('터미널 실행')
+    return until(`${count}.then(count => count === ${before + 1})`, 10000)
+  }
+  check('a collapsed plain project offers a new terminal in its folder', await launchFromProject(otherProject))
+  check('a Git project opens a new terminal in its registered linked checkout, even with a terminal already there', await launchFromProject(feature))
+
   finish()
 })().catch((error) => { console.error(error); process.exit(1) })

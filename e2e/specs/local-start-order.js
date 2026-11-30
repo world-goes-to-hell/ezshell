@@ -117,6 +117,13 @@ fs.writeFileSync(path.join(folder, 'service.cjs'), `
       const snapshot = await ${list}
       return !snapshot.batch && snapshot.states['${Gateway}'].status === 'running'
     })()`))
+    const runToggle = `document.querySelector('.run-presets .local-section-toggle')`
+    await js(`${runToggle}.click()`)
+    check('folding run presets keeps the active count and hides the controls', await until(
+      `${runToggle}.getAttribute('aria-expanded') === 'false' && ${runToggle}.textContent.includes('개 실행 중')
+        && !document.querySelector('.run-presets-list') && !document.querySelector('.run-presets-head-actions')
+        && JSON.parse(localStorage.getItem('ezshell.localTreeFolded') ?? '[]').some(key => key.startsWith('r:'))`))
+    await js(`${runToggle}.click()`)
     await js(`${button('.run-presets-head button', '모두 중지')}.click()`)
     check('stop all stops each stage’s running services', await until(`(async () => {
       const snapshot = await ${list}

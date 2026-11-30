@@ -1,7 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { connect, createChecks, unlock } = require('../support/driver')
+const { connect, createChecks, unlock, sleep } = require('../support/driver')
 
 const { check, finish } = createChecks()
 const profile = process.env.E2E_PROFILE
@@ -67,7 +67,7 @@ function fixture() {
   const driver = await connect()
   const { js, until, shot, type, enter } = driver
   const card = `document.querySelector('.local-project[data-project-folder=' + CSS.escape(${JSON.stringify(project)}) + ']')`
-  const section = `${card}?.querySelector('.nested-repositories')`
+  const section = `document.querySelector('.workspace-panel .nested-repositories[data-nested-root=' + CSS.escape(${JSON.stringify(project)}) + ']')`
   const row = name => `${section}?.querySelector('[data-nested-repo="${name}"]')`
   const menuItem = label => `[...document.querySelectorAll('.terminal-menu [role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`
   try {
@@ -86,7 +86,38 @@ function fixture() {
         && !${card}?.querySelector('.local-worktree-row')`))
     check('Git parent keeps its worktree and recognizes its submodule', await until(
       `[...document.querySelectorAll('.local-project')].some(card => card.dataset.projectFolder === ${JSON.stringify(parent)}
-        && card.querySelector('.local-worktree-row') && card.querySelector('.nested-repositories-toggle')?.textContent.includes('1개'))`))
+        && card.querySelector('.local-worktree-row') && card.querySelector('.nested-repository-summary')?.textContent.includes('1개'))`))
+    check('the sidebar shows the project branches without a duplicate repository list', await js(`!document.querySelector('.sidebar .nested-repositories')`))
+    // 2026-11-30 user report: "main" twice on a project line, and details cut to "ma…"
+    const parentCard = `[...document.querySelectorAll('.local-project')].find(card => card.dataset.projectFolder === ${JSON.stringify(parent)})`
+    check('a Git project and its nested repositories on the same branch show that branch once', await until(
+      `${parentCard}?.querySelectorAll('.local-project-head .local-project-branch').length === 1
+        && !${parentCard}?.querySelector('.local-project-head .nested-repository-branch')
+        && ${parentCard}?.querySelector('.local-project-head .local-project-branch')?.textContent === 'main'`))
+    const cutDetails = `[...document.querySelectorAll('.local-project-extras')].flatMap(box => {
+      const edge = box.getBoundingClientRect()
+      return [...box.querySelectorAll('.local-project-branch, .nested-repository-summary > *, .local-project-note')].filter(item => {
+        const rect = item.getBoundingClientRect()
+        const onLine = rect.top < edge.bottom - 1
+        return onLine && (rect.right > edge.right + 0.5 || rect.width < item.scrollWidth - 0.5)
+      }).map(item => item.textContent)
+    })`
+    const sidebar = `document.querySelector('.sidebar')`
+    // The sidebar is as wide as --sidebar-width (280px); narrower stands for a longer project name
+    for (const narrow of [260, 200, 160]) {
+      await js(`${sidebar}?.style.setProperty('--sidebar-width', '${narrow}px')`)
+      await sleep(150)
+      check(`at ${narrow}px no project detail is cut`, (await js(`JSON.stringify(${cutDetails})`)) === '[]', await js(`JSON.stringify(${cutDetails})`))
+    }
+    // The narrowing took effect: some detail went to the clipped line and the name was not squeezed for it
+    check('at 160px a detail that does not fit is left out whole', await js(`(() => {
+      const box = ${card}?.querySelector('.local-project-extras')
+      const edge = box?.getBoundingClientRect()
+      const items = box ? [...box.querySelectorAll('.nested-repository-summary > *')] : []
+      return items.some(item => item.getBoundingClientRect().top >= edge.bottom - 1)
+    })()`), await js(`${card}?.querySelector('.local-project-head')?.getBoundingClientRect().width`))
+    await driver.shot('local-nested-repos-narrow-head')
+    await js(`${sidebar}?.style.removeProperty('--sidebar-width')`)
     check('the preset name and actions have their own line above the folder and Git details', await until(
       `(() => {
         const line = ${preset}?.querySelector('.run-preset-main')
@@ -102,6 +133,13 @@ function fixture() {
           && branch.title === 'feature/catalog' && incoming.textContent === '↓1'
           && incoming.getBoundingClientRect().right <= ${preset}.getBoundingClientRect().right
       })()`))
+    await js(`${card}.querySelector('.local-project-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    if (!await until(`!!${menuItem('터미널 실행')}`)) throw new Error('Missing project terminal action')
+    await js(`${menuItem('터미널 실행')}.click()`)
+    if (!await until(`!!document.querySelector('.workspace-indicator')`)) throw new Error('Missing workspace panel indicator')
+    await js(`document.querySelector('.workspace-indicator').click()`)
+    await js(`document.querySelector('#workspace-tab-changes').click()`)
+    if (!await until(`!!${section}`)) throw new Error('Missing nested repositories in Workspace Changes')
     await js(`${section}.querySelector('.nested-repositories-toggle').click()`)
     const trustSwitch = `${section}?.querySelector('[role="switch"]')`
     const remoteCheck = `[...${section}.querySelectorAll('button')].find(button => button.textContent.trim() === '원격 확인')`
@@ -184,6 +222,8 @@ function fixture() {
         item.dataset.localSessionId === tab.dataset.tabId && item.querySelector('.local-terms-name')?.textContent === ${JSON.stringify(name)})
     })()`
     check('a nested repository row names its terminal for the repository folder in the tab and sidebar', await until(hasShell('catalog · main')))
+    check('the same project keeps repository management expanded after the new terminal’s Git view loads', await until(
+      `!!document.querySelector('.workspace-panel .workspace-uncommitted') && !!${row('orders')}`))
     await js(`${row('orders')}.querySelector('.nested-repository-more').click()`)
     if (!await until(`!!${menuItem('로컬 터미널 열기')}`)) throw new Error('Missing repository terminal item')
     await js(`${menuItem('로컬 터미널 열기')}.click()`)

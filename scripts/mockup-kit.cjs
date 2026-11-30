@@ -181,7 +181,11 @@ async function main() {
       const saved = await js(`window.electronAPI.runPresetsSave(${JSON.stringify(folder)}, ${JSON.stringify({ name: preset.name, kind: 'custom', command: preset.command, relative: '.', notify: false })})`)
       if (saved?.preset) presetIds.push([saved.preset.id, preset.start])
     }
-    await js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([folder, second]))});
+    const serverKey = process.platform === 'win32' ? folder.replace(/\\/g, '/').toLowerCase() : folder
+    const linkedServers = { [serverKey]: ['s-dev', 's-web1', 's-web2', 's-db'] }
+    await js(`localStorage.setItem('ezshell.localProjectServers', ${JSON.stringify(JSON.stringify(linkedServers))});
+      window.dispatchEvent(new Event('ezshell:local-project-servers-changed'));
+      localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([folder, second]))});
       window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
     await openLocalAgent(driver, 'claude', folder)
     await until(`document.body.textContent.includes('fixture ready')`, 30000)

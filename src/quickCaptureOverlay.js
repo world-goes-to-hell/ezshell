@@ -156,7 +156,6 @@ const page = `<!doctype html>
   #recent[hidden] { display: none; }
   .recent-label { flex: none; color: var(--capture-muted); }
   #recent-target { flex: 1; min-width: 0; }
-  #recent-target .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #recent-send { flex: none; min-width: 0; font-weight: 600; border-color: var(--capture-accent); background: var(--capture-accent); color: var(--capture-on-accent); }
   .picker-cols { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 10px; align-items: start; }
   @container (max-width: 460px) { .picker-cols { grid-template-columns: minmax(0, 1fr); } }
@@ -206,13 +205,18 @@ const page = `<!doctype html>
   .terminal-head { display: flex; align-items: center; gap: 6px; min-width: 0; margin-bottom: 4px; font-size: 12px; font-weight: 600; }
   .terminal-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .terminal-head .badge { font-weight: 400; }
-  .panes { position: relative; height: 112px; border: 1px solid var(--capture-border); border-radius: var(--capture-radius);
+  .terminal-map { overflow-x: auto; }
+  .panes { display: grid; min-width: min-content; border: 1px solid var(--capture-border); border-radius: var(--capture-radius);
     background: color-mix(in srgb, var(--capture-text) 6%, var(--capture-background)); }
-  #picker .pane, .pane-empty { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: stretch;
-    gap: 3px; min-width: 0; padding: 5px 7px; overflow: hidden; }
+  #picker .pane, .pane-empty { display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+    gap: 3px; min-width: 64px; margin: 2px; padding: 5px 7px; overflow-wrap: anywhere; }
   .pane .agent-info { flex: none; }
-  .pane .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #picker .pane .agent-send { position: absolute; right: 6px; bottom: 3px; font-size: 12px; }
+  .pane .agent-head { align-items: flex-start; }
+  .pane .agent-icon[data-kind] { margin-top: 1px; }
+  .pane .agent-details { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; margin-top: 3px; padding-left: 21px; }
+  .pane .agent-place { max-width: min(100%, 96px); }
+  .pane .agent-send { margin-left: auto; font-size: 12px; }
+  #picker .pane:focus-visible { outline-offset: -2px; }
   .pane-empty { align-items: center; color: var(--capture-muted); font-size: 12px;
     border: 1px dashed color-mix(in srgb, var(--capture-border) 60%, var(--capture-surface)); border-radius: var(--capture-radius); }
   .terminal-rest { display: grid; gap: 5px; }
@@ -731,17 +735,18 @@ const page = `<!doctype html>
         title.className = 'agent-title'
         title.textContent = label
         head.append(logo, title)
+        const details = pane ? document.createElement('span') : head
         // Where it works, only when that is not the project folder (a subfolder or another worktree)
         if (agent.place) {
           const place = badge(agent.place, 'agent-place')
           place.title = agent.cwd
-          head.append(place)
+          details.append(place)
         }
         const state = agentStates[agent.status]
         if (state) {
           const mark = agentIcon(agent.status, state)
           mark.dataset.state = agent.status
-          head.append(mark)
+          details.append(mark)
           button.setAttribute('aria-label', who + ' · ' + state + '에 전송')
         }
         button.title = agent.cwd
@@ -749,16 +754,26 @@ const page = `<!doctype html>
         const send = document.createElement('span')
         send.className = 'agent-send'
         send.textContent = '전송'
-        button.append(info, send)
+        button.append(info)
+        if (pane) {
+          details.className = 'agent-details'
+          details.append(send)
+          info.append(details)
+        } else button.append(send)
         button.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
         if (agent.id === selectedAgent) button.dataset.retry = ''
         return button
     }
-    const placeIn = (cell, pane) => {
-      cell.style.left = 'calc(' + pane.x * 100 + '% + 2px)'
-      cell.style.top = 'calc(' + pane.y * 100 + '% + 2px)'
-      cell.style.width = 'calc(' + pane.w * 100 + '% - 4px)'
-      cell.style.height = 'calc(' + pane.h * 100 + '% - 4px)'
+    // The pane edges become grid lines. The same panes share a row or column as in the terminal;
+    // rows can grow to fit their text, and a crowded map can scroll without clipping a pane.
+    function paneTracks(panes, start, size) {
+      const edge = value => Math.min(10000, Math.round(value * 10000))
+      const ranges = panes.map(pane => [edge(pane[start]), edge(pane[start] + pane[size])])
+      const lines = [...new Set([0, 10000, ...ranges.flat()])].sort((a, b) => a - b)
+      return {
+        fractions: lines.slice(1).map((line, index) => (line - lines[index]) / 10000),
+        spans: ranges.map(([from, to]) => from < to ? (lines.indexOf(from) + 1) + ' / ' + (lines.indexOf(to) + 1) : null)
+      }
     }
     // Each terminal tab holding the project's agents, drawn as its panes; agents in no tab of the window come after
     function layoutBlocks(chosen, selectedAgent) {
@@ -774,9 +789,16 @@ const page = `<!doctype html>
         name.className = 'terminal-name'
         name.textContent = tab.title || '터미널'
         head.append(name, badge('칸 ' + tab.panes.length))
+        const map = document.createElement('div')
+        map.className = 'terminal-map'
         const box = document.createElement('div')
         box.className = 'panes'
-        for (const pane of tab.panes) {
+        const columns = paneTracks(tab.panes, 'x', 'w')
+        const rows = paneTracks(tab.panes, 'y', 'h')
+        box.style.gridTemplateColumns = columns.fractions.map(fraction => 'minmax(min-content, ' + fraction + 'fr)').join(' ')
+        box.style.gridTemplateRows = rows.fractions.map(fraction => 'minmax(' + fraction * 110 + 'px, auto)').join(' ')
+        tab.panes.forEach((pane, index) => {
+          if (!columns.spans[index] || !rows.spans[index]) return
           const agent = pane.agentId ? byId.get(pane.agentId) : null
           let cell
           if (agent) {
@@ -787,10 +809,12 @@ const page = `<!doctype html>
             cell.className = 'pane-empty'
             cell.textContent = pane.elsewhere ? '다른 프로젝트' : '셸'
           }
-          placeIn(cell, pane)
+          cell.style.gridColumn = columns.spans[index]
+          cell.style.gridRow = rows.spans[index]
           box.append(cell)
-        }
-        block.append(head, box)
+        })
+        map.append(box)
+        block.append(head, map)
         return block
       })
       const rest = chosen.agents.filter(agent => !shown.has(agent.id))

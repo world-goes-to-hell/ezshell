@@ -96,6 +96,14 @@ const SESSION = 'e2e-project-server'
   check('after a reload the server is still under the project', await until(`${serverRows}.length === 1 && ${serverRows}[0].textContent.includes('프로젝트 서버')`, 15000))
   check('nothing connected by itself', (await js(`${tabs}.filter(t => t.textContent.includes('프로젝트 서버')).length`)) === 0)
 
+  const sshToggle = `document.querySelector('.local-servers .local-section-toggle')`
+  await js(`${sshToggle}.click()`)
+  check('folding SSH servers hides only the linked list and remembers the fold', await until(
+    `${sshToggle}.getAttribute('aria-expanded') === 'false' && ${serverRows}.length === 0
+      && !!document.querySelector('.local-worktree-row')
+      && JSON.parse(localStorage.getItem('ezshell.localTreeFolded') ?? '[]').some(key => key.startsWith('s:'))`))
+  await js(`${sshToggle}.click()`)
+  check('reopening SSH servers brings back the linked session', await until(`${serverRows}.length === 1`))
   await js(`${serverRows}[0].querySelector('.local-server-unlink').click()`)
   check('the X takes it out of the project', await until(`${serverRows}.length === 0`, 3000))
 

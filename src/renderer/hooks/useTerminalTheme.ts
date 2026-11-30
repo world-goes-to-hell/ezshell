@@ -7,14 +7,13 @@ import { useThemeStore } from '../stores/themeStore'
  * Call this in components that create Terminal instances.
  */
 export function useTerminalTheme(terminalInstance: Terminal | null) {
-  const getTerminalTheme = useThemeStore(state => state.getTerminalTheme)
+  const getTerminalOptions = useThemeStore(state => state.getTerminalOptions)
 
   const applyTheme = useCallback(() => {
     if (!terminalInstance) return
 
-    const theme = getTerminalTheme()
-    terminalInstance.options.theme = theme
-  }, [terminalInstance, getTerminalTheme])
+    terminalInstance.options = getTerminalOptions()
+  }, [terminalInstance, getTerminalOptions])
 
   useEffect(() => {
     // Apply initial theme

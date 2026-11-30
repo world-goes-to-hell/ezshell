@@ -24,6 +24,7 @@ interface ThemeState {
   setChatTheme: (themeId: string) => void
   getCurrentTheme: () => ThemeDefinition
   getTerminalTheme: () => TerminalColors
+  getTerminalOptions: () => { theme: TerminalColors; minimumContrastRatio: number }
   initializeTheme: () => void
   saveCustomTheme: (theme: ThemeDefinition) => void
   deleteCustomTheme: (id: string) => void
@@ -162,6 +163,12 @@ export const useThemeStore = create<ThemeState>()(
       getTerminalTheme: () => {
         const theme = get().getCurrentTheme()
         return theme.terminal
+      },
+
+      getTerminalOptions: () => {
+        const theme = get().getCurrentTheme()
+        // ANSI progress output can pair Kakao's dark yellow text with a dark cyan background.
+        return { theme: theme.terminal, minimumContrastRatio: theme.id === 'kakao-mode' ? 4.5 : 1 }
       },
 
       initializeTheme: () => {

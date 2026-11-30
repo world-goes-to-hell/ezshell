@@ -8,8 +8,13 @@
   /* One column as wide as the card: the rows shrink (name, chips cut) instead of pushing their buttons out */
   grid-template-columns: minmax(0, 1fr);
   gap: 3px;
-  margin: 2px 6px 6px 22px;
+  margin: 0;
 }
+
+.local-worktree > .run-presets { margin: 2px 5px 5px 10px; }
+.run-presets > .run-presets-placeholder { margin: 4px; }
+.run-presets-content { display: grid; gap: 3px; }
+.run-presets-stage { color: var(--text-secondary); font-size: 11px; }
 
 /* A worktree without presets: a small add button on its row, shown while the row is in use (as its close) */
 .run-presets-row-add {
@@ -438,8 +443,6 @@ button.run-preset-pill:focus-visible { outline: 2px solid var(--accent); outline
 }
 .run-preset-form .run-preset-folder-browse:hover { background: var(--bg-hover); }
 .run-preset-form .run-preset-command { padding: 8px 10px; font-size: 12px; }
-
-.run-presets { margin-left: 14px; margin-right: 2px; }
 
 .run-send-dialog .modal-actions .modal-btn { min-width: 0; padding: 6px 10px; font-size: 12px; }
 .run-send-agent .agent-identity-badge { flex: 1; min-width: 0; max-width: none; }

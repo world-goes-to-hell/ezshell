@@ -286,6 +286,47 @@
   flex: none;
 }
 
+/*
+ * The details after the name (branch, nested repositories, note): each one shows whole or not at all, a cut
+ * "ma…" said nothing (2026-11-30 user report). The name keeps its width first (the details start from 0);
+ * a detail that does not fit wraps to a second line, which the fixed height clips. The empty first item lets
+ * even the first detail wrap away instead of being cut.
+ */
+.local-project-extras {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+  height: 18px;
+  overflow: hidden;
+}
+
+.local-project-extras::before {
+  content: '';
+  flex: none;
+  width: 0;
+  height: 18px;
+  margin-right: -6px;
+}
+
+.local-project-extras > *,
+.local-project-extras .nested-repository-summary > * {
+  flex: none;
+  max-width: none;
+}
+
+.local-project-extras .nested-repository-summary {
+  display: contents;
+}
+
+.local-project-extras .local-worktree-branch-name,
+.local-project-extras .nested-repository-branch > span {
+  overflow: visible;
+  text-overflow: clip;
+}
+
 .local-project-note {
   flex: 0 1 auto;
   max-width: 40%;
@@ -328,13 +369,34 @@
   background: var(--bg-modifier-selected);
 }
 
-.local-worktree-row {
+.local-worktree-row,
+.local-section-row {
   display: flex;
   align-items: center;
   padding: 2px;
 }
 
-.local-worktree-open {
+.local-section-row {
+  position: relative;
+  flex-wrap: wrap;
+  padding-inline-end: 30px;
+}
+
+.local-section-row .local-section-toggle {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
+
+.local-section-toggle .local-worktree-label { flex-wrap: wrap; }
+
+.local-section-chevron {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 2px;
+}
+
+.local-worktree-open,
+.local-section-toggle {
   display: grid;
   flex: 1;
   grid-template-columns: 14px minmax(0, 1fr);
@@ -354,7 +416,9 @@
 }
 
 .local-worktree-open:hover,
-.local-worktree-open:focus-visible {
+.local-worktree-open:focus-visible,
+.local-section-toggle:hover,
+.local-section-toggle:focus-visible {
   background: var(--bg-modifier-hover);
 }
 
@@ -417,7 +481,8 @@
   white-space: nowrap;
 }
 
-.local-worktree-fold {
+.local-worktree-fold,
+.local-section-chevron {
   display: flex;
   flex: none;
   align-items: center;
@@ -434,7 +499,9 @@
 }
 
 .local-worktree-fold:hover,
-.local-worktree-fold:focus-visible {
+.local-worktree-fold:focus-visible,
+.local-section-toggle:hover .local-section-chevron,
+.local-section-toggle:focus-visible .local-section-chevron {
   background: var(--bg-modifier-hover);
   color: var(--text-primary);
 }
@@ -694,23 +761,11 @@
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-.local-servers {
-  margin: 0 0 5px;
-  padding: 5px 5px 0 10px;
-}
-
-.local-servers-title {
-  padding: 2px 4px;
-  color: var(--text-muted);
-  font-size: 11px;
-}
-
 .local-servers-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
-  padding: 0;
   list-style: none;
 }
 

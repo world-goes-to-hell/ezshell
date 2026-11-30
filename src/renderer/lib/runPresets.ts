@@ -77,6 +77,7 @@ export function agentActionNote(action: RunAction | undefined, now: number): str
 export function runHead(presets: readonly RunPreset[], states: Readonly<Record<string, RunState>>) {
   const active = presets.filter(preset => isRunActive(states[preset.id] ?? IDLE_STATE)).length
   return {
+    active,
     label: active ? `실행 · ${active}개 실행 중` : '실행',
     all: active ? 'stop' as const : 'start' as const,
     // 모두 실행 starts only the presets in it

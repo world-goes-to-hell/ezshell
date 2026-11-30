@@ -52,6 +52,10 @@ const capture = require('../../out/main/src/quickCapture.js')
 const createQuickCapture = capture.createQuickCapture
 capture.createQuickCapture = options => createQuickCapture({
   ...options,
+  async paneMap() {
+    const fixture = path.join(profile, 'capture-pane-map.json')
+    return fs.existsSync(fixture) ? JSON.parse(fs.readFileSync(fixture, 'utf8')) : options.paneMap()
+  },
   async repoFolders(cwd) {
     const hold = path.join(profile, 'capture-projects-hold')
     if (fs.existsSync(hold)) {

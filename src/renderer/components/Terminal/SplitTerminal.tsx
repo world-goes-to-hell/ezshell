@@ -190,12 +190,12 @@ export function SplitTerminal({ sessionId, pane, delay = 0 }: SplitTerminalProps
         if (disposed || !terminalRef.current) return
 
         // Get theme from store
-        const terminalTheme = useThemeStore.getState().getTerminalTheme()
+        const terminalOptions = useThemeStore.getState().getTerminalOptions()
 
         // Create terminal with dynamic theme and font settings
         const { fontSize, fontFamily } = useTerminalStore.getState()
         term = new Terminal({
-          theme: terminalTheme,
+          ...terminalOptions,
           fontSize: fontSize,
           fontFamily: `"${fontFamily}", Consolas, "D2Coding", monospace`,
           cursorBlink: true,
@@ -314,8 +314,7 @@ export function SplitTerminal({ sessionId, pane, delay = 0 }: SplitTerminalProps
         // Listen for theme changes
         const handleThemeChange = () => {
           if (term && !disposed) {
-            const newTheme = useThemeStore.getState().getTerminalTheme()
-            term.options.theme = newTheme
+            term.options = useThemeStore.getState().getTerminalOptions()
           }
         }
         window.addEventListener('theme-changed', handleThemeChange)

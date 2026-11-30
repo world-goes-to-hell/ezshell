@@ -343,6 +343,14 @@ const { check, finish } = createChecks()
   const claudeRole = '리뷰어' + 'W'.repeat(17)
   const assigned = await main.js(`window.electronAPI.agentMessageSetRole('claude-2', ${JSON.stringify(claudeRole)})`)
   if (!assigned?.success) throw new Error('Could not assign the test role: ' + assigned?.error)
+  const claudeShell = await main.js(`window.electronAPI.agentMessagesSnapshot().then(({ agents }) => agents.find(agent => agent.id === 'claude-2')?.shellId)`)
+  if (!claudeShell) throw new Error('Could not find the shell for the layout fixture')
+  const splitFixture = file('capture-pane-map.json')
+  fs.writeFileSync(splitFixture, JSON.stringify([{ title: 'tools', panes: [
+    { shellId: 'local:999991', x: 0, y: 0, w: 0.7, h: 1 },
+    { shellId: claudeShell, x: 0.7, y: 0, w: 0.3, h: 0.35 },
+    { shellId: 'local:999992', x: 0.7, y: 0.35, w: 0.3, h: 0.65 }
+  ] }]))
 
   const holdProjects = file('capture-projects-hold')
   const loading = await openCapture('')
@@ -528,7 +536,22 @@ const { check, finish } = createChecks()
     !document.querySelector('.terminal-rest')
   `) && await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').view === 'layout'),
     await overlay.js(`document.querySelector('#agents').innerText`))
+  check('the role is fully visible in a short narrow pane and the surrounding panes keep their places', await overlay.js(`(() => {
+    const pane = document.querySelector('.panes .agent')
+    const title = pane.querySelector('.agent-title')
+    const details = pane.querySelector('.agent-details').getBoundingClientRect()
+    const [left, below] = [...pane.parentElement.querySelectorAll('.pane-empty')].map(cell => cell.getBoundingClientRect())
+    const range = document.createRange()
+    range.selectNodeContents(title)
+    const lines = [...range.getClientRects()]
+    const bounds = pane.getBoundingClientRect()
+    return title.textContent === ${JSON.stringify(claudeRole + ' · claude-2')} && lines.length > 1 &&
+      lines.every(line => line.left >= bounds.left && line.right <= bounds.right + 1 && line.top >= bounds.top && line.bottom <= details.top + 1) &&
+      details.bottom <= bounds.bottom && left.right < bounds.left && bounds.bottom < below.top &&
+      Math.abs(bounds.left - below.left) < 1 && Math.abs(left.bottom - below.bottom) < 1
+  })()`))
   await overlay.shot('quick-capture-layout')
+  fs.unlinkSync(splitFixture)
   await clickButton(overlay, '.view-toggle [data-view="list"]')
   await overlay.until(`document.querySelector('#agents').dataset.view === 'list'`)
   await waitFor(() => JSON.parse(read('quick-capture-targets.json') || '{}').view === 'list')
@@ -789,6 +812,23 @@ const { check, finish } = createChecks()
   await selectRegion(sendSecond, [700, 120], [1000, 360])
   await clickButton(sendSecond, '#work')
   await sendSecond.until('!document.querySelector("#picker").hidden')
+  check('the recent target wraps its full role clear of Resend', await sendSecond.js(`(() => {
+    const review = document.querySelector('#review')
+    const width = review.style.width
+    review.style.width = '272px'
+    try {
+      const recent = document.querySelector('#recent')
+      const title = recent.querySelector('.agent-title')
+      const resend = recent.querySelector('#recent-send').getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(title)
+      const lines = [...range.getClientRects()]
+      return !recent.hidden && title.textContent === ${JSON.stringify(toolsName + ' · ' + claudeRole + ' · claude-2')} &&
+        lines.length > 1 && lines.every(line => line.right < resend.left && line.bottom < recent.getBoundingClientRect().bottom)
+    } finally {
+      review.style.width = width
+    }
+  })()`))
   await chooseProject(sendSecond, service)
   await clickClosing(sendSecond, '.agent')
   check('바로작업 sends both captures to Codex in one message, the marked one first', await waitFor(() => {

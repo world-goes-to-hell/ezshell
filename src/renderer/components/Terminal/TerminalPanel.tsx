@@ -223,12 +223,12 @@ export function TerminalPanel({ sessionId, isActive, onActivate, onClose }: Term
       if (disposed || !terminalRef.current) return
 
       // Get theme from store
-      const terminalTheme = useThemeStore.getState().getTerminalTheme()
+      const terminalOptions = useThemeStore.getState().getTerminalOptions()
       const { fontSize, fontFamily } = useTerminalStore.getState()
 
       // Create terminal with dynamic theme and font settings
       term = new Terminal({
-        theme: terminalTheme,
+        ...terminalOptions,
         fontSize: fontSize,
         fontFamily: `"${fontFamily}", Consolas, "D2Coding", monospace`,
         cursorBlink: true,
@@ -385,8 +385,7 @@ export function TerminalPanel({ sessionId, isActive, onActivate, onClose }: Term
       // Listen for theme changes
       const handleThemeChange = () => {
         if (term && !disposed) {
-          const newTheme = useThemeStore.getState().getTerminalTheme()
-          term.options.theme = newTheme
+          term.options = useThemeStore.getState().getTerminalOptions()
         }
       }
       window.addEventListener('theme-changed', handleThemeChange)

@@ -8,6 +8,7 @@ import { TAB_DROP_TAKEN_EVENT, linkServer, projectKeyOf, readProjectServers, ses
 import { LOCAL_PANE_STORAGE_KEY, clampPaneHeight, parseLocalPanePrefs, visibleTerminalId, type LocalPanePrefs } from '../../lib/localTerminalPane'
 import { isSplitTree, paneIds } from '../../lib/splitTree'
 import { PaneLayoutBadge } from './PaneLayoutBadge'
+import { LocalSectionHeader } from './LocalSectionHeader'
 import { LocalSessionAgents } from './LocalSessionAgents'
 import { focusTabPane, focusedPaneOf } from '../../lib/paneFocus'
 import { useLocalProjects } from '../../hooks/useLocalProjects'
@@ -91,7 +92,7 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
     locals.map(([id, terminal]) => ({ id, cwd: terminal.local?.cwd })),
     worktreePaths
   ), [locals, worktreePaths])
-  // Saved SSH sessions linked to each project ("서버"), kept across restarts (lib/localProjectServers)
+  // Saved SSH sessions linked to each project, kept across restarts (lib/localProjectServers)
   const servers = useProjectServers()
   // The browser, SSH and DB tabs of each project's work, under a worktree like its terminals
   // (2026-11-20 user request: they were in the work's tab strip but not in its tree)
@@ -158,10 +159,12 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
       .map(id => sessions.find(session => session.id === id))
       .filter((session): session is Session => !!session && !isListed(session))
     if (linked.length === 0) return null
+    const foldKey = `s:${workGroup}`
+    const expanded = !folded.has(foldKey)
     return (
-      <div className="local-servers">
-        <div className="local-servers-title">서버</div>
-        <ul className="local-servers-list" aria-label={`${project.name} 의 서버`}>
+      <li className="local-worktree local-servers">
+        <LocalSectionHeader label="SSH 서버" expanded={expanded} onToggle={() => toggleFold(foldKey)} />
+        {expanded && <ul className="local-worktree-content local-servers-list" aria-label={`${project.name} 의 SSH 서버`}>
           {linked.map(session => {
             const group = serverTabs.get(workGroup)?.get(session.id)
             const connected = group?.connected.length ?? 0
@@ -188,8 +191,8 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
               </li>
             )
           })}
-        </ul>
-      </div>
+        </ul>}
+      </li>
     )
   }
 

@@ -32,6 +32,7 @@ import { writeBundleChoice } from '../../lib/runBundles'
 import { isUnresponsiveRun, sidebarRunSummary } from '../../lib/runSidebarSummary'
 import { toggleRunPresetPin, useRunSummary } from '../../stores/runSummaryStore'
 import { RunSummaryHead } from './RunSummaryHead'
+import { LocalSectionHeader } from './LocalSectionHeader'
 import { RunMenuActions, RunPresetContextMenu, type RunContextGroup } from './RunPresetContextMenu'
 import './RunPresets.css'
 
@@ -101,7 +102,10 @@ export function RunPresetAddButton({ folder }: { folder: string }) {
 }
 
 /** The run presets of a project as one worktree runs them (`folder` is the worktree's) */
-export function RunPresetsSection({ folder, projectName, roots }: { folder: string; projectName: string; roots: string[] }) {
+export function RunPresetsSection({ folder, projectName, roots, standalone, expanded, onToggle }: {
+  folder: string; projectName: string; roots: string[]; standalone: boolean; expanded: boolean; onToggle: () => void
+}) {
+  const Section = standalone ? 'li' : 'div'
   const project = useRunPresets(state => selectWorktree(state, folder))
   const failed = useRunPresets(state => !!state.failed[pathKey(folder)])
   const [editing, setEditing] = useState<RunPreset | 'new' | null>(null)
@@ -136,11 +140,11 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
   const visiblePresets = isSummary ? summary.visible : presets
   const progress = project?.batch
   const batch = progress?.status === 'cancelled' ? null : progress
-  const ticking = batch?.status === 'waiting' || visiblePresets.some(preset => {
+  const ticking = expanded && (batch?.status === 'waiting' || visiblePresets.some(preset => {
     const state = states[preset.id]
     return state?.status === 'starting' || state?.status === 'preparing' || (!!state?.lastAction && state.lastAction.by !== 'user' && Date.now() - state.lastAction.at < AGENT_ACTION_MS)
       || reloadTicks(state, Date.now())
-  })
+  }))
   const now = useNow(ticking)
   if (!hasApi) return null
   // The place is held only while the list is on its way: a refused list shows nothing, as before
@@ -149,7 +153,11 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
     onClose={() => { setEditing(null); setSeed(undefined) }} />
   if (!project) {
     const count = knownPresetCount(folder)
-    return failed ? dialog || null : count > 0 ? <RunPresetsPlaceholder count={count > threshold ? 0 : count} /> : dialog || null
+    if (failed || count === 0) return dialog || null
+    return <Section className="local-worktree run-presets">
+      <RunPresetsPlaceholder count={expanded && count <= threshold ? count : 0} />
+      {dialog}
+    </Section>
   }
   // None yet: nothing on the card, only the dialog when the row's add button opened it
   if (presets.length === 0) return dialog || null
@@ -168,25 +176,25 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
   }
 
   return (
-    <div className="run-presets" data-run-worktree={folder} data-run-summary={isSummary || undefined}
+    <Section className="local-worktree run-presets" data-run-worktree={folder} data-run-summary={isSummary || undefined}
       onContextMenu={event => {
-        if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return
+        if (!expanded || !(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         showContext(event.target, event.clientX, event.clientY)
       }}
       onKeyDown={event => {
-        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+        if (!expanded || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
         if (!(event.target instanceof HTMLElement) || !event.currentTarget.contains(event.target)) return
         event.preventDefault()
         event.stopPropagation()
         const box = event.target.getBoundingClientRect()
         showContext(event.target, box.left, box.bottom, event.target)
       }}>
-        {isSummary ? <RunSummaryHead count={presets.length} counts={summary.counts} onOpen={status => openRunPanel(folder, { status })} />
-          : <div className="run-presets-head">
-          <span>{batch ? `실행 · ${batch.index + 1}/${batch.total}단계` : head.label}</span>
-          <div className="run-presets-head-actions">
+      <LocalSectionHeader label="실행 구성" expanded={expanded}
+        status={head.active ? `${head.active}개 실행 중` : undefined}
+        onToggle={() => { setContext(null); onToggle() }}
+        actions={!isSummary && <div className="run-presets-head run-presets-head-actions">
             {batch
               ? <button type="button" onClick={() => void runPresetAction(folder, 'stopAll')}><RiStopFill size={11} aria-hidden="true" /> 모두 중지</button>
               : <RunBundlePicker folder={folder} runs={project} />}
@@ -203,9 +211,14 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
                 </DropdownMenu.Content>
               </DropdownMenu.Portal>
             </DropdownMenu.Root>}
-          </div>
         </div>}
-        {batch && <progress className="run-start-progress" aria-label="기동 순서 진행" max={batch.total} value={batch.index + 1} />}
+      />
+      {expanded && <div className="local-worktree-content run-presets-content">
+        {isSummary && <RunSummaryHead count={presets.length} counts={summary.counts} onOpen={status => openRunPanel(folder, { status })} />}
+        {batch && <>
+          <span className="run-presets-stage">기동 순서 · {batch.index + 1}/{batch.total}단계</span>
+          <progress className="run-start-progress" aria-label="기동 순서 진행" max={batch.total} value={batch.index + 1} />
+        </>}
         {(progress?.status === 'paused' || progress?.status === 'cancelled') &&
           <StartOrderRecovery folder={folder} batch={progress} presets={presets} states={states} />}
         {visiblePresets.length > 0 && <ul className="run-presets-list">
@@ -216,6 +229,7 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
               onDiagnose={() => setDiagnosing(preset)} />
           ))}
         </ul>}
+      </div>}
       {context && <RunPresetContextMenu key={`${context.presetId ?? ''}:${context.x}:${context.y}`} position={context}
         actions={targetPreset ? actionsFor(targetPreset) : projectActions().filter(item => !BUNDLE_ACTIONS.has(item.id))}
         actionsFor={actionsFor} groups={targetPreset ? [] : presetMenuGroups(project)}
@@ -230,7 +244,7 @@ export function RunPresetsSection({ folder, projectName, roots }: { folder: stri
       {sending && <RunSendDialog notice={{ folder, projectKey: project.projectKey }} preset={sending} onClose={() => setSending(null)} />}
       {bundleEditing && <RunBundleDialog folder={folder} runs={project} bundle={bundleEditing === 'new' ? null : bundleEditing}
         onClose={() => setBundleEditing(null)} onSaved={saved => { writeBundleChoice(project.projectKey, saved); setBundleEditing(null) }} />}
-    </div>
+    </Section>
   )
 }
 

@@ -189,7 +189,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     setDevelopment(false)
     const { fontSize: size, fontFamily: family } = useTerminalStore.getState()
     const terminal = new Terminal({
-      theme: useThemeStore.getState().getTerminalTheme(),
+      ...useThemeStore.getState().getTerminalOptions(),
       fontSize: size,
       fontFamily: fontStack(family),
       cursorBlink: true,
@@ -351,7 +351,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       if (state.exited && !receivedDevelopment) setExit({ code: state.exitCode })
     })
 
-    const onTheme = (): void => { terminal.options.theme = useThemeStore.getState().getTerminalTheme() }
+    const onTheme = (): void => { terminal.options = useThemeStore.getState().getTerminalOptions() }
     window.addEventListener('theme-changed', onTheme)
     // A reflow per frame while a divider is dragged made resizing stutter: refit at intervals
     const refit = throttle(() => { if (!isDisposed) fit() }, REFIT_INTERVAL_MS)

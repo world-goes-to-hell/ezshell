@@ -117,7 +117,7 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
     })
 
     const handleThemeChange = () => {
-      if (term && !disposed) term.options.theme = useThemeStore.getState().getTerminalTheme()
+      if (term && !disposed) term.options = useThemeStore.getState().getTerminalOptions()
     }
 
     const initTerminal = async () => {
@@ -129,7 +129,7 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
       if (disposed || !terminalRef.current) return
 
       term = new Terminal({
-        theme: useThemeStore.getState().getTerminalTheme(),
+        ...useThemeStore.getState().getTerminalOptions(),
         fontSize: font.fontSize,
         fontFamily: `"${font.fontFamily}", Consolas, "D2Coding", monospace`,
         cursorBlink: true,

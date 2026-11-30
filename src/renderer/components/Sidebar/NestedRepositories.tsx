@@ -33,13 +33,16 @@ export function NestedRepositorySettings() {
   )
 }
 
-export function NestedRepositorySummary({ project }: { project: string }) {
+/** `sameAs`: the branch the project's own line already shows; the nested repositories' branch is then not repeated */
+export function NestedRepositorySummary({ project, sameAs = null }: { project: string; sameAs?: string | null }) {
   const summary = useNestedRepositories(state => state.summaries[pathKey(project)])
   if (!summary?.count) return null
   const branch = summary.branch ?? (summary.detached ? '분리된 HEAD' : '브랜치 여러 개')
+  // 2026-11-30 user report: a project and its nested repositories on main showed "main" twice
+  const showBranch = summary.readable && !(sameAs && summary.branch === sameAs)
   return <span className="nested-repository-summary">
-    {summary.readable && <span className="nested-repository-branch" title={branch}><RiGitBranchLine size={11} aria-hidden="true" /><span>{branch}</span></span>}
-    <span>{summary.count}개</span>
+    {showBranch && <span className="nested-repository-branch" title={`하위 저장소 브랜치: ${branch}`}><RiGitBranchLine size={11} aria-hidden="true" /><span>{branch}</span></span>}
+    <span title={`하위 저장소 ${summary.count}개`}>{summary.count}개</span>
     {summary.behind > 0 && <span className="nested-repository-behind" title={`받을 커밋이 있는 저장소 ${summary.behind}개`}>↓{summary.behind}개</span>}
   </span>
 }
@@ -111,8 +114,14 @@ export function NestedRepositoryList({ root, onAddPreset }: {
   const autoFetchEnabled = useNestedRepositories(state => state.autoFetchEnabled)
   const [savingTrust, setSavingTrust] = useState(false)
   const [checkingRemote, setCheckingRemote] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [showAll, setShowAll] = useState(false)
+  // The worktree stays the same when opening one of its repositories in another terminal.
+  const view = useNestedRepositories(state => state.listViews[id])
+  const { expanded, showAll } = view ?? { expanded: false, showAll: false }
+  const updateView = (change: Partial<{ expanded: boolean; showAll: boolean }>) => {
+    useNestedRepositories.setState(state => ({
+      listViews: { ...state.listViews, [id]: { expanded: false, showAll: false, ...state.listViews[id], ...change } }
+    }))
+  }
   const [menu, setMenu] = useState<{ repository: NestedRepositoryStatus; position: { x: number; y: number } } | null>(null)
   const [branchFolder, setBranchFolder] = useState<string | null>(null)
   const [remoteFolder, setRemoteFolder] = useState<string | null>(null)
@@ -149,7 +158,7 @@ export function NestedRepositoryList({ root, onAddPreset }: {
   return (
     <section className="nested-repositories" data-nested-root={root} aria-label="하위 저장소">
       <button className="nested-repositories-toggle" type="button" aria-expanded={expanded}
-        onClick={() => setExpanded(value => !value)}>
+        onClick={() => updateView({ expanded: !expanded })}>
         {expanded ? <RiArrowDownSLine size={13} /> : <RiArrowRightSLine size={13} />} 저장소 {repositories.length}개
       </button>
       {expanded && <>
@@ -172,8 +181,8 @@ export function NestedRepositoryList({ root, onAddPreset }: {
         </div>
         <div className="nested-repositories-controls">
           <div className="nested-repository-filter" role="group" aria-label="저장소 필터">
-            <button type="button" aria-pressed={!showAll} onClick={() => setShowAll(false)}>다른 것</button>
-            <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>전체</button>
+            <button type="button" aria-pressed={!showAll} onClick={() => updateView({ showAll: false })}>다른 것</button>
+            <button type="button" aria-pressed={showAll} onClick={() => updateView({ showAll: true })}>전체</button>
           </div>
           <button type="button" className="nested-repository-pull" disabled={active}
             onClick={() => void pullNestedRepositories(root, repositories)}><RiDownloadLine size={12} /> 모두 최신으로</button>
