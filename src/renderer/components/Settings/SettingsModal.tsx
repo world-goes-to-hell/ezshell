@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { OPEN_SETTINGS_EVENT, type OpenSettings } from '../../lib/settingsNavigation'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tabs from '@radix-ui/react-tabs'
@@ -23,6 +23,7 @@ import { ClaudeProfilesSettings } from './ClaudeProfilesSettings'
 import { RemoteAccessSettings } from '../RemoteAccess/RemoteAccessSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { BrowserAgentSettings } from './BrowserAgentSettings'
+import { PortableExplorerSettings } from './PortableExplorerSettings'
 import { hasDiagnostics } from '../../lib/diagnostics'
 import '../../styles/settings.css'
 
@@ -53,16 +54,28 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState('theme')
   const [activeThemeTab, setActiveThemeTab] = useState('app')
   const [activeMcpTab, setActiveMcpTab] = useState('ssh')
+  const [tomcatDownload, setTomcatDownload] = useState(false)
+  const returnToCaller = useRef<OpenSettings['onClose']>(undefined)
   // openSettingsTab (lib/settingsNavigation.ts): App opens the window, the tab is picked here
   useEffect(() => {
-    const onOpen = (event: Event) => setActiveTab((event as CustomEvent<OpenSettings>).detail.tab)
+    const onOpen = (event: Event) => {
+      const { tab, onClose, tomcatDownload } = (event as CustomEvent<OpenSettings>).detail
+      setActiveTab(tab)
+      setTomcatDownload(tomcatDownload === true)
+      if (onClose) returnToCaller.current = onClose
+    }
     window.addEventListener(OPEN_SETTINGS_EVENT, onOpen)
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
   }, [])
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={() => {
+        const resume = returnToCaller.current
+        returnToCaller.current = undefined
+        setTomcatDownload(false)
+        resume?.()
+      }}>
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild>
@@ -88,9 +101,8 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                     설정
                   </Dialog.Title>
                   <Dialog.Close asChild>
-                    <button className="modal-close-btn" aria-label="Close">
-                      <RiCloseFill size={20} />
-                    </button>
+                    {tomcatDownload ? <button type="button" className="btn-secondary modal-btn">실행 구성으로 돌아가기</button>
+                      : <button className="modal-close-btn" aria-label="Close"><RiCloseFill size={20} /></button>}
                   </Dialog.Close>
                 </div>
 
@@ -129,6 +141,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                         <FontSizeControl />
                       </section>
                       <TerminalScrollbackControl />
+                      <PortableExplorerSettings />
                     </div>
                   </Tabs.Content>
 
@@ -213,7 +226,11 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                     </div>
                   </Tabs.Content>
                   <Tabs.Content value="development" className="settings-tab-content">
-                    <div className="settings-content"><RunSummarySettings /><NestedRepositorySettings /><JdkSettings /></div>
+                    <div className="settings-content">
+                      {tomcatDownload && <JdkSettings tomcatDownload />}
+                      <RunSummarySettings /><NestedRepositorySettings />
+                      {!tomcatDownload && <JdkSettings />}
+                    </div>
                   </Tabs.Content>
                   <Tabs.Content value="claude-accounts" className="settings-tab-content">
                     <div className="settings-content"><ClaudeProfilesSettings onOpen={() => onOpenChange(false)} /></div>

@@ -1507,7 +1507,16 @@ function createLocalShells({
     const adopted = [];
     for (const shell of Array.isArray(kept) ? kept : []) {
       const number = /^local:(\d{1,9})$/.exec(shell?.id ?? '')?.[1];
-      if (!number || shells.has(shell.id) || shell.exited) continue;
+      if (!number) continue;
+      // Every kept id is taken, even one not adopted: the host refuses a new shell under an id it still holds
+      // ("셸 요청이 올바르지 않습니다" after several updates, 2026-11-30: docs/fix/2026-11-30-kept-ended-shell-id.md)
+      nextId = Math.max(nextId, Number(number) + 1);
+      if (shells.has(shell.id)) continue;
+      // An ended shell nothing will show: the host lets it go, so its id and output do not stay there for good
+      if (shell.exited) {
+        host.forget?.(shell.id);
+        continue;
+      }
       if (shell.meta && typeof shell.meta === 'object' && shell.meta.development !== undefined) {
         keepDevelopment(shell, number);
         continue;

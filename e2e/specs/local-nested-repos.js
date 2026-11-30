@@ -65,7 +65,7 @@ function fixture() {
 ;(async () => {
   const updated = fixture()
   const driver = await connect()
-  const { js, until, shot, type, enter } = driver
+  const { js, until, shot, type, enter, send } = driver
   const card = `document.querySelector('.local-project[data-project-folder=' + CSS.escape(${JSON.stringify(project)}) + ']')`
   const section = `document.querySelector('.workspace-panel .nested-repositories[data-nested-root=' + CSS.escape(${JSON.stringify(project)}) + ']')`
   const row = name => `${section}?.querySelector('[data-nested-repo="${name}"]')`
@@ -89,12 +89,19 @@ function fixture() {
         && ${head}?.querySelector('.nested-repository-summary .nested-repository-behind')?.title === '받을 커밋이 있는 저장소 1개'
         && !${card}?.querySelector(':scope > .local-worktrees > .local-worktree > .local-worktree-row')`))
     const nestedCard = folder => `[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].find(item => item.dataset.nestedFolder === ${JSON.stringify(folder)})`
+    check('the nested repository list has a visible label above its cards', await until(
+      `${card}?.querySelector('.local-nested-works > .local-nested-works-label')?.textContent === '하위 저장소'`))
     check('each nested repository is a local work card with its Git mark and branch', await until(
       `${card}?.querySelectorAll('.local-project.is-nested-work').length === 3
         && ${nestedCard('services/catalog')}?.querySelector('.local-project-name')?.textContent === 'services/catalog'
         && ${nestedCard('services/catalog')}?.querySelector('.local-project-git:not(.is-not-repo)')?.textContent === 'feature/catalog'
         && ${nestedCard('orders')}?.querySelector('.local-project-git')?.textContent === 'main'`),
       await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => item.textContent).join(' | ')`))
+    // 2026-11-30 user report: every nested card showed its work's hue (all red); each takes a colour of its own
+    check('nested repository cards take colours of their own', await js(`(() => {
+      const colors = [...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => getComputedStyle(item).borderInlineStartColor)
+      return colors.length === 3 && new Set(colors).size === 3 && !colors.includes(getComputedStyle(${card}).borderInlineStartColor)
+    })()`), await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => getComputedStyle(item).borderInlineStartColor).join(' ')`))
     const parentHead = `[...document.querySelectorAll('.local-project')].find(card => card.dataset.projectFolder === ${JSON.stringify(parent)})?.querySelector(':scope > .local-project-head')`
     check('a Git parent shows its Git mark and branch, then its nested repository count', await until(
       `${parentHead}?.querySelector('.local-project-git:not(.is-not-repo)')?.textContent === 'main'
@@ -131,6 +138,30 @@ function fixture() {
     })()`), await js(`${card}?.querySelector('.local-project-head')?.getBoundingClientRect().width`))
     await driver.shot('local-nested-repos-narrow-head')
     await js(`${sidebar}?.style.removeProperty('--sidebar-width')`)
+    const hiddenSection = `${card}?.querySelector('.local-hidden-repositories')`
+    const hiddenToggle = `${hiddenSection}?.querySelector('.local-section-toggle')`
+    const changeVisibility = async label => {
+      await js(`${nestedCard('orders')}?.querySelector('.local-project-head')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+      if (!await until(`!!${menuItem(label)}`)) throw new Error(`Missing repository action: ${label}`)
+      await js(`${menuItem(label)}.click()`)
+    }
+    await changeVisibility('숨기기')
+    const hiddenAndCollapsed = `!${nestedCard('orders')} && ${hiddenSection}?.matches(':last-child')
+      && ${hiddenToggle}?.textContent === '숨긴 저장소' && ${hiddenToggle}?.getAttribute('aria-expanded') === 'false'
+      && ${card}?.querySelectorAll('.is-nested-work').length === 2`
+    check('hiding a repository moves it to a collapsed section below the visible repositories', await until(hiddenAndCollapsed))
+    await send('Page.reload')
+    await sleep(1500)
+    await unlock(driver)
+    check('the hidden repository stays hidden after reloading', await until(hiddenAndCollapsed, 15000))
+    await js(`${hiddenToggle}.click()`)
+    check('expanding the section shows the hidden repository inside it', await until(
+      `${hiddenToggle}?.getAttribute('aria-expanded') === 'true' && ${nestedCard('orders')}?.closest('.local-hidden-repositories') === ${hiddenSection}`))
+    await shot('local-nested-repos-hidden')
+    await changeVisibility('보이기')
+    check('showing the repository returns it to the main list and removes the empty section', await until(
+      `!!${nestedCard('orders')} && !${hiddenSection} && ${card}?.querySelectorAll('.is-nested-work').length === 3`))
+
     check('the preset name and actions have their own line above the folder and Git details', await until(
       `(() => {
         const line = ${preset}?.querySelector('.run-preset-main')

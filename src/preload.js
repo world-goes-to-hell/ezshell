@@ -272,6 +272,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   diagnosticsReport: () => ipcRenderer.invoke('diagnostics-report'),
   diagnosticsSave: () => ipcRenderer.invoke('diagnostics-save'),
   diagnosticsOpenLogs: () => ipcRenderer.invoke('diagnostics-open-logs'),
+  portableExplorerMenuStatus: () => ipcRenderer.invoke('portable-explorer-menu-status'),
+  portableExplorerMenuSet: (enabled) => ipcRenderer.invoke('portable-explorer-menu-set', enabled),
   onWorkspaceFileOwnersChanged: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('workspace-file-owners-changed', listener);
@@ -326,7 +328,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentMessageStorageSet: (next) => ipcRenderer.invoke('agent-message-storage-set', next),
   agentMessageStorageCount: (filter) => ipcRenderer.invoke('agent-message-storage-count', filter),
   agentMessageStorageRemove: (filter) => ipcRenderer.invoke('agent-message-storage-remove', filter),
-  agentMessageSendCopiedText: (to, text) => ipcRenderer.invoke('agent-message-send-copied-text', to, text),
+  agentMessageSendCopiedText: (to, text, folder) => ipcRenderer.invoke('agent-message-send-copied-text', to, text, folder),
+  agentSendTargets: () => ipcRenderer.invoke('agent-send-targets'),
+  agentSendTargetFavorite: (folder, on) => ipcRenderer.invoke('agent-send-target-favorite', folder, on),
   agentMessageSetRole: (id, role) => ipcRenderer.invoke('agent-message-set-role', id, role),
   browserReviewOpen: () => ipcRenderer.invoke('browser-review-open'),
   browserReviewOpenWorkspace: (root, relative) => ipcRenderer.invoke('browser-review-open-workspace', root, relative),

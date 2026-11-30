@@ -1,4 +1,7 @@
-import { placeTooltip } from './tooltipPosition'
+import { CURSOR_STATES, cursorHotspot, cursorSet } from './pointerCursors'
+import { cursorImageUrl } from './pointerImages'
+import { getPointerPrefs } from './pointerPrefs'
+import { boxesOverlap, placeTooltip, type Box } from './tooltipPosition'
 import '../styles/tooltip.css'
 
 /**
@@ -18,6 +21,7 @@ let current: Element | null = null
 let timer: number | undefined
 let closedAt = 0
 let observer: MutationObserver | null = null
+let pointer: Pick<PointerEvent, 'clientX' | 'clientY' | 'target'> | null = null
 
 function ensureBox(): HTMLDivElement {
   if (!box) {
@@ -80,6 +84,32 @@ function release(element: Element) {
   }
 }
 
+function cursorBounds(): Box | undefined {
+  const { set, size } = getPointerPrefs()
+  if (set === 'system' || !(pointer?.target instanceof Element)) return
+  const cursor = getComputedStyle(pointer.target).cursor
+  const fallback = cursor.slice(cursor.lastIndexOf(',') + 1).trim()
+  const state = CURSOR_STATES.find(state => state === fallback)
+  if (!state || !cursor.includes(cursorImageUrl(set, state, size))) return
+  const [x, y] = cursorHotspot(cursorSet(set), state, size)
+  return { left: pointer.clientX - x, top: pointer.clientY - y, width: size, height: size }
+}
+
+function positionTooltip(element: Element, tip: HTMLDivElement, avoid = cursorBounds()) {
+  const at = placeTooltip(element.getBoundingClientRect(), { width: tip.offsetWidth, height: tip.offsetHeight },
+    { width: window.innerWidth, height: window.innerHeight }, avoid)
+  tip.style.left = `${at.left}px`
+  tip.style.top = `${at.top}px`
+}
+
+function trackPointer(event: PointerEvent) {
+  pointer = { clientX: event.clientX, clientY: event.clientY, target: event.target }
+  if (!current || !box?.classList.contains('is-visible')) return
+  const avoid = cursorBounds()
+  // Keep the tooltip still while the pointer moves clear of it.
+  if (avoid && boxesOverlap(box.getBoundingClientRect(), avoid)) positionTooltip(current, box, avoid)
+}
+
 function show(element: Element, text: string) {
   if (!element.isConnected || !text.trim()) return
   const tip = ensureBox()
@@ -99,10 +129,7 @@ function show(element: Element, text: string) {
     : element.matches('[data-browser-tab]') ? element.querySelector('[data-tab-label]') : null
   tip.classList.toggle('browser-tab-title-tooltip', Boolean(tabLabel && tabLabel.scrollWidth > tabLabel.clientWidth))
   tip.classList.add('is-visible')
-  const anchor = element.getBoundingClientRect()
-  const at = placeTooltip(anchor, { width: tip.offsetWidth, height: tip.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
-  tip.style.left = `${at.left}px`
-  tip.style.top = `${at.top}px`
+  positionTooltip(element, tip)
 }
 
 function close() {
@@ -115,6 +142,7 @@ function close() {
   if (current) release(current)
   releaseAncestors()
   current = null
+  pointer = null
 }
 
 export function dismissThemedTooltipWithin(root: Element) {
@@ -153,9 +181,11 @@ export function installThemedTooltips() {
   document.addEventListener('pointerover', event => {
     if (event.pointerType === 'touch') return
     const element = titled(event.target)
-    if (element === current) return
-    if (element) open(element)
-    else close()
+    if (element !== current) {
+      if (element) open(element)
+      else close()
+    }
+    if (element) trackPointer(event)
   })
   // A click acts on the button; the hint is in the way from then on (same as the OS tooltip)
   document.addEventListener('pointerdown', () => {
@@ -167,6 +197,10 @@ export function installThemedTooltips() {
   // The pointer left the window, or the element under it was removed (a menu closed): no element
   // will report "pointer out" for those
   document.documentElement.addEventListener('mouseleave', close)
-  document.addEventListener('pointermove', () => { if (current && !current.isConnected) close() }, true)
+  document.addEventListener('pointermove', event => {
+    if (!current) return
+    if (!current.isConnected) close()
+    else if (event.pointerType !== 'touch') trackPointer(event)
+  }, true)
   window.addEventListener('blur', close)
 }

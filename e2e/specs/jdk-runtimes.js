@@ -15,17 +15,39 @@ async function run() {
   const click = label => js(`${button(label)}.click()`)
   const row = `document.querySelector('.jdk-list [aria-label="17.0.21.1+2 지우기"]')`
   const index = path.join(process.env.E2E_PROFILE, 'runtimes.json')
+  const project = path.join(process.env.E2E_PROFILE, 'runtime-project')
+  const dialog = `document.querySelector('.run-preset-dialog')`
+  const settings = `document.querySelector('.settings-modal')`
+  const press = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    const event = { key, code, windowsVirtualKeyCode, modifiers }
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...event })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+  }
 
   try {
     await unlock(driver)
-    const comma = { key: ',', code: 'Comma', windowsVirtualKeyCode: 188, modifiers: 2 }
-    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...comma })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...comma })
-    const tab = `[...document.querySelectorAll('.settings-tabs-list [role="tab"]')].find(el => el.textContent.trim() === '개발 도구')`
-    if (!await until(`!!(${tab})`)) throw new Error('개발 도구 tab missing')
-    await js(`(${tab}).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`)
-    if (!await until(`!!(${button('JDK 받기')})`)) throw new Error('JDK settings missing')
-    await click('JDK 받기')
+    fs.mkdirSync(project, { recursive: true })
+    fs.writeFileSync(path.join(project, 'pom.xml'), '<project><artifactId>runtime-project</artifactId><version>1.0</version><packaging>war</packaging><properties><java.version>17</java.version></properties></project>')
+    await js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([project]))});
+      window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
+    const add = `document.querySelector('.run-presets-row-add')`
+    if (!await until(`!!${add}`)) throw new Error('실행 구성 추가 button missing')
+    await js(`${add}.click()`)
+    const tomcat = `${dialog}?.querySelector('input[name="run-preset-kind"][value="tomcat"]')`
+    if (!await until(`!!${tomcat}`)) throw new Error('Tomcat preset choice missing')
+    await js(`${tomcat}.click()`)
+    const jdkNotice = `${dialog}?.querySelector('.jdk-requirement button')`
+    if (!await until(`!!${jdkNotice}`)) throw new Error('JDK download notice missing')
+    await js(`(() => {
+      for (const [id, value] of [['run-preset-name', '테스트 서버'], ['run-preset-port', '8181']]) {
+        const input = document.getElementById(id)
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })()`)
+    await js(`${jdkNotice}.click()`)
+    const version = `document.querySelector('.jdk-choice-row label:nth-child(2) select')`
+    check('the JDK notice opens development settings with the required version', await until(`!${dialog} && ${version}?.value === '17'`))
     check('shows the provider license before the download', await until(`
       !!(${button('라이선스 보기')})?.title && (${button('받아 두기')})?.disabled === false
     `))
@@ -39,19 +61,77 @@ async function run() {
     const installed = fs.existsSync(index) && JSON.parse(fs.readFileSync(index, 'utf8')).jdks[0]
     check('registers the JDK under the app profile', installed?.managed &&
       fs.existsSync(path.join(process.env.E2E_PROFILE, 'runtimes', 'jdk', installed.id, 'bin', 'java.exe')))
+    const draftRestored = `!${settings} && ${tomcat}?.checked && document.querySelector('#run-preset-name')?.value === '테스트 서버' &&
+      document.querySelector('#run-preset-port')?.value === '8181'`
+    const close = `${settings}?.querySelector('.modal-close-btn')`
+    await js(`${close}.click()`)
+    check('closing settings returns to the same draft and lists the installed JDK', await until(`
+      ${draftRestored} && !!document.querySelector('#run-preset-jdk option[value="${installed.id}"]')`))
+    const tomcatNotice = `${dialog}?.querySelector('.run-preset-tomcat-download')`
+    if (!await until(`!!${tomcatNotice}`)) throw new Error('Tomcat download notice missing')
+    check('Tomcat shows a prominent download action above project settings and explains the unavailable save', await js(`(() => {
+      const action = ${tomcatNotice};
+      const bounds = action.getBoundingClientRect();
+      const form = ${dialog}.querySelector('form').getBoundingClientRect();
+      const imports = document.querySelector('#run-preset-import-heading').getBoundingClientRect();
+      return form.top <= bounds.top && bounds.bottom <= Math.min(form.bottom, imports.top) && bounds.height >= 36 &&
+        action.textContent.includes('Tomcat 다운로드') && action.parentElement.textContent.includes('Tomcat을 설치해야 합니다') &&
+        ${dialog}.querySelector('button[type="submit"]').disabled && document.querySelector('.run-preset-tomcat-footer-hint').textContent.includes('설치하면');
+    })()`))
+    await driver.shot('local-run-tomcat-download-required')
+    const ide = `${dialog}?.querySelector('.run-preset-eclipse-btn[data-primary]')`
+    await js(`${ide}.click()`)
+    const imported = `document.querySelector('#run-preset-webapp')?.value === 'target/runtime-project-1.0' &&
+      document.querySelector('[aria-label="Maven 목표"]')?.value === 'package' &&
+      document.querySelector('.run-preset-import-result [role="status"]')?.textContent.includes('설정을 가져왔습니다')`
+    if (!await until(imported)) throw new Error('Maven WAR fixture was not imported')
+    await driver.click(...await driver.center(tomcatNotice))
+    const tomcatSeries = `document.querySelector('.apache-tools .jdk-choice-row select')`
+    const pickerOpen = `!${dialog} && ${settings}?.querySelector('.apache-tools h3')?.textContent === 'Tomcat 다운로드' &&
+      ${tomcatSeries}?.value === '' && (${button('Tomcat 다운로드')})?.disabled`
+    check('the download action goes straight to an open version picker with no version preselected', await until(pickerOpen))
+    await until(`Number(getComputedStyle(${settings}).opacity) >= 0.99`)
+    await driver.shot('local-run-tomcat-version-picker')
+    await press('Escape', 'Escape', 27)
+    check('Escape returns to the same draft and import result without installing Tomcat', await until(`${draftRestored} && ${imported} && !!${tomcatNotice}`))
+    await js(`${tomcatNotice}.click()`)
+    if (!await until(pickerOpen)) throw new Error('Tomcat version picker did not reopen')
+    await js(`((select) => { select.value = '11'; select.dispatchEvent(new Event('change', { bubbles: true })) })(${tomcatSeries})`)
+    if (!await until(`(${button('Tomcat 다운로드')})?.disabled === false`)) throw new Error('Tomcat download fixture is unavailable')
+    await click('Tomcat 다운로드')
+    check('the focused download flow shows the installed release', await until(`!!document.querySelector('.apache-tools [aria-label="Tomcat 11.0.29 지우기"]')`))
+    const backToPreset = `[...${settings}.querySelectorAll('.settings-modal-header button')].find(button => button.textContent.trim() === '실행 구성으로 돌아가기')`
+    await js(`${backToPreset}.click()`)
+    check('returns to the imported draft and selects the newly installed Tomcat', await until(`${draftRestored} && ${imported} && !${tomcatNotice} &&
+      document.querySelector('#run-preset-tomcat')?.value === 'tomcat-11.0.29' && !${dialog}.querySelector('button[type="submit"]').disabled`))
+    await js(`${dialog}.querySelector('button[type="submit"]').click()`)
+    check('saves the completed Tomcat preset', await until(`!${dialog} && document.querySelector('.run-presets')?.textContent.includes('테스트 서버')`))
+    await press(',', 'Comma', 188, 2)
+    if (!await until(`!!${row}`)) throw new Error('Installed JDK row missing after reopening settings')
     await js(`${row}.click()`)
     if (!await until(`!!(${button('삭제 확인')})`)) throw new Error('JDK removal confirmation missing')
     await click('삭제 확인')
     check('removes the managed JDK and updates the list', await until(`!${row} && document.body.textContent.includes('받은 JDK가 없습니다.')`) &&
       JSON.parse(fs.readFileSync(index, 'utf8')).jdks.length === 0)
-    const version = `document.querySelector('.jdk-choice-row label:nth-child(2) select')`
+    await click('JDK 받기')
     await js(`((select) => { select.value = '7'; select.dispatchEvent(new Event('change', { bubbles: true })) })(${version})`)
     check('shows a JDK 8 fallback when a legacy public build is unavailable', await until(`!!(${button('JDK 8로 받기')})`))
     await click('JDK 8로 받기')
     check('selects JDK 8 for review before downloading', await until(`${version}?.value === '8'`))
 
     const provider = `document.querySelector('.jdk-choice-row select')`
-    await js(`((select) => { select.value = 'jbr'; select.dispatchEvent(new Event('change', { bubbles: true })) })(${provider})`)
+    await click('JDK 받기')
+    await js(`${settings}.style.setProperty('height', '320px', 'important'); (${button('JBR 받기')}).scrollIntoView({ block: 'center' })`)
+    await driver.click(...await driver.center(button('JBR 받기')))
+    check('JBR download opens and scrolls to the JDK picker, focusing its version', await until(`(() => {
+      const picker = ${version};
+      if (!picker) return false;
+      const bounds = picker.getBoundingClientRect();
+      const scroller = picker.closest('.settings-content').getBoundingClientRect();
+      return ${provider}.value === 'jbr' && picker.value === '21' && document.activeElement === picker &&
+        bounds.top >= scroller.top - 1 && bounds.bottom <= scroller.bottom + 1;
+    })()`))
+    await js(`${settings}.style.removeProperty('height')`)
     check('offers only JetBrains Runtime 21 and 17', await until(`
       [...${version}.options].map(option => option.value).join(',') === '21,17' &&
       (${button('받아 두기')})?.disabled === false

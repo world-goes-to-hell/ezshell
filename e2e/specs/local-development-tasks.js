@@ -50,12 +50,18 @@ function fixture(backendPort, frontendPort) {
   fs.mkdirSync(path.join(module, '.run'))
   fs.mkdirSync(path.join(module, '.vscode'))
   fs.mkdirSync(path.join(module, 'tomcat', 'conf'), { recursive: true })
+  fs.writeFileSync(path.join(module, 'pom.xml'),
+    '<project><artifactId>shop</artifactId><version>1.0</version><packaging>war</packaging></project>')
   fs.writeFileSync(path.join(module, '.run', 'Tomcat.run.xml'), `
     <component name="ProjectRunConfigurationManager">
       <configuration name="IDEA 로컬 서버" type="#com.intellij.j2ee.web.tomcat.TomcatRunConfigurationFactory" factoryName="Local">
         <server-settings><option name="HTTP_PORT" value="8181"/></server-settings>
         <deployment><file path="$PROJECT_DIR$/WebContent"><settings><option name="CONTEXT_PATH" value="/idea"/></settings></file></deployment>
         <ConfigurationWrapper RunnerId="Run"><option name="VM_PARAMETERS" value="-Xmx512m -Ddb.password=fixture-secret"/></ConfigurationWrapper>
+      </configuration>
+      <configuration name="IDEA Maven WAR" type="TomcatRunConfiguration" factoryName="Local">
+        <deployment><artifact name="shop:war exploded"/></deployment>
+        <method v="2"><option name="BuildArtifacts" enabled="true"/></method>
       </configuration>
     </component>`)
   fs.writeFileSync(path.join(module, '.vscode', 'launch.json'), JSON.stringify({ configurations: [
@@ -423,15 +429,17 @@ function fixture(backendPort, frontendPort) {
     check('Tomcat shows its fields: the Tomcat (or where to fetch one), web folder, context path, port, VM arguments, build', await until(`(() => {
       const box = document.querySelector('.run-preset-tomcat')
       if (!box) return false
-      const tomcat = !!box.querySelector('#run-preset-tomcat') || box.textContent.includes('설정 > 개발 도구에서 받기')
-      return tomcat && !!box.querySelector('#run-preset-webapp') && box.querySelector('#run-preset-context')?.value === '/' &&
+      const tomcat = !!box.querySelector('#run-preset-tomcat') || !!box.querySelector('.run-preset-tomcat-download')
+      const headings = [...box.querySelectorAll('section h3')].map(heading => heading.textContent).join('|')
+      return tomcat && headings === '실행 환경|프로젝트 설정|배포 및 접속' && !!box.querySelector('#run-preset-webapp') && box.querySelector('#run-preset-context')?.value === '/' &&
         box.querySelector('#run-preset-port')?.value === '8080' && !!document.querySelector('.run-preset-tomcat-advanced #run-preset-vmargs') &&
         box.querySelectorAll('input[name="run-preset-prepare"]').length === 4
     })()`))
     // 이클립스 설정에서 채우기: main reads the module's Eclipse settings; the web folder is kept from the worktree
     await setValue('#run-preset-folder', 'legacy')
-    await until(`!!document.querySelector('.run-preset-eclipse-btn') && !document.querySelector('.run-preset-eclipse-btn').disabled`)
-    await js(`document.querySelector('.run-preset-eclipse-btn').click()`)
+    const eclipseButton = `[...document.querySelectorAll('.run-preset-eclipse-btn')].find(button => button.textContent.trim() === '이클립스 설정')`
+    await until(`!!${eclipseButton} && !${eclipseButton}.disabled`)
+    await js(`${eclipseButton}.click()`)
     check('이클립스 설정에서 채우기 fills the web folder and context path and shows what it read', await until(`
       document.querySelector('#run-preset-webapp')?.value === 'legacy/WebContent' &&
       document.querySelector('#run-preset-context')?.value === '/shop' &&
@@ -476,6 +484,22 @@ function fixture(backendPort, frontendPort) {
       document.querySelector('#run-preset-port').value === '8181' &&
       document.querySelector('#run-preset-context').value === '/idea' &&
       document.querySelector('#run-preset-vmargs').value === '-Xmx512m'`))
+    await js(`${importChoice('IDEA Maven WAR')}.click()`)
+    check('unbuilt IntelliJ WAR imports Maven package and the assembled web folder together', await until(`
+      document.querySelector('#run-preset-webapp').value === 'legacy/target/shop-1.0' &&
+      document.querySelector('input[name="run-preset-prepare"]:checked').value === 'maven' &&
+      document.querySelector('input[aria-label="Maven 목표"]').value === 'package'
+    `))
+    await shot('local-run-preset-idea-maven-war')
+    const verifyDeployment = `[...document.querySelectorAll('.run-preset-import-result button')].find(button => button.textContent.trim() === '배포 설정 확인')`
+    await js(`${verifyDeployment}.click()`)
+    check('import provides a shortcut to the assembled deployment settings', await js(`(() => {
+      const webapp = document.querySelector('#run-preset-webapp');
+      const bounds = webapp.getBoundingClientRect();
+      const form = webapp.closest('form').getBoundingClientRect();
+      return document.activeElement === webapp && bounds.top >= form.top && bounds.bottom <= form.bottom;
+    })()`))
+    await js(`document.querySelector('.run-preset-form').scrollTop = 0`)
     await js(`${importChoice('VS Code 로컬 서버')}.click()`)
     check('VS Code fills the port and context from the project server configuration', await until(`
       document.querySelector('#run-preset-port').value === '8182' &&

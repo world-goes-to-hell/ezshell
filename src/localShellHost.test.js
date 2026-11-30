@@ -103,6 +103,20 @@ describe('local shells in the session host', () => {
     expect(shells.open({}).id).toBe('local:8')
   })
 
+  // 2026-11-30 user report: a new local terminal said "셸 요청이 올바르지 않습니다" after updates. The host,
+  // kept through several updates, still held an ended shell with a higher number than the live ones
+  it('skips the ids of kept shells that ended and lets the host forget them', () => {
+    const host = { ...fakeHost(), forget: vi.fn() }
+    const { shells } = setup({ host })
+    expect(shells.adopt([
+      { id: 'local:3', pid: 4100, meta: { agent: null }, buffer: '', exited: false },
+      { id: 'local:9', pid: 4101, meta: { agent: null }, buffer: '', exited: true, exitCode: 0 }
+    ])).toEqual(['local:3'])
+    expect(host.forget).toHaveBeenCalledWith('local:9')
+    expect(host.forget).not.toHaveBeenCalledWith('local:3')
+    expect(shells.open({}).id).toBe('local:10')
+  })
+
   it.skipIf(process.platform !== 'win32')('keeps the verified launch folder through an update, and drops it when the folder was swapped', async () => {
     const root = mkdtempSync(join(DIR, 'ezshell-handover-'))
     const original = join(root, 'actual')

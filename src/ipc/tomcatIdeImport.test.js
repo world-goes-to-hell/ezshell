@@ -52,10 +52,65 @@ describe('IDE Tomcat settings', () => {
     expect(result.servers).toEqual([
       { name: 'Smart', source: 'Smart Tomcat', webapp: 'service/WebContent', port: 8182, contextPath: '/smart',
         vmArgs: '-Xms256m --add-opens=java.base/java.lang=ALL-UNNAMED', contextXml: 'service/WebContent/META-INF/context.xml' },
-      { name: 'IDE server', source: 'IntelliJ', webapp: 'out/web', port: 8181, contextPath: '/shop', vmArgs: '-Xmx512m' }
+      { name: 'IDE server', source: 'IntelliJ', webapp: 'out/web', prepare: null, port: 8181, contextPath: '/shop', vmArgs: '-Xmx512m' }
     ])
     expect(result.notes).toHaveLength(1)
     expect(JSON.stringify(result)).not.toMatch(/not-in-draft|hidden|9g/)
+  })
+
+  it('uses an explicit Maven build and exploded output when the IntelliJ artifact has not been built', async () => {
+    const cwd = path.join(root, 'service')
+    await write(cwd, 'src/main/webapp/WEB-INF/web.xml', '<web-app/>')
+    await write(cwd, 'src/main/webapp/META-INF/context.xml', '<Context><Resource password="not-in-draft"/></Context>')
+    await write(cwd, 'pom.xml', `<project><artifactId>shop</artifactId><version>1.2</version><packaging>war</packaging>
+      <build><finalName>${'${artifactId}-${version}'}</finalName></build></project>`)
+    await write(cwd, '.idea/artifacts/shop.xml', `<component name="ArtifactManager">
+      <artifact name="shop:war exploded"><output-path>$PROJECT_DIR$/out/artifacts/shop</output-path></artifact></component>`)
+    await write(cwd, '.run/local.run.xml', `<component name="ProjectRunConfigurationManager">
+      <configuration name="Local" type="TomcatRunConfiguration"><deployment>
+        <artifact name="shop:war exploded"><settings><option name="CONTEXT_PATH" value="/shop"/></settings></artifact>
+      </deployment><method v="2"><option name="BuildArtifacts" enabled="true"/></method></configuration></component>`)
+
+    expect(await importTomcatIde(root, cwd)).toEqual({ notes: [], servers: [{
+      name: 'Local', source: 'IntelliJ', contextPath: '/shop', webapp: 'service/target/shop-1.2',
+      prepare: { tool: 'maven', goals: 'package' }, contextXml: 'service/src/main/webapp/META-INF/context.xml'
+    }] })
+  })
+
+  it('reports unresolved IntelliJ artifacts without falling back to the source tree', async () => {
+    await write(root, 'src/main/webapp/WEB-INF/web.xml', '<web-app/>')
+    await write(root, '.run/local.run.xml', `<component name="ProjectRunConfigurationManager">
+      <configuration name="Local" type="TomcatRunConfiguration"><deployment><artifact name="missing"/></deployment></configuration></component>`)
+    expect(await importTomcatIde(root, root)).toEqual({ notes: [], servers: [{
+      name: 'Local', source: 'IntelliJ', webapp: '', prepare: null,
+      deploymentNotice: expect.stringContaining('IntelliJ 배포 폴더')
+    }] })
+  })
+
+  it('detects a Maven WAR without IDE files and reports missing system jars before a build', async () => {
+    await write(root, 'pom.xml', `<project><artifactId>shop</artifactId><version>1.2</version><packaging>war</packaging>
+      <build><directory>build</directory><plugins><plugin><artifactId>maven-war-plugin</artifactId>
+        <configuration><webappDirectory>${'${project.build.directory}'}/war-output</webappDirectory></configuration>
+      </plugin></plugins></build>
+      <dependencies><dependency><scope>system</scope><systemPath>${'${basedir}'}/lib/private.jar</systemPath></dependency></dependencies>
+      </project>`)
+    expect(await importTomcatIde(root, root)).toEqual({ notes: [], servers: [{
+      name: 'Maven WAR', source: 'Maven WAR', webapp: 'build/war-output', prepare: { tool: 'maven', goals: 'package' },
+      deploymentNotice: expect.stringContaining('private.jar')
+    }] })
+    await write(root, 'lib/private.jar', 'fixture')
+    expect((await importTomcatIde(root, root)).servers[0].deploymentNotice).toBeUndefined()
+  })
+
+  it('leaves an artifact unresolved when the Maven output is outside the worktree or uses unknown properties', async () => {
+    await write(root, 'src/main/webapp/WEB-INF/web.xml', '<web-app/>')
+    await write(root, '.run/local.run.xml', `<component name="ProjectRunConfigurationManager">
+      <configuration name="Local" type="TomcatRunConfiguration"><deployment><artifact name="missing"/></deployment></configuration></component>`)
+    for (const directory of ['../external', '${custom.output}']) {
+      await write(root, 'pom.xml', `<project><artifactId>shop</artifactId><version>1.2</version><packaging>war</packaging>
+        <build><directory>${directory}</directory></build></project>`)
+      expect((await importTomcatIde(root, root)).servers[0]).toMatchObject({ webapp: '', prepare: null })
+    }
   })
 
   it('reads VS Code JSONC bootstrap launches and the referenced project Tomcat configuration', async () => {

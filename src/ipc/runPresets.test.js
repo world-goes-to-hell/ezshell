@@ -732,6 +732,40 @@ describe('saved project runs', () => {
     expect(await f.invoke('run-preset-start', saved.id)).toMatchObject({ needsConfirm: { command: expect.stringContaining('ant compile') } })
   })
 
+  it('runs an imported Maven WAR build before deploying its assembled webapp', async () => {
+    let home
+    const f = await fixture({ toolHomeOf: () => home, toolVersionOf: () => '8.5.100' })
+    home = f.outside
+    await Promise.all([mkdir(path.join(home, 'bin')), mkdir(path.join(home, 'conf')),
+      mkdir(path.join(f.folder, '.run')), mkdir(path.join(f.folder, 'src/main/webapp/WEB-INF'), { recursive: true })])
+    await Promise.all([
+      writeFile(path.join(home, 'bin', process.platform === 'win32' ? 'catalina.bat' : 'catalina.sh'), 'fixture'),
+      writeFile(path.join(home, 'conf', 'server.xml'), '<Server><Service><Connector/><Engine><Host/></Engine></Service></Server>'),
+      writeFile(path.join(f.folder, 'pom.xml'), '<project><artifactId>shop</artifactId><version>1.0</version><packaging>war</packaging></project>'),
+      writeFile(path.join(f.folder, '.run', 'shop.run.xml'), '<configuration name="Local" type="TomcatRunConfiguration"><deployment><artifact name="shop:war exploded"/></deployment></configuration>')
+    ])
+    const imported = await f.invoke('run-preset-ide-servers', '.')
+    expect(imported).toMatchObject({ ok: true, servers: [{ webapp: 'target/shop-1.0', prepare: { tool: 'maven', goals: 'package' } }] })
+    const { webapp, prepare } = imported.servers[0]
+    const preset = await f.save('IDE WAR', { kind: 'tomcat', tomcat: 'fixture', webapp, prepare })
+    await f.start(preset.id, '기동 전 빌드\nmaven package')
+    const { shellId } = f.list().states[preset.id]
+    const { preparation } = f.shellTasks.get(shellId)
+    expect(f.list().states[preset.id].status).toBe('preparing')
+    expect(preparation.command).toContain('package')
+    const output = path.join(f.folder, webapp)
+    await mkdir(path.join(output, 'WEB-INF/lib'), { recursive: true })
+    await writeFile(path.join(output, 'WEB-INF/lib', 'app.jar'), 'fixture')
+    const runtime = await preparation.finish(new AbortController().signal)
+    try {
+      const config = await readFile(path.join(runtime.env.CATALINA_BASE, 'conf/server.xml'), 'utf8')
+      expect(config).toContain(`docBase="${output}"`)
+      expect(config).not.toContain('src/main/webapp')
+    } finally {
+      await runtime.cleanup()
+    }
+  })
+
   it('takes workspace trust from the main-frame dialog and approves context paths without copying settings to the store', async () => {
     const f = await fixture()
     const workspace = f.outside

@@ -153,6 +153,14 @@ function launchCommand(binary, words, platform) {
 async function preparationCommand(prepare, cwd, toolHomeFor, platform) {
   if (!prepare || prepare.tool === 'eclipse') return { prepareCommand: null }
   if (prepare.tool === 'ant' && !(await antTargets(cwd)).includes(prepare.target)) throw new Error('build.xml에서 선택한 Ant 타깃을 찾을 수 없습니다.')
+  if (prepare.tool === 'maven') {
+    const windows = platform === 'win32'
+    const filename = windows ? 'mvnw.cmd' : 'mvnw'
+    const wrapper = await local(path.join(cwd, filename))
+    if (wrapper?.stat.isFile() && sameOrInside(cwd, wrapper.path)) {
+      return { prepareCommand: `${windows ? '.\\mvnw.cmd' : './mvnw'} ${prepare.goals}` }
+    }
+  }
   const home = await toolHomeFor(prepare.tool)
   const base = prepare.tool === 'ant' ? 'ant' : 'mvn'
   const launcher = platform === 'win32' ? `${base}${prepare.tool === 'ant' ? '.bat' : '.cmd'}` : base

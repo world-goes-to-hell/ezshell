@@ -367,6 +367,71 @@
   word-break: break-word;
 }
 
+.db-tree-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.db-tree-search > svg {
+  flex: none;
+}
+
+.db-tree-search input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.db-tree-search input:focus,
+.db-tree-body:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.db-tree-search-scope,
+.db-tree-match-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.db-tree-match {
+  width: 100%;
+  height: auto;
+  min-height: 26px;
+  gap: 7px;
+  padding: 4px 10px;
+}
+
+.db-tree-match-label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.db-tree-match-detail {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.db-tree-column:focus,
+.db-tree-row.is-table:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--bg-active, var(--bg-hover));
+}
+
 .db-icon-button {
   display: inline-flex;
   align-items: center;

@@ -57,3 +57,7 @@
 - 아무것도 열지 않아도 스타일 재계산이 1초 240번 일어났다. CSS 애니메이션은 상태 줄의 `bd-zz` 뿐이었고, 그것을 꺼도 그대로였다. JS 실행은 1~2% 로 작아서 원인은 더 찾지 않았다.
 - 보조 화면 프로세스 5개가 하나에 약 110MB 씩 쓴다 (포인터 효과 창·브라우저 탭 등으로 보임, CPU 는 거의 0).
 - main 의 주기 조회: 채팅마다 0.5초(`agentChat/chats.js`), 채팅 칸마다 1초 화면 상태 조회(`useAgentScreenWatch.ts`), 에이전트마다 1초 프로세스 확인. 합쳐서 코어 1개의 18% 수준.
+
+## 뒤에 찾은 것: 숨은 칸의 xterm 줄을 읽는 화면 시험
+
+`local-agent-messages` 가 `fixture did not redraw approval` 로 멈췄다. 가짜 에이전트 칸의 화면이 바뀌기를 그 칸의 `.xterm-rows` 글자로 기다리는데, 그 칸이 앞에 없는 탭에 있어 이제 그려지지 않았다. 앱의 기능(`inspect_agent` 는 main 의 화면을 읽음)은 그대로이므로 시험에서 그 칸의 `.xterm` 만 `content-visibility: visible` 로 풀었다. `.xterm-rows` 를 읽는 다른 명세 21개(`ssh-*`, `browser-review`, `log-highlight` 등)는 그대로 통과했다.

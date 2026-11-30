@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
+const { execFile } = require('node:child_process')
 const { isLocalFilePath } = require('../localKeyPath.js')
 const { APACHE_SERIES } = require('./apacheProviders.js')
 
@@ -96,6 +97,41 @@ function childrenMatching(directory, pattern) {
     .map(entry => path.join(directory, entry.name))
 }
 
+function ideaMavenHomes(ide) {
+  return ide.filter(isLocalFilePath).flatMap(folder =>
+    ['maven', 'maven-plugin'].map(plugin => path.join(folder, 'plugins', plugin, 'lib', 'maven3')))
+}
+
+function windowsIntelliJHomes() {
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = String.raw`
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$paths = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+  'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+$homes = Get-ItemProperty -Path $paths -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -match '^IntelliJ IDEA(?:\s|$)' -and $_.InstallLocation } |
+  Select-Object -First 32 -ExpandProperty InstallLocation
+ConvertTo-Json -InputObject @($homes) -Compress
+`
+  return new Promise(resolve => {
+    execFile(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 3000, maxBuffer: 64 * 1024, encoding: 'utf8' }, (error, result) => {
+        if (error) { resolve([]); return }
+        try { resolve(JSON.parse(result)) } catch { resolve([]) }
+      })
+  })
+}
+
+/** The app may have been installed outside Program Files by the installer or Toolbox. */
+async function findRegisteredIdeaMaven({ platform = process.platform, readHomes = windowsIntelliJHomes } = {}) {
+  if (platform !== 'win32') return null
+  const registered = await readHomes()
+  if (!Array.isArray(registered)) return null
+  const found = ideaMavenHomes(registered).map(directory => inspectLocalTool(directory, 'maven', platform)).filter(Boolean)
+  return found.sort((a, b) => (b.version ?? '').localeCompare(a.version ?? '', 'en', { numeric: true }))[0]?.home ?? null
+}
+
 function findLocalApacheTools({ env = process.env, home = os.homedir(), platform = process.platform, registered = [] } = {}) {
   const tomcat = [env.CATALINA_HOME, ...registered]
   const ide = [env.IDEA_HOME]
@@ -114,7 +150,7 @@ function findLocalApacheTools({ env = process.env, home = os.homedir(), platform
       ide.push(...childrenMatching(base, /^IntelliJ IDEA.*\.app$/i).map(folder => path.join(folder, 'Contents')))
     }
   }
-  const maven = [env.MAVEN_HOME, env.M2_HOME, ...ide.filter(isLocalFilePath).map(folder => path.join(folder, 'plugins', 'maven', 'lib', 'maven3'))]
+  const maven = [env.MAVEN_HOME, env.M2_HOME, ...ideaMavenHomes(ide)]
   const found = new Map()
   for (const [tool, candidates] of Object.entries({ tomcat, maven, ant: [env.ANT_HOME] })) {
     for (const directory of new Set(candidates)) {
@@ -125,4 +161,4 @@ function findLocalApacheTools({ env = process.env, home = os.homedir(), platform
   return [...found.values()]
 }
 
-module.exports = { LOCAL_TOOL_ID, seriesOf, hasApacheToolHome, unpackedApacheHome, inspectLocalTomcat6, findLocalApacheTools, mavenVersionFromHome }
+module.exports = { LOCAL_TOOL_ID, seriesOf, hasApacheToolHome, unpackedApacheHome, inspectLocalTomcat6, findLocalApacheTools, findRegisteredIdeaMaven, mavenVersionFromHome }

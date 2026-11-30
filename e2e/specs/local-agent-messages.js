@@ -141,6 +141,9 @@ async function run() {
     const approval = 'Would you like to run this command?'
     const pane = `document.querySelector('[aria-label="codex-1 메시지함"]')?.closest('[data-local-shell-id]')`
     const draw = async (suffix, value, visibleText) => {
+      // A terminal in a tab that is not in front skips drawing (content-visibility, docs/fix/2026-11-30-hidden-tab-
+      // terminals-kept-redrawing.md): its rows are read here, so this pane draws as if in front
+      await js(`(() => { const xterm = ${pane}?.querySelector('.xterm'); if (xterm) xterm.style.contentVisibility = 'visible' })()`)
       fs.writeFileSync(file('codex-1-' + suffix), value)
       const visible = `${pane}?.querySelector('.xterm-rows')?.textContent.includes(${JSON.stringify(visibleText)})`
       if (!(await until(value ? visible : `!(${visible})`))) throw new Error(`fixture did not redraw ${suffix}`)
@@ -1130,7 +1133,9 @@ async function run() {
     const copyAction = `document.querySelector('.toast-success .toast-action')`
     const copiedDialog = `document.querySelector('.copied-text-agent-dialog')`
     const draft = `${copiedDialog}?.querySelector('textarea')`
-    const select = `${copiedDialog}?.querySelector('select')`
+    // 2026-11-30 user request: the recipient is chosen like the capture's 바로작업 (project, then agent)
+    const targetProject = part => `[...(${copiedDialog}?.querySelectorAll('.agent-target-project') ?? [])].find(item => item.dataset.folder.includes(${JSON.stringify(part)}))`
+    const agentRow = id => `${copiedDialog}?.querySelector('.agent-target-agent[data-agent-id="' + ${JSON.stringify(id)} + '"]')`
     const sendButton = `${copiedDialog}?.querySelector('button[type=submit]')`
     const openCopiedDraft = async () => {
       await openTerminalMenu()
@@ -1149,22 +1154,36 @@ async function run() {
     const canceledText = await openCopiedDraft()
     check('the copy toast opens the exact copied text and waits for a recipient', Boolean(canceledText?.includes('\n')) &&
       await until(`${draft}?.value === ${JSON.stringify(canceledText.replace(/\r\n?/g, '\n'))} && ${sendButton}.disabled`))
-    await js(`${copiedDialog}.querySelector('button[type=button]').click()`)
+    await js(`${copiedDialog}.querySelector('.modal-actions button[type=button]').click()`)
     check('canceling the copied text draft leaves the inboxes alone', await until(`!${copiedDialog}`) &&
       await js(`window.electronAPI.agentMessagesSnapshot().then(state => state.messages.length === ${beforeCopy})`))
 
     const sentText = await openCopiedDraft()
-    check('the copied text picker shows the active agent and its workspace', await until(`
-      [...${select}.options].some(option => option.value === 'claude-7' && option.textContent.includes('other workspace'))
+    check('the copied text picker lists the agents by project, with a search box', await until(`
+      !!${targetProject('other workspace')} && !!${copiedDialog}?.querySelector('.agent-target-search') && !${copiedDialog}?.querySelector('select')
     `))
-    await js(`(() => {
-      const recipient = ${select}
-      recipient.value = 'claude-7'
-      recipient.dispatchEvent(new Event('change', { bubbles: true }))
-    })()`)
-    await driver.click(...await driver.center(sendButton))
+    await js(`${targetProject('other workspace')}.click()`)
+    check('choosing a project shows its agents, and choosing one marks it without sending', await until(`!!${agentRow('claude-7')}`)
+      && await js(`(() => { ${agentRow('claude-7')}.click(); return true })()`)
+      && await until(`${agentRow('claude-7')}?.getAttribute('aria-pressed') === 'true' && !${sendButton}.disabled && !!${copiedDialog}`))
+    await driver.shot('local-agent-messages-copied-picker')
+    check('the picker shows projects and agents side by side in a dialog wide enough for them', await js(`(() => {
+      const projects = ${copiedDialog}.querySelector('.agent-target-projects').getBoundingClientRect()
+      const agents = ${copiedDialog}.querySelector('.agent-target-agents').getBoundingClientRect()
+      return agents.left >= projects.right && Math.abs(agents.top - projects.top) < 4 && ${copiedDialog}.getBoundingClientRect().width >= 600
+    })()`), await js(`${copiedDialog}.getBoundingClientRect().width`))
+    // A toast in the corner can lie over 보내기 of the wider dialog: the button itself is pressed
+    await js(`${sendButton}.click()`)
     check('sending copied text delivers the captured original once to the chosen inbox', await until(`!${copiedDialog}`) &&
       (await mcp('claude-7', 'read_inbox')).messages.filter(message => message.from === 'user' && message.text === sentText).length === 1)
+    // The place sent to comes back first next time (kept with the capture picker's, quick-capture-targets.json)
+    await openCopiedDraft()
+    check('the next copied text offers the agent it was sent to last', await until(
+      `${copiedDialog}?.querySelector('.agent-target-recent')?.textContent.includes('claude-7')`))
+    await js(`${copiedDialog}.querySelector('.agent-target-recent button').click()`)
+    check('the recent place picks that agent at once', await until(`${agentRow('claude-7')}?.getAttribute('aria-pressed') === 'true'`))
+    await js(`${copiedDialog}.querySelector('.modal-actions button[type=button]').click()`)
+    await until(`!${copiedDialog}`)
     check('the copied text IPC rejects missing agents, user as recipient, and oversized bodies', await js(`Promise.all([
       window.electronAPI.agentMessageSendCopiedText('codex-999', 'unknown'),
       window.electronAPI.agentMessageSendCopiedText('user', 'self'),

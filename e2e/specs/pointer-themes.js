@@ -83,6 +83,42 @@ const { check, finish } = createChecks()
   // Read through an image (the page's CSP refuses fetch of blob: URLs, which is fine: only images use them)
   const bigWidth = await js(`(() => { const img = new Image(); img.src = ${JSON.stringify(big.match(/blob:[^"]+/)?.[0] ?? '')}; return img.decode().then(() => img.naturalWidth, () => 0) })()`)
   check('the largest size draws a 64px image and scales the hotspot to the arrow tip', / 3 3, default$/.test(big) && bigWidth === 64, `${big} (${bigWidth}px)`)
+
+  // A small titled button near the top has room for its hint below, but not for the cursor at the old gap.
+  const hint = '포인터 크기 확인'
+  await js(`(() => {
+    const button = document.createElement('button')
+    button.id = 'pt-tooltip'
+    button.textContent = '안내'
+    button.title = ${JSON.stringify(hint)}
+    button.style.cssText = 'position:fixed;left:160px;top:20px;width:120px;height:24px;z-index:11000;' +
+      'pointer-events:auto;-webkit-app-region:no-drag;cursor:var(--ez-cursor-pointer, pointer)'
+    document.body.appendChild(button)
+  })()`)
+  try {
+    const tooltip = `document.querySelector('.app-tooltip.is-visible')`
+    const hand = await rootVar('--ez-cursor-pointer')
+    const hotspotY = Number(/ (\d+), pointer$/.exec(hand)?.[1])
+    const cursorBottom = y => y + bigWidth - hotspotY
+    const hoverState = y => js(`JSON.stringify({
+      target: document.elementFromPoint(220, ${y})?.id,
+      tooltip: ${tooltip}?.textContent, top: ${tooltip}?.getBoundingClientRect().top
+    })`)
+    await move(220, 22)
+    check('the tooltip opens below the 64px hand cursor', await until(`
+      ${tooltip}?.textContent === ${JSON.stringify(hint)} &&
+      ${tooltip}.getBoundingClientRect().top >= ${cursorBottom(22)}
+    `), await hoverState(22))
+    await move(220, 42)
+    check('the tooltip keeps clear as the pointer moves down the same button', await until(`
+      ${tooltip}?.textContent === ${JSON.stringify(hint)} &&
+      ${tooltip}.getBoundingClientRect().top >= ${cursorBottom(42)}
+    `), await hoverState(42))
+  } finally {
+    await js(`document.querySelector('#pt-tooltip').remove()`)
+    await move(150, 15)
+  }
+
   // Other programs (Windows): main checks the drawn PNGs; the screen test never starts the helper
   const outside = label => js(`[...document.querySelectorAll('.pointer-settings [aria-label="다른 프로그램에서도 쓰기"] button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})?.click()`)
   if (process.platform === 'win32') {

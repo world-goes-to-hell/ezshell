@@ -92,7 +92,7 @@ function ideaCandidates(xml) {
     return deploy.length ? deploy.slice(0, MAX_CONFIGS).map(item => ({ ...common,
       name: deploy.length > 1 && safeName(item.attrs.name) ? `${name} · ${item.attrs.name}` : name,
       context: options(child(item, 'settings')).get('CONTEXT_PATH') ?? options(item).get('CONTEXT_PATH'),
-      artifact: item.name === 'artifact' ? item.attrs.name : undefined,
+      artifact: item.name === 'artifact' ? item.attrs.name ?? '' : undefined,
       web: item.name === 'artifact' ? undefined : item.attrs.path ?? item.attrs.name })) : [common]
   })
 }
@@ -159,9 +159,17 @@ async function artifactFolder(base, name, allowed) {
   }
 }
 
-async function webFolder(root, base, cwd, candidate, artifact) {
+async function verifiedWebapp(root, folder) {
+  if (!folder) return undefined
+  const relative = relativePath(root, folder)
+  if (relative === null) return undefined
+  const verified = await webDirectory(root, relative).catch(() => null)
+  return verified && path.relative(verified, folder) === '' ? relative : undefined
+}
+
+async function webFolder(root, base, cwd, candidate) {
   const deployed = projectPath(root, base, candidate.deploy)
-  const explicit = projectPath(root, base, candidate.web ?? artifact, candidate.webBase ?? cwd)
+  const explicit = projectPath(root, base, candidate.web, candidate.webBase ?? cwd)
   const folders = candidate.web ? [explicit] : [
     explicit,
     deployed, ...['src/main/webapp', 'WebContent', 'WebRoot', '.'].map(folder => path.resolve(cwd, folder)),
@@ -169,13 +177,79 @@ async function webFolder(root, base, cwd, candidate, artifact) {
   ]
   const usable = new Set()
   for (const folder of folders.filter(Boolean)) {
-    const relative = relativePath(root, folder)
-    if (relative === null) continue
-    const verified = await webDirectory(root, relative).catch(() => null)
-    if (verified && path.relative(verified, folder) === '') usable.add(relative)
-    if ((folder === explicit || folder === deployed) && usable.has(relative)) return relative
+    const relative = await verifiedWebapp(root, folder)
+    if (relative === undefined) continue
+    if (folder === explicit || folder === deployed) return relative
+    usable.add(relative)
   }
   return usable.size === 1 ? [...usable][0] : undefined
+}
+
+function mavenWarPlugin(build) {
+  return [build, child(build, 'pluginManagement')].flatMap(node => children(child(node, 'plugins'), 'plugin'))
+    .filter(plugin => child(plugin, 'artifactId')?.text === 'maven-war-plugin')
+}
+
+// Read the local WAR layout without running Maven, including explicit output overrides. Unresolved
+// expressions stay unknown. Maven still resolves the effective POM and runs only after approval.
+async function mavenWar(root, cwd, allowed) {
+  const pom = await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
+  if (pom?.name !== 'project') return null
+  const build = child(pom, 'build')
+  const artifactId = child(pom, 'artifactId')?.text
+  const version = child(pom, 'version')?.text ?? child(child(pom, 'parent'), 'version')?.text
+  const values = new Map(child(pom, 'properties')?.children.map(item => [item.name, item.text]) ?? [])
+  for (const [name, value] of Object.entries({
+    basedir: cwd, 'project.basedir': cwd, artifactId, version, 'project.artifactId': artifactId, 'project.version': version,
+    'project.build.directory': child(build, 'directory')?.text ?? '${project.basedir}/target',
+    'project.build.finalName': child(build, 'finalName')?.text ?? '${project.artifactId}-${project.version}'
+  })) values.set(name, value)
+  const resolve = value => {
+    if (typeof value !== 'string') return undefined
+    for (let step = 0; step < 12 && value.length <= 4096; step++) {
+      if (!value.includes('${')) return value
+      const next = value.replace(/\$\{([^{}]+)\}/g, (match, name) => values.get(name) ?? match)
+      if (next === value) break
+      value = next
+    }
+    return undefined
+  }
+  if (resolve(child(pom, 'packaging')?.text) !== 'war') return null
+  const plugins = mavenWarPlugin(build)
+  const settings = name => plugins.map(plugin => {
+    const execution = children(child(plugin, 'executions'), 'execution').find(item => child(item, 'id')?.text === 'default-war')
+    return child(child(execution, 'configuration'), name)?.text ?? child(child(plugin, 'configuration'), name)?.text
+  }).find(value => value !== undefined)
+  if (resolve(settings('skip') ?? values.get('maven.war.skip')) === 'true') return null
+  const output = resolve(settings('webappDirectory') ?? '${project.build.directory}/${project.build.finalName}')
+  const deploy = output && projectPath(root, cwd, output)
+  if (!deploy) return null
+  const source = resolve(settings('warSourceDirectory') ?? '${project.basedir}/src/main/webapp')
+  const webSource = source && projectPath(root, cwd, source)
+  const containerConfig = resolve(settings('containerConfigXML'))
+  const contextFile = (containerConfig && projectPath(root, cwd, containerConfig))
+    || (webSource && path.join(webSource, 'META-INF/context.xml'))
+  const missing = []
+  for (const dependency of children(child(pom, 'dependencies'), 'dependency')) {
+    if (child(dependency, 'scope')?.text !== 'system') continue
+    const value = resolve(child(dependency, 'systemPath')?.text)
+    const jar = value && projectPath(root, cwd, value)
+    if (jar && path.extname(jar).toLowerCase() === '.jar' && !(await exactEntry(jar))) missing.push(path.basename(jar))
+  }
+  const deploymentNotice = missing.length
+    ? `pom.xml에서 직접 참조하는 로컬 JAR ${missing.length}개를 찾지 못했습니다. Maven 빌드 전에 원본에서 복원하세요 (${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ' 외' : ''}).`
+    : undefined
+  return { webapp: relativePath(root, deploy), contextFile, source: 'Maven WAR',
+    prepare: { tool: 'maven', goals: 'package' }, deploymentNotice }
+}
+
+async function deployContext(root, webapp, source, allowed) {
+  const output = webapp && path.join(root, webapp, 'META-INF/context.xml')
+  for (const file of [output, source].filter(Boolean)) {
+    const config = await readConfiguration(file, allowed).catch(() => null)
+    if (config?.name === 'Context') return { contextXml: relativePath(root, file) }
+  }
+  return {}
 }
 
 /** Inspect only the worktree and the selected module. A picked IDE file authorizes only that one file. */
@@ -195,6 +269,10 @@ async function importTomcatIde(root, cwd, file, allowed = () => true) {
   }
   const servers = new Map()
   const artifacts = new Map()
+  let maven
+  const fromMaven = () => (maven ??= mavenWar(root, cwd, allowed))
+  const deployments = new Set(found.filter(({ base, candidate }) => base === cwd && candidate.artifact !== undefined)
+    .map(({ candidate }) => candidate.artifact))
   for (const { candidate, base } of found.slice(0, MAX_CONFIGS)) {
     if (!allowed()) break
     const name = safeName(candidate.name) || candidate.source
@@ -217,18 +295,42 @@ async function importTomcatIde(root, cwd, file, allowed = () => true) {
     const single = contexts.length === 1 ? contexts[0] : undefined
     const port = portOf(candidate.port) ?? portOf(connector?.attrs.port)
     const contextPath = candidate.context ?? (single && (single.context.path || '/'))
-    const artifactKey = JSON.stringify([base, candidate.artifact])
-    if (candidate.artifact && !artifacts.has(artifactKey)) artifacts.set(artifactKey, await artifactFolder(base, candidate.artifact, allowed))
-    const docBase = !candidate.artifact && single?.context.docBase
-    const hostBase = single && projectPath(root, base, single.host.appBase ?? 'webapps', catalinaPath)
-    const web = candidate.web ?? (docBase && (path.isAbsolute(docBase) || hostBase) ? docBase : undefined)
-    const webapp = await webFolder(root, base, cwd, { ...candidate, web, webBase: candidate.web ? cwd : hostBase }, artifacts.get(artifactKey))
-    const contextFile = webapp && path.join(root, webapp, 'META-INF/context.xml')
-    const context = await readConfiguration(contextFile, allowed).catch(() => null)
-    const server = { name, source: candidate.source, ...(webapp && { webapp }), ...(port && { port }), ...(vmArgs && { vmArgs }),
+    let deployment
+    let contextFile
+    if (candidate.artifact !== undefined) {
+      const artifactKey = JSON.stringify([base, candidate.artifact])
+      if (!artifacts.has(artifactKey)) artifacts.set(artifactKey, await artifactFolder(base, candidate.artifact, allowed))
+      const folder = projectPath(root, base, artifacts.get(artifactKey))
+      const webapp = await verifiedWebapp(root, folder)
+      const war = !webapp && base === cwd && deployments.size === 1 ? await fromMaven() : null
+      if (war) {
+        const { webapp, prepare, deploymentNotice } = war
+        deployment = { webapp, prepare, ...(deploymentNotice && { deploymentNotice }) }
+        contextFile = war.contextFile
+      } else {
+        deployment = { webapp: webapp ?? '', prepare: null,
+          ...(!webapp && { deploymentNotice: 'IntelliJ 배포 폴더를 확인할 수 없습니다. WEB-INF가 있는 배포 폴더를 지정하거나 기동 전 빌드를 설정하세요.' }) }
+      }
+    } else {
+      const docBase = single?.context.docBase
+      const hostBase = single && projectPath(root, base, single.host.appBase ?? 'webapps', catalinaPath)
+      const web = candidate.web ?? (docBase && (path.isAbsolute(docBase) || hostBase) ? docBase : undefined)
+      const webapp = await webFolder(root, base, cwd, { ...candidate, web, webBase: candidate.web ? cwd : hostBase })
+      deployment = webapp ? { webapp } : {}
+    }
+    const server = { name, source: candidate.source, ...deployment, ...(port && { port }), ...(vmArgs && { vmArgs }),
       ...(validContextPath(contextPath) && { contextPath }),
-      ...(context?.name === 'Context' && { contextXml: relativePath(root, contextFile) }) }
+      ...await deployContext(root, deployment.webapp, contextFile, allowed) }
     servers.set(JSON.stringify(server), server)
+  }
+  if (!file && servers.size === 0) {
+    const war = await fromMaven()
+    if (war) {
+      const { contextFile, deploymentNotice, ...deployment } = war
+      const server = { name: 'Maven WAR', ...deployment, ...(deploymentNotice && { deploymentNotice }),
+        ...await deployContext(root, deployment.webapp, contextFile, allowed) }
+      servers.set(JSON.stringify(server), server)
+    }
   }
   return { servers: [...servers.values()], notes: [...notes] }
 }

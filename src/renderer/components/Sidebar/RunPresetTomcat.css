@@ -1,31 +1,87 @@
 /* The Tomcat fields of the run preset dialog (RunPresetTomcatFields) */
+.modal-content.run-preset-dialog[data-tomcat] { width: min(680px, calc(100vw - 32px)); }
 .run-preset-tomcat {
   display: grid;
-  gap: 4px;
-  padding: 8px 10px 4px;
-  margin-bottom: 6px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 4px);
-  background: color-mix(in srgb, var(--accent) 3%, var(--bg-primary));
+  gap: 14px;
+  min-width: 0;
 }
-.run-preset-tomcat-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 8px; }
+.run-preset-tomcat-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+.run-preset-tomcat-section > h3 { margin: 0; color: var(--text-primary); font-size: 15px; font-weight: 650; }
+.run-preset-tomcat-help {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.run-preset-tomcat .form-group > .run-preset-tomcat-help { margin-top: 5px; }
+.run-preset-tomcat-label-row { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 8px; }
+.run-preset-tomcat-label-row label { font-size: 13px; }
+.run-preset-tomcat-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--warning) 50%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 10%, var(--bg-primary));
+}
+.run-preset-tomcat-notice-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-primary));
+  color: var(--text-primary);
+}
+.run-preset-tomcat-notice-copy strong { color: var(--text-primary); font-size: 15px; }
+.run-preset-tomcat-notice-copy p { margin: 3px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+.run-preset-tomcat button.run-preset-tomcat-download { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; white-space: nowrap; }
+.run-preset-tomcat-footer-hint { flex: 1; min-width: min(210px, 100%); margin: 0; color: var(--text-secondary); font-size: 12px; line-height: 1.4; }
+.run-preset-dialog[data-tomcat] .run-preset-footer .modal-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.run-preset-tomcat-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 10px; }
 .run-preset-tomcat select { width: 100%; }
-.run-preset-tomcat .run-preset-prepare-options { margin-bottom: 4px; }
-.run-preset-tomcat > .run-preset-warn { display: block; margin-bottom: 4px; }
-.run-preset-tomcat-local { display: block; margin: -2px 0 4px; }
+.run-preset-tomcat-local {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.run-preset-tomcat-local code { color: var(--text-primary); font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
+@container run-preset (max-width: 500px) {
+  .run-preset-tomcat-notice { grid-template-columns: auto minmax(0, 1fr); }
+  .run-preset-tomcat button.run-preset-tomcat-download { grid-column: 2; justify-self: start; }
+}
 
-/* 기동 전 빌드: four choices in two rows */
-.run-preset-tomcat .run-preset-prepare-options { grid-template-columns: 1fr 1fr; }
+/* 기동 전 빌드 */
+.run-preset-tomcat .run-preset-prepare-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); margin-bottom: 5px; }
+.run-preset-tomcat .run-preset-prepare-options strong { overflow-wrap: anywhere; }
 .run-preset-prepare-note { display: block; margin-bottom: 4px; }
 
 /* 이클립스 설정에서 채우기 and what it read */
-.run-preset-eclipse { display: grid; gap: 4px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border); }
+.run-preset-eclipse { display: grid; gap: 7px; }
 .run-preset-tomcat button.run-preset-eclipse-btn {
   display: inline-flex;
   align-items: center;
   justify-self: start;
   gap: 5px;
-  padding: 4px 10px;
+  min-height: 32px;
+  padding: 5px 10px;
   border: 1px solid var(--border-strong, var(--border));
   border-radius: var(--radius-sm, 4px);
   background: var(--bg-primary);
@@ -47,7 +103,8 @@
   line-height: 1.5;
 }
 .run-preset-eclipse-read li { overflow-wrap: anywhere; }
-.run-preset-eclipse .run-preset-warn { margin: 0; }
+.run-preset-eclipse .run-preset-warn { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.run-preset-import-result { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 8px; }
 
 /* Imported server choices, the context.xml and the approved jars */
 .run-preset-servers { display: grid; gap: 4px; }
@@ -80,5 +137,5 @@
 
 /* 빠르게 채우기: the import buttons above their results */
 .run-preset-quick-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.run-preset-quick-fill > .run-preset-hint { margin-right: 2px; }
+.run-preset-tomcat button.run-preset-eclipse-btn[data-primary] { border-color: var(--accent); color: var(--text-primary); }
 .run-preset-tomcat-advanced { display: grid; gap: 4px; }

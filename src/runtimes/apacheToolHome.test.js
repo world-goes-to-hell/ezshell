@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { findLocalApacheTools, inspectLocalTomcat6, unpackedApacheHome } from './apacheToolHome.js'
+import { findLocalApacheTools, findRegisteredIdeaMaven, inspectLocalTomcat6, unpackedApacheHome } from './apacheToolHome.js'
 
 let root
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-apache-home-')) })
@@ -64,5 +64,18 @@ describe('Apache tool homes', () => {
       expect.objectContaining({ tool: 'maven', version: '3.6.3', managed: false }),
       expect.objectContaining({ tool: 'maven', version: '3.9.16', folder: 'maven3', managed: false })
     ]))
+  })
+
+  it('finds Maven in a registered Toolbox installation with the maven-plugin layout', async () => {
+    const installation = 'Toolbox/IntelliJ IDEA'
+    const maven = `${installation}/plugins/maven-plugin/lib/maven3`
+    file(`${maven}/bin/mvn.cmd`)
+    file(`${maven}/lib/maven-core-3.9.16.jar`)
+    const readHomes = async () => ['//server/share', path.join(root, installation)]
+    const home = fs.realpathSync(path.join(root, maven))
+    expect(await findRegisteredIdeaMaven({ platform: 'win32', readHomes })).toBe(home)
+    expect(await findRegisteredIdeaMaven({ platform: 'linux', readHomes })).toBeNull()
+    expect(findLocalApacheTools({ platform: 'win32', env: { IDEA_HOME: path.join(root, installation) } }))
+      .toContainEqual(expect.objectContaining({ tool: 'maven', home, version: '3.9.16' }))
   })
 })

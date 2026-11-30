@@ -68,10 +68,13 @@
 
 ## Tomcat, 이클립스와 워크스페이스
 
+- 구성 창은 실행 환경에서 Tomcat과 JDK를 보여 주고, 프로젝트 설정과 배포 및 접속을 이어서 표시한다. 사용할 Tomcat이 없으면 상단의 **Tomcat 다운로드**가 개발 도구의 버전 선택을 바로 연다. **실행 구성으로 돌아가기**나 Esc로 돌아오면 입력값과 가져오기 결과를 유지하고 로컬 도구 목록을 다시 읽는다. 사용할 Tomcat이 하나뿐인 새 구성은 해당 버전을 선택한다.
+- 개발 도구의 **JBR 받기**는 JDK 다운로드를 JetBrains Runtime으로 열고, 버전 선택이 보이도록 스크롤한 뒤 포커스를 옮긴다.
 - 준비가 끝나면 main이 워크트리의 웹 폴더를 다시 검사하고 실행별 `CATALINA_BASE`를 만든다. 원본 설치 `conf`는 읽고, HTTP `127.0.0.1`과 명시적 `Context`를 임시 `server.xml`에 설정한다. 원본 설치 폴더는 `CATALINA_HOME`으로 사용한다. 실행 종료 때 base를 정리하고, 같은 구성을 다시 실행할 때 이전에 비정상 종료한 프로세스의 base도 정리한다.
 - 이클립스 가져오기는 프로젝트 안의 `.classpath`·`.settings`에서 소스·라이브러리·웹 폴더·컨텍스트·Java 버전·인코딩을 읽어 구성 창의 초안을 채운다. 사용자가 저장하면 적용된다. 이클립스식 빌드는 지정된 Java 버전과 인코딩으로 `javac`를 실행한다. 소스 인코딩 설정이 없으면 MS949를 사용한다. `userData/runtimes/tomcat-classes/`의 구성·워크트리별 출력에 클래스와 리소스를 둔다. 다음 빌드는 바뀐 소스를 다시 컴파일하고 지운 소스의 클래스와 리소스를 정리한다. 그 출력은 Tomcat의 `/WEB-INF/classes`와 바로 반영에서도 쓴다.
 - 워크스페이스 가져오기는 잠금 해제된 본창에서 사용자가 고른 Eclipse 폴더의 서버 설정과 `.launch`를 읽는다. 프로젝트별 폴더 승인은 `run-workspace-folders.json`에 둔다. 자체 관리하는 Tomcat 경로와 자격 증명으로 보이는 VM 인자는 가져오지 않는다. 컨텍스트 참조는 현재 워크트리 또는 이 프로젝트에 승인된 워크스페이스의 실제 파일이어야 한다. main은 실행 직전에 경로를 다시 검사하고 `Resource`·`Environment`·`Parameter`를 그 실행의 컨텍스트에 쓴다. JDBC 드라이버가 없으면 오류 묶음에 남긴다. 승인한 외부 JAR은 Tomcat 7의 가상 클래스패스 또는 8 이상의 `/WEB-INF/lib`에 연결한다.
 - **IntelliJ·VS Code 설정**은 선택한 실행 폴더와 워크트리 루트에서 읽는다. IntelliJ의 로컬 Tomcat과 Smart Tomcat(`.run/*.run.xml`, `.idea/runConfigurations/*.xml`, `.idea/workspace.xml`), VS Code의 Java Tomcat Bootstrap 실행과 Community Server Connectors의 서버 JSON을 지원한다. **설정 파일 선택…**으로 별도 위치의 설정 파일도 직접 고를 수 있다. 읽을 수 있는 포트·컨텍스트 경로·웹 폴더·VM 인자·`META-INF/context.xml` 참조를 구성 초안으로 가져온다. 여러 실행 설정이면 사용자가 하나를 고른다. 웹 폴더와 추가 XML은 검증한 워크트리 안에서만 찾고, 지원하는 VM 인자만 가져온다. Tomcat·JDK와 기동 전 빌드는 ezShell 실행 구성에서 선택한다. [설정 읽기](../../src/ipc/tomcatIdeImport.js)
+  - IntelliJ의 아티팩트는 검증한 배포 출력 폴더를 사용한다. 출력이 없을 때는 선택한 실행 폴더의 `pom.xml`에서 WAR 배포 경로를 계산할 수 있으면 Maven `package`와 그 웹 폴더를 채운다. IDEA 설정 파일이 없는 Maven WAR도 같은 방식으로 읽는다. 폴더를 확정하지 못하면 입력을 비우고 이유를 표시한다. 기존 실행 확인 뒤 프로젝트 래퍼, 보관함 Maven, 발견된 로컬 Maven, PATH의 `mvn` 순으로 빌드 도구를 고른다. Tomcat은 Maven이 성공한 뒤 검증된 출력 폴더를 배포한다. POM이 프로젝트 안의 JAR를 직접 참조하는데 파일이 없으면 가져오기 화면에서 알려 준다. [Apache Maven WAR Plugin](https://maven.apache.org/plugins/maven-war-plugin/war-mojo.html#webappDirectory)
 - `logEncoding`은 `auto`·`utf-8`·`ms949`다. Unix PTY의 자동 모드는 UTF-8 오류가 이어지면 MS949로 전환한다. Windows ConPTY는 전용 콘솔 코드 페이지에서 이미 해석한 문자열을 보낸다. 선택 모드는 Java 표준 출력·오류와 Tomcat의 복사된 로그 설정에도 적용한다. 화면·오류 판정·MCP는 같은 디코딩 결과를 사용한다.
 
 **바꾸면 안 되는 것**

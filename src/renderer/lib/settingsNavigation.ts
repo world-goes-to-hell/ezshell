@@ -8,6 +8,10 @@ export interface OpenSettings {
   tab: string
   /** 개발 도구: the JDK version to have picked for 받기 */
   jdkFeature?: number
+  /** 개발 도구: open the Tomcat version picker */
+  tomcatDownload?: boolean
+  /** Called once after the settings dialog closes */
+  onClose?: () => void
 }
 
 /** The JDK version a request asked for, taken once by the JDK settings when they open */

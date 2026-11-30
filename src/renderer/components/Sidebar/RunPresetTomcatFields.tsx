@@ -5,11 +5,11 @@
 // confirmed before it first runs, like a typed command (the dialog says it once, at the bottom).
 // Quick fills: `이클립스 설정` fills the web folder and context path from the Eclipse project's settings and
 // shows what else it read; `워크스페이스 서버` fills the VM arguments, port, context and context.xml from a
-// server of an Eclipse workspace. `IntelliJ·VS Code 설정` fills the same fields from an IDE's Tomcat launch.
+// server of an Eclipse workspace. The IDE import can also fill a Maven WAR build and its output.
 // The context.xml (JNDI) is pointed at, never copied into the preset; jars approved from a diagnosis can
 // only be taken away here.
-import { useEffect, useRef, useState } from 'react'
-import { RiCloseLine, RiDownloadLine, RiFileCodeLine, RiFolder3Line, RiServerLine } from 'react-icons/ri'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { RiCloseLine, RiDownloadLine, RiFileCodeLine, RiFolder3Line, RiServerLine, RiLink } from 'react-icons/ri'
 import { eclipseFill, eclipseSummary, PLAIN_TEXT_WARNING, secretVmArgNames, shortPath, workspaceServerFill, type PresetDraft } from '../../lib/runPresets'
 import type { WorkspaceServer } from '../../types'
 import { runPresetApi } from '../../stores/runPresetStore'
@@ -19,49 +19,8 @@ import './RunPresetTomcat.css'
 export const tomcatLabel = (tool: ApacheToolRuntime) =>
   [`Tomcat ${tool.version ?? tool.series ?? '(버전 모름)'}`, tool.managed ? '' : '· 이 PC'].filter(Boolean).join(' ')
 
-export function RunPresetTomcatFields({ folder, relative, draft, set, tomcats, onToSettings }: {
-  /** The worktree */
-  folder: string
-  /** Where the build runs (the preset's folder) */
-  relative: string
-  draft: PresetDraft
-  set: (patch: Partial<PresetDraft>) => void
-  /** The store's and found Tomcats; null while the list loads */
-  tomcats: ApacheToolRuntime[] | null
-  onToSettings: () => void
-}) {
-  const [webapps, setWebapps] = useState<string[]>([])
-  // The build.xml's targets in the preset's folder: null while asked, [] when there are none
-  const [targets, setTargets] = useState<string[] | null>(null)
-  const [targetsError, setTargetsError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let active = true
-    void runPresetApi().runPresetWebapps?.(folder).then(result => {
-      if (active && Array.isArray(result?.folders)) setWebapps(result.folders.filter(item => typeof item === 'string'))
-    }).catch(() => {})
-    return () => { active = false }
-  }, [folder])
-
-  const wantsAnt = draft.prepareTool === 'ant'
-  useEffect(() => {
-    if (!wantsAnt) return
-    const ask = runPresetApi().runPresetAntTargets
-    if (!ask) { setTargets([]); return }
-    let active = true
-    setTargets(null)
-    setTargetsError(null)
-    const timer = window.setTimeout(() => {
-      ask(folder, relative).then(result => {
-        if (!active) return
-        const list = Array.isArray(result?.targets) ? result.targets.filter(item => typeof item === 'string') : []
-        setTargets(list)
-        if (result?.ok === false && result.error) setTargetsError(result.error)
-      }, () => { if (active) setTargets([]) })
-    }, 300)
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [folder, relative, wantsAnt])
-
+/** Keep the import result with the draft while the settings window is open. */
+export function useTomcatImports(folder: string, relative: string, set: (patch: Partial<PresetDraft>) => void) {
   const importKey = JSON.stringify([folder, relative])
   const currentImportKey = useRef(importKey)
   currentImportKey.current = importKey
@@ -130,134 +89,223 @@ export function RunPresetTomcatFields({ folder, relative, draft, set, tomcats, o
     set(workspaceServerFill(server))
     setSelectedServer(index)
   }
+  return { eclipse, importedServers, selectedServer, reading, canImport, canWorkspace, canIde, importEclipse, readServers, chooseServer }
+}
 
+export function RunPresetTomcatFields({ folder, relative, draft, set, tomcats, imports, projectFolderField, jdkField, onTomcatDownload }: {
+  folder: string
+  relative: string
+  draft: PresetDraft
+  set: (patch: Partial<PresetDraft>) => void
+  tomcats: ApacheToolRuntime[] | null | 'error'
+  imports: ReturnType<typeof useTomcatImports>
+  projectFolderField: ReactNode
+  jdkField: ReactNode
+  onTomcatDownload: () => void
+}) {
+  const [webapps, setWebapps] = useState<string[]>([])
+  const [targets, setTargets] = useState<string[] | null>(null)
+  const [targetsError, setTargetsError] = useState<string | null>(null)
+  const deploymentSection = useRef<HTMLElement>(null)
+  const webappInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    let active = true
+    void runPresetApi().runPresetWebapps?.(folder).then(result => {
+      if (active && Array.isArray(result?.folders)) setWebapps(result.folders.filter(item => typeof item === 'string'))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [folder])
+
+  const wantsAnt = draft.prepareTool === 'ant'
+  useEffect(() => {
+    if (!wantsAnt) return
+    const ask = runPresetApi().runPresetAntTargets
+    if (!ask) { setTargets([]); return }
+    let active = true
+    setTargets(null)
+    setTargetsError(null)
+    const timer = window.setTimeout(() => {
+      ask(folder, relative).then(result => {
+        if (!active) return
+        const list = Array.isArray(result?.targets) ? result.targets.filter(item => typeof item === 'string') : []
+        setTargets(list)
+        if (result?.ok === false && result.error) setTargetsError(result.error)
+      }, () => { if (active) setTargets([]) })
+    }, 300)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [folder, relative, wantsAnt])
+
+  const { eclipse, importedServers, selectedServer, reading, canImport, canWorkspace, canIde, importEclipse, readServers, chooseServer } = imports
+  const selectedImport = selectedServer === null ? undefined : importedServers?.servers[selectedServer]
   const where = relative === '.' ? '프로젝트 폴더' : relative
-  const known = tomcats?.some(tool => tool.id === draft.tomcat)
+  const available = Array.isArray(tomcats) ? tomcats : []
+  const missing = Array.isArray(tomcats) && available.length === 0
+  const missingSelection = Boolean(draft.tomcat && Array.isArray(tomcats) && !available.some(tool => tool.id === draft.tomcat))
+  const runtimeNotice = tomcats === 'error' ? 'Tomcat 목록을 불러오지 못했습니다' : missing ? 'Tomcat을 설치해야 합니다'
+    : missingSelection ? '저장된 Tomcat을 찾을 수 없습니다' : null
   return (
     <div className="run-preset-tomcat">
-      {(canImport || canWorkspace || canIde) && (
-        <div className="run-preset-eclipse">
-          <div className="run-preset-quick-fill">
-            <span className="run-preset-hint">빠르게 채우기</span>
-            {canImport && (
-              <button type="button" className="run-preset-eclipse-btn" onClick={() => void importEclipse()} disabled={reading}
-                title={`${where}의 .classpath·.settings 를 읽어 웹 폴더와 컨텍스트 경로를 채웁니다`}>
-                <RiDownloadLine size={13} aria-hidden="true" /> {reading ? '읽는 중…' : '이클립스 설정'}
-              </button>
-            )}
-            {canWorkspace && (
-              <button type="button" className="run-preset-eclipse-btn" onClick={() => void readServers('workspace')} disabled={reading}
-                title="이클립스 워크스페이스 폴더를 고르면 Servers 의 server.xml·context.xml 과 실행 설정의 VM 인자를 읽습니다">
-                <RiServerLine size={13} aria-hidden="true" /> 워크스페이스 서버
-              </button>
-            )}
-            {canIde && (
-              <button type="button" className="run-preset-eclipse-btn" onClick={() => void readServers('ide')} disabled={reading}>
-                <RiFileCodeLine size={13} aria-hidden="true" /> IntelliJ·VS Code 설정
-              </button>
-            )}
+      <section className="run-preset-tomcat-section" aria-labelledby="run-preset-runtime-heading">
+        <h3 id="run-preset-runtime-heading">실행 환경</h3>
+        {runtimeNotice && (
+          <div className="run-preset-tomcat-notice">
+            <span className="run-preset-tomcat-notice-icon"><RiServerLine size={20} aria-hidden="true" /></span>
+            <div className="run-preset-tomcat-notice-copy" role="status">
+              <strong>{runtimeNotice}</strong>
+              <p>{tomcats === 'error' ? '개발 도구에서 설치된 Tomcat을 확인한 뒤 이 화면으로 돌아오세요.'
+                : missing ? '이 PC에서 사용할 수 있는 Tomcat이 없습니다. 프로젝트에 맞는 버전을 받아 주세요.'
+                : '설치된 Tomcat을 다시 선택하거나 프로젝트에 맞는 버전을 받아 주세요.'}</p>
+            </div>
+            <button type="button" className="btn-primary modal-btn run-preset-tomcat-download" onClick={onTomcatDownload}>
+              <RiDownloadLine size={16} aria-hidden="true" /> Tomcat 다운로드
+            </button>
           </div>
-          <span className="run-preset-hint">가져온 값은 칸만 채웁니다. 저장해야 반영됩니다.</span>
-          {eclipse && ('error' in eclipse
-            ? <p className="run-preset-warn" role="alert">{eclipse.error}</p>
-            : <ul className="run-preset-eclipse-read" aria-label="이클립스 설정에서 읽은 것">
-                {eclipse.lines.map((line, index) => <li key={index}>{line}</li>)}
-              </ul>)}
-          {importedServers && <>
-            {importedServers.error && <p className="run-preset-warn" role="alert">{importedServers.error}</p>}
-            {importedServers.servers.length > 0 && (
-              <div className="run-preset-servers" role="radiogroup" aria-label={`${importedServers.name} 의 서버`}>
-                {importedServers.servers.map((server, index) => (
-                  <label key={`${index}:${server.name}`} className="run-preset-server" data-on={selectedServer === index || undefined}>
-                    <input type="radio" name="run-preset-server" checked={selectedServer === index} onChange={() => chooseServer(server, index)} />
-                    <span>
-                      <strong>{server.name}</strong>
-                      <small>{[server.source, server.webapp, server.port && `포트 ${server.port}`, server.contextPath && `경로 ${server.contextPath}`, server.vmArgs && 'VM 인자', server.contextXml && 'context.xml'].filter(Boolean).join(' · ') || '읽은 값 없음'}</small>
-                    </span>
-                  </label>
-                ))}
-                {selectedServer !== null && importedServers.servers[selectedServer] && (
-                  <small className="run-preset-hint">{importedServers.servers[selectedServer].name} 값으로 채웠습니다. VM 인자·context.xml은 고급에 있습니다.</small>
-                )}
+        )}
+        <div className={missing || tomcats === 'error' ? undefined : 'run-preset-fields'}>
+          {!missing && tomcats !== 'error' && (
+            <div className="form-group">
+              <div className="run-preset-tomcat-label-row">
+                <label htmlFor="run-preset-tomcat">Tomcat</label>
+                {available.length > 0 && !missingSelection && <button type="button" className="run-preset-link" onClick={onTomcatDownload}>다른 버전 받기</button>}
               </div>
-            )}
-            {importedServers.notes.map(note => <small key={note} className="run-preset-hint">{note}</small>)}
-            {importedServers.kind === 'ide' && (
-              <button type="button" className="run-preset-eclipse-btn" disabled={reading} onClick={() => void readServers('ide', true)}>설정 파일 선택…</button>
-            )}
-          </>}
+              <select id="run-preset-tomcat" value={draft.tomcat} disabled={tomcats === null} onChange={event => set({ tomcat: event.target.value })}>
+                <option value="" disabled>{tomcats === null ? '설치된 Tomcat 확인 중…' : '사용할 Tomcat 선택'}</option>
+                {available.map(tool => <option key={tool.id} value={tool.id}>{tomcatLabel(tool)}</option>)}
+                {missingSelection && <option value={draft.tomcat} disabled>{draft.tomcat} (이 PC에서 찾을 수 없음)</option>}
+              </select>
+            </div>
+          )}
+          {jdkField}
         </div>
-      )}
-      <div className="form-group">
-        <label htmlFor="run-preset-tomcat">Tomcat</label>
-        {tomcats !== null && tomcats.length === 0 ? (
-          <div className="run-preset-reload-missing" data-selected>
-            <small>받거나 찾은 Tomcat 이 없습니다.</small>
-            <button type="button" className="run-preset-link" onClick={onToSettings}>설정 &gt; 개발 도구에서 받기</button>
+      </section>
+      <section className="run-preset-tomcat-section" aria-labelledby="run-preset-import-heading">
+        <h3 id="run-preset-import-heading">프로젝트 설정</h3>
+        {projectFolderField}
+        {(canImport || canWorkspace || canIde) && (
+          <div className="run-preset-eclipse">
+            <p className="run-preset-tomcat-help">기존 IDE 설정을 가져오거나 아래에서 배포 값을 직접 입력하세요.</p>
+            <div className="run-preset-quick-fill">
+              {canIde && (
+                <button type="button" className="run-preset-eclipse-btn" data-primary onClick={() => void readServers('ide')} disabled={reading}
+                  title="IDE 배포 설정을 가져옵니다. Maven WAR 프로젝트는 pom.xml에서 빌드와 웹 폴더를 찾습니다.">
+                  <RiFileCodeLine size={14} aria-hidden="true" /> IntelliJ·VS Code 설정
+                </button>
+              )}
+              {canImport && (
+                <button type="button" className="run-preset-eclipse-btn" onClick={() => void importEclipse()} disabled={reading}
+                  title={`${where}의 .classpath·.settings 를 읽어 웹 폴더와 컨텍스트 경로를 채웁니다`}>
+                  <RiFileCodeLine size={14} aria-hidden="true" /> 이클립스 설정
+                </button>
+              )}
+              {canWorkspace && (
+                <button type="button" className="run-preset-eclipse-btn" onClick={() => void readServers('workspace')} disabled={reading}
+                  title="이클립스 워크스페이스 폴더를 고르면 Servers 의 server.xml·context.xml 과 실행 설정의 VM 인자를 읽습니다">
+                  <RiServerLine size={13} aria-hidden="true" /> 워크스페이스 서버
+                </button>
+              )}
+            </div>
+            {reading && <p className="run-preset-tomcat-help" role="status">프로젝트 설정을 읽고 있습니다…</p>}
+            {eclipse && ('error' in eclipse
+              ? <p className="run-preset-warn" role="alert">{eclipse.error}</p>
+              : <ul className="run-preset-eclipse-read" aria-label="이클립스 설정에서 읽은 것">
+                  {eclipse.lines.map((line, index) => <li key={index}>{line}</li>)}
+                </ul>)}
+            {importedServers && <>
+              {importedServers.error && <p className="run-preset-warn" role="alert">{importedServers.error}</p>}
+              {importedServers.servers.length > 1 && !selectedImport && <p className="run-preset-tomcat-help">가져올 실행 설정을 선택하세요.</p>}
+              {selectedImport && (
+                <div className="run-preset-import-result">
+                  <p className="run-preset-tomcat-help" role="status"><strong>{selectedImport.name}</strong> 설정을 가져왔습니다.</p>
+                  <button type="button" className="run-preset-eclipse-btn" onClick={() => {
+                    deploymentSection.current?.scrollIntoView({ block: 'start' })
+                    webappInput.current?.focus({ preventScroll: true })
+                  }}>배포 설정 확인</button>
+                </div>
+              )}
+              {selectedImport?.deploymentNotice && <p className="run-preset-warn" role="status">{selectedImport.deploymentNotice}</p>}
+              {importedServers.servers.length > 0 && (
+                <div className="run-preset-servers" role="radiogroup" aria-label={`${importedServers.name} 의 서버`}>
+                  {importedServers.servers.map((server, index) => (
+                    <label key={`${index}:${server.name}`} className="run-preset-server" data-on={selectedServer === index || undefined}>
+                      <input type="radio" name="run-preset-server" checked={selectedServer === index} onChange={() => chooseServer(server, index)} />
+                      <span>
+                        <strong>{server.name}</strong>
+                        <small>{[server.source, server.webapp, server.prepare && `Maven ${server.prepare.goals}`, server.port && `포트 ${server.port}`, server.contextPath && `경로 ${server.contextPath}`, server.vmArgs && 'VM 인자', server.contextXml && 'context.xml'].filter(Boolean).join(' · ') || '읽은 값 없음'}</small>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              )}
+              {importedServers.notes.map(note => <small key={note} className="run-preset-hint">{note}</small>)}
+              {importedServers.kind === 'ide' && (
+                <button type="button" className="run-preset-eclipse-btn" disabled={reading} onClick={() => void readServers('ide', true)}>설정 파일 선택…</button>
+              )}
+            </>}
           </div>
-        ) : (
-          <select id="run-preset-tomcat" value={draft.tomcat} onChange={event => set({ tomcat: event.target.value })}>
-            {!draft.tomcat && <option value="">{tomcats === null ? '찾는 중…' : 'Tomcat 고르기'}</option>}
-            {tomcats?.map(tool => <option key={tool.id} value={tool.id}>{tomcatLabel(tool)}</option>)}
-            {draft.tomcat && tomcats !== null && !known && <option value={draft.tomcat}>{draft.tomcat} (보관함에 없음)</option>}
-          </select>
         )}
-      </div>
-      <div className="form-group">
-        <label htmlFor="run-preset-webapp">웹 폴더 <span className="run-preset-hint">(WEB-INF 가 든 폴더)</span></label>
-        <div className="run-preset-folder-input">
-          <RiFolder3Line size={13} aria-hidden="true" />
-          <input id="run-preset-webapp" list="run-preset-webapps" value={draft.webapp} placeholder="예: WebContent, src/main/webapp"
-            onChange={event => set({ webapp: event.target.value })} spellCheck={false} autoComplete="off" />
-          <datalist id="run-preset-webapps">
-            {webapps.map(name => <option key={name} value={name} />)}
-          </datalist>
-        </div>
-      </div>
-      <div className="run-preset-tomcat-row">
+      </section>
+      <section ref={deploymentSection} className="run-preset-tomcat-section" aria-labelledby="run-preset-deployment-heading">
+        <h3 id="run-preset-deployment-heading">배포 및 접속</h3>
         <div className="form-group">
-          <label htmlFor="run-preset-context">컨텍스트 경로</label>
-          <input id="run-preset-context" value={draft.contextPath} placeholder="/" maxLength={65}
-            onChange={event => set({ contextPath: event.target.value })} spellCheck={false} autoComplete="off" />
+          <label htmlFor="run-preset-webapp">배포 폴더</label>
+          <div className="run-preset-folder-input">
+            <RiFolder3Line size={14} aria-hidden="true" />
+            <input id="run-preset-webapp" ref={webappInput} list="run-preset-webapps" value={draft.webapp} placeholder="예: target/my-app, WebContent" aria-describedby="run-preset-webapp-help"
+              onChange={event => set({ webapp: event.target.value })} spellCheck={false} autoComplete="off" />
+            <datalist id="run-preset-webapps">
+              {webapps.map(name => <option key={name} value={name} />)}
+            </datalist>
+          </div>
+          <p id="run-preset-webapp-help" className="run-preset-tomcat-help">프로젝트 기준으로 WEB-INF가 들어 있는 폴더를 지정하세요. Maven WAR는 빌드 결과 폴더를 지정합니다.</p>
         </div>
-        <div className="form-group">
-          <label htmlFor="run-preset-port">포트</label>
-          <input id="run-preset-port" inputMode="numeric" value={draft.portText} placeholder="8080" maxLength={5}
-            onChange={event => set({ portText: event.target.value.replace(/[^0-9]/g, '') })} autoComplete="off" />
+        <div className="form-group" role="radiogroup" aria-label="기동 전 빌드">
+          <span className="run-preset-field-label">기동 전 빌드</span>
+          <div className="run-preset-reload-options run-preset-prepare-options">
+            {([['none', '없음'], ['ant', 'Ant 타깃'], ['maven', 'Maven 목표'], ['eclipse', '이클립스식']] as const).map(([value, label]) => (
+              <label key={value} className="run-preset-reload-option" data-on={draft.prepareTool === value || undefined}>
+                <input type="radio" name="run-preset-prepare" value={value} checked={draft.prepareTool === value}
+                  onChange={() => set({ prepareTool: value })} />
+                <strong>{label}</strong>
+              </label>
+            ))}
+          </div>
+          {draft.prepareTool === 'none' && <p className="run-preset-tomcat-help">배포 폴더가 이미 준비되어 있으면 빌드 없이 사용할 수 있습니다.</p>}
+          {draft.prepareTool === 'ant' && (
+            targets !== null && targets.length === 0 ? (
+              <small className="run-preset-warn">{targetsError ?? '이 폴더의 build.xml 에서 타깃을 찾지 못했습니다. 폴더를 확인해 주세요.'}</small>
+            ) : (
+              <select aria-label="Ant 타깃" value={draft.antTarget} onChange={event => set({ antTarget: event.target.value })}>
+                {!draft.antTarget && <option value="">{targets === null ? '찾는 중…' : '타깃 고르기'}</option>}
+                {targets?.map(target => <option key={target} value={target}>{target}</option>)}
+                {draft.antTarget && targets !== null && !targets.includes(draft.antTarget) && <option value={draft.antTarget}>{draft.antTarget} (build.xml 에 없음)</option>}
+              </select>
+            )
+          )}
+          {draft.prepareTool === 'eclipse' && (
+            <small className="run-preset-hint run-preset-prepare-note">build.xml 없이 이클립스 설정(.classpath 의 소스·lib)으로 javac 컴파일합니다. 결과는 프로젝트가 아니라 앱 폴더에 둡니다.</small>
+          )}
+          {draft.prepareTool === 'maven' && (
+            <input className="run-preset-command" aria-label="Maven 목표" value={draft.mavenGoals} placeholder="예: package" aria-describedby="run-preset-maven-prepare-help"
+              onChange={event => set({ mavenGoals: event.target.value })} spellCheck={false} autoComplete="off" />
+          )}
+          {draft.prepareTool === 'maven' && <p id="run-preset-maven-prepare-help" className="run-preset-tomcat-help">{where}에서 Maven 빌드를 마친 뒤 배포합니다.</p>}
         </div>
-      </div>
-      {/* main opens the HTTP connector on the loopback only (src/ipc/tomcatRun.js) */}
-      <small className="run-preset-hint run-preset-tomcat-local">이 PC 에서만 열립니다 (http://127.0.0.1:{draft.portText || '8080'}{draft.contextPath.trim() || '/'}).</small>
-      <div className="form-group" role="radiogroup" aria-label="기동 전 빌드">
-        <span className="run-preset-field-label">기동 전 빌드 <span className="run-preset-hint">({where}에서)</span></span>
-        <div className="run-preset-reload-options run-preset-prepare-options">
-          {([['none', '없음'], ['ant', 'Ant 타깃'], ['maven', 'Maven 목표'], ['eclipse', '이클립스식']] as const).map(([value, label]) => (
-            <label key={value} className="run-preset-reload-option" data-on={draft.prepareTool === value || undefined}>
-              <input type="radio" name="run-preset-prepare" value={value} checked={draft.prepareTool === value}
-                onChange={() => set({ prepareTool: value })} />
-              <strong>{label}</strong>
-            </label>
-          ))}
+        <div className="run-preset-tomcat-row">
+          <div className="form-group">
+            <label htmlFor="run-preset-context">접속 경로 <span className="run-preset-hint">(컨텍스트)</span></label>
+            <input id="run-preset-context" value={draft.contextPath} placeholder="/" maxLength={65}
+              onChange={event => set({ contextPath: event.target.value })} spellCheck={false} autoComplete="off" />
+          </div>
+          <div className="form-group">
+            <label htmlFor="run-preset-port">포트</label>
+            <input id="run-preset-port" inputMode="numeric" value={draft.portText} placeholder="8080" maxLength={5}
+              onChange={event => set({ portText: event.target.value.replace(/[^0-9]/g, '') })} autoComplete="off" />
+          </div>
         </div>
-        {draft.prepareTool === 'ant' && (
-          targets !== null && targets.length === 0 ? (
-            <small className="run-preset-warn">{targetsError ?? '이 폴더의 build.xml 에서 타깃을 찾지 못했습니다. 폴더를 확인해 주세요.'}</small>
-          ) : (
-            <select aria-label="Ant 타깃" value={draft.antTarget} onChange={event => set({ antTarget: event.target.value })}>
-              {!draft.antTarget && <option value="">{targets === null ? '찾는 중…' : '타깃 고르기'}</option>}
-              {targets?.map(target => <option key={target} value={target}>{target}</option>)}
-              {draft.antTarget && targets !== null && !targets.includes(draft.antTarget) && <option value={draft.antTarget}>{draft.antTarget} (build.xml 에 없음)</option>}
-            </select>
-          )
-        )}
-        {draft.prepareTool === 'eclipse' && (
-          <small className="run-preset-hint run-preset-prepare-note">build.xml 없이 이클립스 설정(.classpath 의 소스·lib)으로 javac 컴파일합니다. 결과는 프로젝트가 아니라 앱 폴더에 둡니다.</small>
-        )}
-        {draft.prepareTool === 'maven' && (
-          <input className="run-preset-command" aria-label="Maven 목표" value={draft.mavenGoals} placeholder="예: clean package"
-            onChange={event => set({ mavenGoals: event.target.value })} spellCheck={false} autoComplete="off" />
-        )}
-      </div>
+        {/* main opens the HTTP connector on the loopback only (src/ipc/tomcatRun.js) */}
+        <div className="run-preset-tomcat-local"><RiLink size={15} aria-hidden="true" /><span>이 PC에서 접속</span> <code>http://127.0.0.1:{draft.portText || '8080'}{draft.contextPath.trim() || '/'}</code></div>
+      </section>
     </div>
   )
 }

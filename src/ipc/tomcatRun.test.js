@@ -81,6 +81,15 @@ describe('Tomcat execution presets', () => {
     expect(await launch(m, 'win32')).toMatchObject({ prepareCommand: "& 'mvn' clean package" })
   })
 
+  it('prefers the Maven wrapper of the selected project when preparing a WAR', async () => {
+    const m = preset({ prepare: { tool: 'maven', goals: 'package' } })
+    const tools = () => { throw new Error('A project wrapper was available') }
+    await fs.writeFile(path.join(project, 'mvnw.cmd'), 'fixture')
+    await fs.writeFile(path.join(project, 'mvnw'), 'fixture')
+    expect(await launch(m, 'win32', tools)).toMatchObject({ prepareCommand: '.\\mvnw.cmd package' })
+    expect(await launch(m, 'linux', tools)).toMatchObject({ prepareCommand: './mvnw package' })
+  })
+
   it('creates a separate Catalina base for each run without changing the installation', async () => {
     const p = preset({ port: 8890, contextPath: '/hello', vmArgs: '-Dfoo="with spaces"' })
     const plan = await launch(p, 'win32')

@@ -694,6 +694,9 @@ function localPaneMap() {
     mainWindow.webContents.send('local-pane-map-request', id);
   });
 }
+// The picker's favorite projects and the last place sent to, shared by the capture's 바로작업 and 복사한 내용 보내기:
+// one object, so the two never overwrite each other's file with what they each read first
+const captureTargets = require('./src/quickCapture.js').createCaptureTargets(path.join(userDataPath, 'quick-capture-targets.json'));
 const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   BrowserWindow,
   clipboard,
@@ -716,7 +719,7 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   repoFolders: localGit.repoFolders,
   paneMap: localPaneMap,
   // The picker's favorite projects and the last place a capture went (2026-11-29 user request)
-  targets: require('./src/quickCapture.js').createCaptureTargets(path.join(userDataPath, 'quick-capture-targets.json')),
+  targets: captureTargets,
   storeAttachment: image => ({ preview: imagePreview(image), file: localTerminalClipboard.storeImage(image) }),
   // A capture of ezShell itself keeps a few lines of its state (versions, agents, recent errors) in the log folder
   // for a bug report (설정 > 진단 정보), not in the request: the chat does not need it (2026-11-28 user request).
@@ -1324,6 +1327,26 @@ ipcMain.handle('diagnostics-save', async event => {
     return { success: false, error: '진단 정보를 저장하지 못했습니다.' };
   }
 });
+// The Explorer item "ezShell로 열기 (포터블)" for a portable copy (src/portableExplorerMenu.js): the installer writes
+// the installed app's own item; a portable run offers this in 설정 > 터미널 and keeps it on its file when moved.
+const portableExplorerMenu = require('./src/portableExplorerMenu.js').createPortableExplorerMenu({
+  stateFile: path.join(userDataPath, 'portable-explorer-menu.json')
+});
+const portableMenuAllowed = event => diagnosticsAllowed(event) && !isAppLocked;
+ipcMain.handle('portable-explorer-menu-status', async event => {
+  if (!portableMenuAllowed(event)) return { success: false, error: '본창에서 이용할 수 있습니다.' };
+  return { success: true, ...await portableExplorerMenu.status() };
+});
+ipcMain.handle('portable-explorer-menu-set', async (event, enabled) => {
+  if (!portableMenuAllowed(event)) return { success: false, error: '본창에서 이용할 수 있습니다.' };
+  if (typeof enabled !== 'boolean') return { success: false, error: '잘못된 요청입니다.' };
+  try {
+    return { success: true, ...await (enabled ? portableExplorerMenu.register() : portableExplorerMenu.unregister()) };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+});
+void app.whenReady().then(() => portableExplorerMenu.refresh()).catch(() => {});
 ipcMain.handle('diagnostics-open-logs', async event => {
   if (!diagnosticsAllowed(event)) return { success: false };
   await fs.promises.mkdir(errorLog.directory, { recursive: true }).catch(() => {});
@@ -1383,17 +1406,44 @@ ipcMain.handle('agent-message-storage-remove', (event, filter) => {
   const removed = agentMessageStore.remove(valid, id => kept.has(id));
   return { removed, ...messageStorageState() };
 });
-ipcMain.handle('agent-message-send-copied-text', (event, to, text) => {
-  if (!fromMainWindow(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || isAppLocked) {
-    return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
-  }
+const copiedTextAllowed = event => fromMainWindow(event) && Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame && !isAppLocked;
+ipcMain.handle('agent-message-send-copied-text', (event, to, text, folder) => {
+  if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
   if (typeof to !== 'string' || to === 'user') return { success: false, error: '받을 에이전트를 선택해 주세요.' };
   try {
     agentMessages.sendAsUser({ to, text });
+    // The picker's project of that agent comes first next time (captureTargets checks the folder)
+    if (typeof folder === 'string') captureTargets.remember(folder, to);
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
   }
+});
+// 복사한 내용 보내기 picks its recipient like the capture's 바로작업 (2026-11-30 user request): the active agents
+// grouped by project the same way (src/agentProjects.js), with that picker's favorites and last place
+// The folders last listed: a star is taken only for one of them, as the capture picker does
+let shownSendFolders = new Set();
+ipcMain.handle('agent-send-targets', async event => {
+  if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
+  try {
+    const agents = agentMessages.snapshot().agents
+      .filter(agent => agent.active && typeof agent.cwd === 'string' && agent.cwd)
+      .map(({ id, kind, cwd, role, status }) => ({ id, kind, cwd, role, status }));
+    const { projects, recent } = captureTargets.annotate(await require('./src/quickCapture.js').captureProjects(agents, localGit.repoFolders));
+    shownSendFolders = new Set(projects.map(project => project.folder));
+    return {
+      success: true,
+      recent,
+      projects: projects.map(project => ({ folder: project.folder, name: project.name, favorite: project.favorite, agents: project.agents.map(agent => agent.id) }))
+    };
+  } catch {
+    return { success: false, error: '에이전트 목록을 읽지 못했습니다.' };
+  }
+});
+ipcMain.handle('agent-send-target-favorite', (event, folder, on) => {
+  if (!copiedTextAllowed(event) || typeof folder !== 'string' || typeof on !== 'boolean' || !shownSendFolders.has(folder)) return { success: false };
+  captureTargets.favorite(folder, on);
+  return { success: true };
 });
 ipcMain.handle('agent-hooks-configure', (event, config) => {
   if (!fromMainWindow(event) || isAppLocked) return { success: false };
@@ -1471,12 +1521,13 @@ const runPresets = createRunPresets({
   toolHomeOf: id => runtimes.listTools().some(entry => entry.id === id && entry.tool === 'tomcat') ? runtimes.toolHomeOf(id) : null,
   toolVersionOf: id => runtimes.listTools().find(entry => entry.id === id && entry.tool === 'tomcat')?.version,
   toolHomeFor: kind => {
+    // listTools lists managed installations before discovered tools, including IntelliJ's Maven.
     for (const entry of runtimes.listTools()) {
-      if (entry.tool !== kind || !entry.managed) continue;
+      if (entry.tool !== kind || (!entry.managed && kind !== 'maven')) continue;
       const home = runtimes.toolHomeOf(entry.id);
       if (home) return home;
     }
-    return null;
+    return kind === 'maven' ? require('./src/runtimes/apacheToolHome.js').findRegisteredIdeaMaven() : null;
   },
   enhancedJvmArgs: id => runtimes.enhancedJvmArgs?.(id) ?? null,
   sendState: state => sendToLocalWindow('run-preset-state', state),

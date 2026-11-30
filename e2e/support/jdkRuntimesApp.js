@@ -24,7 +24,11 @@ runtimes.createRuntimes = options => {
   const localNode = path.join(options.userData, 'local-node', 'v24.14.0')
   fs.mkdirSync(localNode, { recursive: true })
   fs.writeFileSync(path.join(localNode, 'node.exe'), 'fixture')
-  return createRuntimes({ ...options, env: { ...process.env, NODE_HOME: localNode }, platform: 'win32', arch: 'x64', request })
+  const manager = createRuntimes({ ...options, env: { NODE_HOME: localNode }, home: options.userData, platform: 'win32', arch: 'x64', request })
+  // A Tomcat at the root of the host drive must not satisfy the fixture's missing-tool notice.
+  const listTools = manager.listTools
+  manager.listTools = () => listTools().filter(tool => tool.tool !== 'tomcat' || tool.managed || tool.folder === path.basename(tomcatFolder))
+  return manager
 }
 const registerIpc = ipc.registerRuntimesIpc
 ipc.registerRuntimesIpc = options => registerIpc({ ...options, chooseTomcatFolder: async () => tomcatFolder })

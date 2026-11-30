@@ -6,7 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiArrowRightSLine, RiFolder3Line, RiPlayLine } from 'react-icons/ri'
-import { RunPresetTomcatAdvanced, RunPresetTomcatFields } from './RunPresetTomcatFields'
+import { RunPresetTomcatAdvanced, RunPresetTomcatFields, useTomcatImports } from './RunPresetTomcatFields'
 import { RunPresetMavenFields } from './RunPresetMavenFields'
 import {
   draftOf, emptyDraft, hasAdvancedValues, hasRunContent, hotReloadChoice, hotReloadToSave, isSpringBootTask, LOG_ENCODINGS, presetFromDraft,
@@ -15,16 +15,8 @@ import {
 } from '../../lib/runPresets'
 import { draftKey, dropDraft, keepDraft, reloadProjectPresets, runPresetAction, runPresetApi, takeDraft, worktreeRuns } from '../../stores/runPresetStore'
 import { JdkRequirementNotice } from '../Settings/JdkSettings'
-import { openSettingsTab } from '../../lib/settingsNavigation'
+import { openSettingsTab, type OpenSettings } from '../../lib/settingsNavigation'
 import type { ApacheToolRuntime, HotswapAgentStatus, JdkRuntime, LogEncoding } from '../../types'
-
-// The JDK store (codex-4's src/runtimes): entries without paths; optional until a build has it.
-// `hotswapAgent` (stage 3): whether HotswapAgent is fetched, for the enhanced hot reload; `tools` (stage 2):
-// the Apache tools fetched or found (Tomcat for a Tomcat preset).
-type RuntimesApi = {
-  runtimesList?: () => Promise<{ jdks: JdkRuntime[]; hotswapAgent?: HotswapAgentStatus; tools?: ApacheToolRuntime[] } | undefined>
-  runtimesRequired?: (projectFolder: string) => Promise<{ feature: number | null } | undefined>
-}
 
 const HOT_RELOAD_OPTIONS: Array<{ value: HotReload; label: string; detail?: string }> = [
   { value: 'off', label: '끄기' },
@@ -60,12 +52,13 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
   const [candidates, setCandidates] = useState<RunCandidate[] | null>(null)
   const [jdks, setJdks] = useState<JdkRuntime[]>([])
   const [hotswapAgent, setHotswapAgent] = useState<HotswapAgentStatus | undefined>(undefined)
-  const [tomcats, setTomcats] = useState<ApacheToolRuntime[] | null>(null)
+  const [tomcats, setTomcats] = useState<ApacheToolRuntime[] | null | 'error'>(null)
   // The JDK the project's build asks for (pom.xml, Gradle, Spring Boot 3), when known
   const [required, setRequired] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [folderError, setFolderError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [visitingSettings, setVisitingSettings] = useState(false)
   const set = (patch: Partial<PresetDraft>) => setDraft(current => ({ ...current, ...patch }))
   // A new preset's name follows what was chosen until the user types in it (an edited preset keeps its own)
   const [nameTouched, setNameTouched] = useState(() => !!preset || !!draft.name)
@@ -90,21 +83,38 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
     void window.electronAPI.workspaceDirectoryList?.(folder).then(result => {
       if (active && result.success) setFolders(result.entries.filter(entry => entry.kind === 'directory' && !entry.name.startsWith('.')).map(entry => entry.name))
     }).catch(() => {})
-    const runtimes = window.electronAPI as unknown as RuntimesApi
-    void runtimes.runtimesList?.().then(result => {
-      const list = result?.jdks
-      if (active && Array.isArray(list)) setJdks(list.filter(jdk => jdk && typeof jdk.id === 'string'))
-      if (active) setHotswapAgent({ installed: result?.hotswapAgent?.installed === true })
-      if (active) setTomcats(Array.isArray(result?.tools) ? result.tools.filter(tool => tool?.tool === 'tomcat' && typeof tool.id === 'string') : [])
-    }).catch(() => { if (active) setTomcats([]) })
-    void runtimes.runtimesRequired?.(folder).then(result => {
+    void window.electronAPI.runtimesRequired?.(folder).then(result => {
       if (active && typeof result?.feature === 'number') setRequired(result.feature)
     }).catch(() => {})
     return () => { active = false }
   }, [folder])
 
+  // Read the tools again after Settings, where the user may have installed one.
+  useEffect(() => {
+    if (visitingSettings) return
+    let request = 0
+    const refresh = async () => {
+      const id = ++request
+      try {
+        const result = await window.electronAPI.runtimesList()
+        if (id !== request) return
+        if (Array.isArray(result?.jdks)) setJdks(result.jdks.filter(jdk => jdk && typeof jdk.id === 'string'))
+        setHotswapAgent({ installed: result?.hotswapAgent?.installed === true })
+        if (!Array.isArray(result?.tools)) { setTomcats('error'); return }
+        const found = result.tools.filter(tool => tool?.tool === 'tomcat' && typeof tool.id === 'string')
+        setTomcats(found)
+        if (found.length === 1) setDraft(current => current.kind === 'tomcat' && !current.tomcat
+          ? { ...current, tomcat: found[0].id } : current)
+      } catch { if (id === request) setTomcats('error') }
+    }
+    void refresh()
+    const unsubscribe = window.electronAPI.onRuntimesProgress?.(progress => { if (progress === null) void refresh() })
+    return () => { request++; unsubscribe?.() }
+  }, [visitingSettings])
+
   // The ways main finds in the chosen folder (0.3s after typing stops)
   const relative = draft.relative.trim() || '.'
+  const tomcatImports = useTomcatImports(folder, relative, set)
   useEffect(() => {
     const ask = runPresetApi().runPresetsCandidates
     if (!ask) return
@@ -134,8 +144,8 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
   const reloadChoice = hotReloadChoice({ kind: draft.kind, taskId: draft.taskId, jdk: draft.jdk, jdks, hotswapAgent })
   const hotReload = hotReloadToSave(draft.hotReload, reloadChoice)
 
-  // Tomcat chosen: the first one fetched or found, unless the preset names one
-  const chooseTomcat = () => set({ kind: 'tomcat', tomcat: draft.tomcat || tomcats?.[0]?.id || '' })
+  // Select automatically when there is exactly one choice.
+  const chooseTomcat = () => set({ kind: 'tomcat', tomcat: draft.tomcat || (Array.isArray(tomcats) && tomcats.length === 1 ? tomcats[0].id : '') })
   // Back to the ways found: the chosen one if it is still there, otherwise the first
   const chooseTask = () => set({ kind: 'task', taskId: candidates?.some(item => item.taskId === draft.taskId) ? draft.taskId : candidates?.[0]?.taskId ?? draft.taskId })
   const candidate = candidates?.find(item => item.taskId === draft.taskId)
@@ -160,12 +170,19 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
   const javaRun = usesJdk({ kind: draft.kind, taskId: draft.taskId, command: candidate?.command })
   // The JDK stays in sight for a Java run, or when one was chosen; a typed command picks it under 고급
   const jdkUp = javaRun || (draft.kind === 'task' && draft.jdk !== 'system')
+  const isTomcat = draft.kind === 'tomcat'
+  const needsTomcat = isTomcat && !draft.tomcat
+  const tomcatHint = !needsTomcat ? null : tomcats === null ? '설치된 Tomcat을 확인하고 있습니다.'
+    : tomcats === 'error' ? '개발 도구에서 Tomcat을 확인해 주세요.'
+      : tomcats.length === 0 ? 'Tomcat을 설치하면 이 구성을 저장할 수 있습니다.' : '사용할 Tomcat을 선택해 주세요.'
 
-  const toSettings = () => {
-    // As for a JDK: the dialog closes over the settings window, its input kept for when it opens again
+  const toSettings = (options: Pick<OpenSettings, 'jdkFeature' | 'tomcatDownload'> = {}) => {
     keepDraft(keyOfDraft, draft)
-    onClose()
-    openSettingsTab('development')
+    setVisitingSettings(true)
+    openSettingsTab('development', { ...options, onClose: () => {
+      setTomcats(null)
+      setVisitingSettings(false)
+    } })
   }
 
   // A refused save may be about a field under 고급: it opens when something is set there, so the field is in sight
@@ -176,6 +193,7 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (needsTomcat) return
     // Before the store's list comes the answer is not known: main checks the enhanced grade again
     if (runtimesKnown && hotReload === 'enhanced' && !reloadChoice.enhanced) { setError(reloadChoice.enhancedMissing ?? '확장을 쓸 수 없습니다.'); return }
     const made = presetFromDraft({ ...draft, hotReload })
@@ -207,22 +225,33 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
         {jdkChoices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
       </select>
       {javaRun && (
-        <JdkRequirementNotice feature={required} jdks={jdks} onInstall={required === null ? undefined : () => {
-          // The settings window opens over the app: this dialog closes first, its input kept for
-          // when it opens again (memory only, cleared on lock)
-          keepDraft(keyOfDraft, draft)
-          onClose()
-          openSettingsTab('development', { jdkFeature: required })
-        }} />
+        <JdkRequirementNotice feature={required} jdks={jdks} onInstall={required === null ? undefined : () => toSettings({ jdkFeature: required })} />
       )}
+    </div>
+  )
+  const projectFolderField = (
+    <div className="form-group">
+      <label htmlFor="run-preset-folder">{isTomcat ? '실행 폴더' : '폴더'} <span className="run-preset-hint">(프로젝트 안)</span></label>
+      <div className="run-preset-folder-input">
+        <RiFolder3Line size={13} aria-hidden="true" />
+        <input id="run-preset-folder" list="run-preset-folders" value={draft.relative} placeholder=". (프로젝트 폴더)"
+          onChange={event => { setFolderError(null); set({ relative: event.target.value }) }} spellCheck={false} autoComplete="off" />
+        <datalist id="run-preset-folders">
+          {folders.map(name => <option key={name} value={name} />)}
+        </datalist>
+        {canChooseFolder && (
+          <button type="button" className="modal-btn run-preset-folder-browse" onClick={() => void chooseFolder()}>찾아보기</button>
+        )}
+      </div>
+      {folderError && <small className="run-preset-warn" role="alert">{folderError}</small>}
     </div>
   )
 
   return (
-    <Dialog.Root open onOpenChange={open => { if (!open && !saving) close() }}>
+    <Dialog.Root open={!visitingSettings} onOpenChange={open => { if (!open && !saving && !visitingSettings) close() }}>
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
-        <Dialog.Content ref={contentRef} className="modal-content run-preset-dialog" aria-describedby={undefined} tabIndex={-1}
+        <Dialog.Content ref={contentRef} className="modal-content run-preset-dialog" data-tomcat={isTomcat || undefined} aria-describedby={undefined} tabIndex={-1}
           onOpenAutoFocus={event => {
             // Editing: no field takes the focus (the name is already there); adding: the kind comes first
             if (preset) { event.preventDefault(); contentRef.current?.focus() }
@@ -243,21 +272,7 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
                 </label>
               ))}
             </div>
-            <div className="form-group">
-              <label htmlFor="run-preset-folder">폴더 <span className="run-preset-hint">(프로젝트 안)</span></label>
-              <div className="run-preset-folder-input">
-                <RiFolder3Line size={13} aria-hidden="true" />
-                <input id="run-preset-folder" list="run-preset-folders" value={draft.relative} placeholder=". (프로젝트 폴더)"
-                  onChange={event => { setFolderError(null); set({ relative: event.target.value }) }} spellCheck={false} autoComplete="off" />
-                <datalist id="run-preset-folders">
-                  {folders.map(name => <option key={name} value={name} />)}
-                </datalist>
-                {canChooseFolder && (
-                  <button type="button" className="modal-btn run-preset-folder-browse" onClick={() => void chooseFolder()}>찾아보기</button>
-                )}
-              </div>
-              {folderError && <small className="run-preset-warn" role="alert">{folderError}</small>}
-            </div>
+            {!isTomcat && projectFolderField}
             {draft.kind === 'task' && (
               <div className="form-group" role="radiogroup" aria-label="찾은 실행 방법">
                 <div className="run-preset-choices">
@@ -305,17 +320,18 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
                 )}
               </div>
             )}
-            {draft.kind === 'tomcat' && (
+            {isTomcat && (
               <RunPresetTomcatFields folder={folder} relative={relative} draft={draft} set={set} tomcats={tomcats}
-                onToSettings={toSettings} />
+                imports={tomcatImports} projectFolderField={projectFolderField} jdkField={jdkField}
+                onTomcatDownload={() => toSettings({ tomcatDownload: true })} />
             )}
-            <div className={jdkUp ? 'run-preset-fields' : undefined}>
+            <div className={jdkUp && !isTomcat ? 'run-preset-fields' : undefined}>
               <div className="form-group">
                 <label htmlFor="run-preset-name">이름</label>
                 <input id="run-preset-name" value={draft.name} maxLength={20} placeholder="예: 백엔드"
                   onChange={event => { setNameTouched(true); set({ name: event.target.value }) }} spellCheck={false} autoComplete="off" />
               </div>
-              {jdkUp && jdkField}
+              {jdkUp && !isTomcat && jdkField}
             </div>
             <div className="run-preset-switches run-preset-permissions">
               <Switch on={draft.notify} onChange={notify => set({ notify })} label="오류가 나면 알리기" />
@@ -347,7 +363,7 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
                   {runtimesKnown && reloadChoice.usable && !reloadChoice.enhanced && hotReload !== 'off' && (
                     <div className="run-preset-reload-missing" data-selected={hotReload === 'enhanced' || undefined}>
                       <small>{reloadChoice.enhancedMissing}</small>
-                      {reloadChoice.needsDownload && <button type="button" className="run-preset-link" onClick={toSettings}>설정 &gt; 개발 도구에서 받기</button>}
+                      {reloadChoice.needsDownload && <button type="button" className="run-preset-link" onClick={() => toSettings()}>설정 &gt; 개발 도구에서 받기</button>}
                     </div>
                   )}
                   {hotReload !== 'off' && <small className="run-preset-hint">바로 반영을 켜면 이 실행에 IDE 디버거를 붙일 수 없습니다.</small>}
@@ -386,13 +402,14 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
           <div className="run-preset-footer">
             {error && <p className="run-preset-error" role="alert">{error}</p>}
             <div className="modal-actions">
+              {tomcatHint && <p className="run-preset-tomcat-footer-hint" role="status">{tomcatHint}</p>}
               <button type="button" className="btn-secondary modal-btn" onClick={close} disabled={saving}>취소</button>
               {preset || !seed?.taskId
-                ? <button form={formId} type="submit" className="btn-primary modal-btn" disabled={saving}>{preset ? '저장' : '추가'}</button>
+                ? <button form={formId} type="submit" className="btn-primary modal-btn" disabled={saving || needsTomcat}>{preset ? '저장' : '추가'}</button>
                 : <>
-                    <button type="button" className="btn-secondary modal-btn" disabled={saving}
+                    <button type="button" className="btn-secondary modal-btn" disabled={saving || needsTomcat}
                       onClick={() => { startAfter.current = false; formRef.current?.requestSubmit() }}>추가만</button>
-                    <button form={formId} type="submit" className="btn-primary modal-btn" disabled={saving} onClick={() => { startAfter.current = true }}>추가하고 실행</button>
+                    <button form={formId} type="submit" className="btn-primary modal-btn" disabled={saving || needsTomcat} onClick={() => { startAfter.current = true }}>추가하고 실행</button>
                   </>}
             </div>
           </div>

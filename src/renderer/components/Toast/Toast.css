@@ -150,9 +150,181 @@
   color: var(--text-primary);
 }
 
-.copied-text-agent-dialog {
-  width: min(540px, 90vw);
-  max-width: 90vw;
+/* Not fit-content (.modal-content): the picker's columns have no width of their own (container query) */
+.modal-content.copied-text-agent-dialog {
+  width: min(680px, 92vw);
+  max-width: 92vw;
+}
+
+.copied-text-agent-dialog .form-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* The recipient picker (AgentTargetPicker.tsx), laid out as the capture's 바로작업 picker (2026-11-30 user request) */
+.agent-target-picker {
+  container-type: inline-size;
+}
+
+.agent-target-recent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+}
+
+.agent-target-recent-label {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.agent-target-recent-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.agent-target-cols {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+@container (max-width: 480px) {
+  .agent-target-cols { grid-template-columns: minmax(0, 1fr); }
+}
+
+.agent-target-search {
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.agent-target-project-list,
+.agent-target-agents {
+  display: grid;
+  gap: 4px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 2px;
+}
+
+.agent-target-project-row {
+  position: relative;
+}
+
+.agent-target-project,
+.agent-target-agent {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-target-project {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.agent-target-project:hover:not(:disabled),
+.agent-target-agent:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.agent-target-project[aria-pressed="true"],
+.agent-target-agent[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-secondary));
+}
+
+/* The name has the first line and wraps, clear of the star (no cut names, as in the capture picker) */
+.agent-target-project-name {
+  grid-column: 1 / -1;
+  padding-right: 22px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.agent-target-project-path,
+.agent-target-current-path {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-target-project-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.agent-target-star {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 3px);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.agent-target-star:hover {
+  border-color: var(--border);
+}
+
+.agent-target-star[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.agent-target-current-path {
+  display: block;
+  margin: 0 2px 2px;
+}
+
+.agent-target-agent-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.agent-target-agent-meta {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.agent-target-agent[data-status="working"] .agent-target-agent-meta {
+  color: var(--accent);
+}
+
+.agent-target-empty {
+  margin: 6px 2px;
+  color: var(--text-muted);
 }
 
 .copied-text-agent-dialog textarea {

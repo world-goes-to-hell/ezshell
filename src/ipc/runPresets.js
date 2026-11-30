@@ -456,8 +456,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       return { ...base, preparation: { run, finish: async (signal, built) => withEvents(await finish(signal, built)) } }
     }
     if (!tomcatPlan.prepareCommand) return finish()
-    const build = usesMaven(preset) ? await prepareMavenRun({ ...base, command: tomcatPlan.prepareCommand }, preset,
-      { ...mavenOptions, mavenVersion: tomcatPlan.mavenVersion, platform: tomcatPlan.platform }) : { command: tomcatPlan.prepareCommand }
+    const preparation = { ...base, command: tomcatPlan.prepareCommand }
+    const build = usesMaven(preset) ? await prepareMavenRun(preparation, preset,
+      { ...mavenOptions, mavenVersion: tomcatPlan.mavenVersion ?? wrapperMavenVersion(preparation), platform: tomcatPlan.platform }) : { command: preparation.command }
     return { ...base, mavenFeature: build.mavenFeature, cleanup: build.cleanup,
       preparation: { command: build.command, launch: { ...(build.javaHome && { javaHome: build.javaHome }), clearJavaCommand: build.clearJavaCommand },
         finish: async signal => {

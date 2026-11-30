@@ -368,6 +368,13 @@ describe('workspace servers, context.xml, log encoding, extra libs (stage 2, thi
     expect(workspaceServerFill({ name: 'empty', port: 70000, vmArgs: '  ' })).toEqual({})
   })
 
+  it('fills the imported WAR build and can clear an unverified deployment', () => {
+    const patch = workspaceServerFill({ name: 'WAR', webapp: 'target/shop', prepare: { tool: 'maven', goals: 'package' } })
+    expect(patch).toEqual({ webapp: 'target/shop', prepareTool: 'maven', mavenGoals: 'package' })
+    expect(workspaceServerFill({ name: 'Unresolved', webapp: '', prepare: null }))
+      .toEqual({ webapp: '', prepareTool: 'none', mavenGoals: '' })
+  })
+
   it('shortens a long path to its last two parts', () => {
     expect(shortPath('C:\\ws\\Servers\\Tomcat-config\\context.xml')).toBe('…/Tomcat-config/context.xml')
     expect(shortPath('lib/a.jar')).toBe('lib/a.jar')

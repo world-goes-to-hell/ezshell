@@ -4,6 +4,7 @@ import { RiSendPlaneLine } from 'react-icons/ri'
 import { agentIdentityLabel } from '../../lib/agentIdentity'
 import { toast } from '../../stores/toastStore'
 import { useAgentMessagesStore } from '../Terminal/AgentMessages'
+import { AgentTargetPicker } from './AgentTargetPicker'
 
 const MAX_MESSAGE_LENGTH = 8000
 
@@ -11,10 +12,11 @@ export function CopiedTextAgentDialog({ copiedText, onClose }: { copiedText: str
   const allAgents = useAgentMessagesStore(state => state.snapshot.agents)
   const agents = allAgents.filter(agent => agent.active && (agent.mcpConnected || agent.status === 'sleeping'))
   const [agentId, setAgentId] = useState('')
+  // The picker's project of the chosen agent: remembered as the last place sent to
+  const [folder, setFolder] = useState<string | null>(null)
   const [text, setText] = useState(copiedText)
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const recipientId = useId()
   const textId = useId()
   const statusId = useId()
   const recipient = agents.find(agent => agent.id === agentId)
@@ -27,7 +29,7 @@ export function CopiedTextAgentDialog({ copiedText, onClose }: { copiedText: str
     setSending(true)
     setError('')
     try {
-      const result = await window.electronAPI.agentMessageSendCopiedText(recipient.id, text)
+      const result = await window.electronAPI.agentMessageSendCopiedText(recipient.id, text, folder ?? undefined)
       if (result.success) {
         toast.success('에이전트에 보냈습니다', agentIdentityLabel(recipient))
         onClose()
@@ -49,14 +51,9 @@ export function CopiedTextAgentDialog({ copiedText, onClose }: { copiedText: str
           <Dialog.Title className="modal-title"><RiSendPlaneLine aria-hidden />복사한 내용 보내기</Dialog.Title>
           <form onSubmit={send}>
             <div className="form-group">
-              <label htmlFor={recipientId}>받을 에이전트</label>
-              <select id={recipientId} value={recipient?.id ?? ''} disabled={sending || !agents.length}
-                onChange={event => { setAgentId(event.target.value); setError('') }}>
-                <option value="" disabled>{agents.length ? '에이전트 선택' : '받을 수 있는 에이전트가 없습니다'}</option>
-                {agents.map(agent => <option key={agent.id} value={agent.id}>
-                  {[agentIdentityLabel(agent), agent.cwd].filter(Boolean).join(' · ')}
-                </option>)}
-              </select>
+              <span className="form-label">받을 에이전트</span>
+              <AgentTargetPicker agents={agents} agentId={recipient?.id ?? null} disabled={sending}
+                onChange={(id, place) => { setAgentId(id); setFolder(place); setError('') }} />
             </div>
             <div className="form-group">
               <label htmlFor={textId}>보낼 내용</label>

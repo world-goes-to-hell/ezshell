@@ -1,10 +1,11 @@
 import { Fragment, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
-import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiEyeLine, RiEyeOffLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
 import { SiGit, SiNodedotjs, SiSpringboot, SiVuedotjs } from 'react-icons/si'
 import type { IconType } from 'react-icons'
 import type { LocalProjectState } from '../../hooks/useLocalProjects'
 import type { LocalDevelopmentTask, NestedRepositoryStatus } from '../../types'
 import { folderLabel, pathKey } from '../../lib/localWorkspaceTree'
+import { readHiddenNestedRepositories, writeHiddenNestedRepositories } from '../../lib/localProjectList'
 import { projectKeyOf } from '../../lib/localProjectServers'
 import { developmentTaskLabel, developmentTaskMenu } from '../../lib/developmentTaskMenu'
 import { presetOfTask, presetSeedOfTask } from '../../lib/runPresets'
@@ -15,6 +16,7 @@ import { toast } from '../../stores/toastStore'
 import { menuSections, TerminalContextMenu, type TerminalMenuAction, type TerminalMenuEntry, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import { RunPresetAddButton, RunPresetsSection, requestAddRunPreset } from './RunPresetsSection'
 import { NestedRepositorySummary } from './NestedRepositories'
+import { LocalSectionHeader } from './LocalSectionHeader'
 import { useNestedRepositories, useNestedRepositoryProjects } from '../../stores/nestedRepositoryStore'
 import { assignProjectColors, projectColor } from '../../lib/localProjectColors'
 import { useProjectColors } from '../../hooks/useProjectColors'
@@ -162,6 +164,7 @@ export function LocalProjectsTree({
   useNestedRepositoryProjects(nodes.filter(node => !node.note))
   const nestedSummaries = useNestedRepositories(state => state.summaries)
   const nestedGroups = useNestedRepositories(state => state.groups)
+  const [hiddenRepositories, setHiddenRepositories] = useState(readHiddenNestedRepositories)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null)
   // The project row's menu works before its Git and nested repository information is loaded.
@@ -170,6 +173,12 @@ export function LocalProjectsTree({
   const colorSettings = useProjectColors()
   const projectKeys = useMemo(() => nodes.map(projectKeyOf), [nodes])
   const projectColors = useMemo(() => assignProjectColors(projectKeys, colorSettings), [projectKeys, colorSettings])
+  // Nested repository cards get colours of their own, shared out after the works' so those stay as they were
+  // (2026-11-30 user report: every nested card of a work showed that work's hue, all red)
+  const nestedKeys = useMemo(() => nodes.flatMap(node => node.worktrees.flatMap(tree =>
+    (nestedGroups[pathKey(tree.path)]?.repositories ?? []).map(repo => pathKey(repo.path)))), [nodes, nestedGroups])
+  const nestedColors = useMemo(() => nestedKeys.length
+    ? assignProjectColors([...projectKeys, ...nestedKeys], colorSettings) : {}, [projectKeys, nestedKeys, colorSettings])
   const treeRef = useRef<HTMLUListElement>(null)
   const [colorTarget, setColorTarget] = useState<ProjectNode | null>(null)
   const canOpenFolder = typeof window.electronAPI.localProjectOpenFolder === 'function'
@@ -185,6 +194,12 @@ export function LocalProjectsTree({
   }
   const folderItem = (folder: string): TerminalMenuItem[] => canOpenFolder
     ? [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openInExplorer(folder) }] : []
+  const toggleRepositoryVisibility = (key: string) => {
+    const next = new Set(hiddenRepositories)
+    if (!next.delete(key)) next.add(key)
+    if (writeHiddenNestedRepositories(next)) setHiddenRepositories(next)
+    else toast.error('저장소 표시 설정을 저장하지 못했습니다')
+  }
   const projectItems = (folder: string): TerminalMenuAction[] => {
     const project = nodes.find(node => node.folder === folder)
     if (!project) {
@@ -192,9 +207,12 @@ export function LocalProjectsTree({
       const repo = Object.values(nestedGroups).flatMap(group => group?.repositories ?? []).find(item => pathKey(item.path) === key)
       if (!repo) return folderItem(folder)
       const work = nestedWorkOf(repo)
+      const hidden = hiddenRepositories.has(key)
       return menuSections<TerminalMenuItem>(
         [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(work, work.worktrees[0]) }],
-        folderItem(folder)
+        folderItem(folder),
+        [{ label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget(work) }],
+        [{ label: hidden ? '보이기' : '숨기기', icon: hidden ? RiEyeLine : RiEyeOffLine, onSelect: () => toggleRepositoryVisibility(key) }]
       )
     }
     // The project heading represents the registered folder, which may be a linked checkout or subfolder.
@@ -295,61 +313,77 @@ export function LocalProjectsTree({
       onDropOnProject(project, event.dataTransfer.getData('text/plain'))
     }
   } : {}
-  // The nested repositories of a worktree as small work cards under it (docs/plan/2026-11-30-nested-repos-as-local-works.md)
-  const nestedWorks = (worktree: WorktreeNode) => {
-    const repos = nestedGroups[pathKey(worktree.path)]?.repositories ?? []
-    if (!repos.length) return null
+  const nestedRepositoryCard = (repo: NestedRepositoryStatus) => {
+    const tabs = tabsOf(repo.path)
+    // Open by default while a terminal of the repository is open (its tabs stay in sight), folded
+    // otherwise; one mark per case records the user's own choice (a click changes one key only)
+    const key = tabs.length > 0 ? `${nestedFoldKey(repo.path)}:closed` : nestedFoldKey(repo.path)
+    const open = tabs.length > 0 ? !folded.has(key) : folded.has(key)
+    const work = nestedWorkOf(repo)
+    const nestedColor = nestedColors[pathKey(repo.path)]
+    const NestedChevron = open ? RiArrowDownSLine : RiArrowRightSLine
+    const working = !open && tabs.some(tab => tab.working)
     return (
-      <li key={`n:${pathKey(worktree.path)}`} className="local-worktree local-nested-works">
-        <ul className="local-projects is-nested" aria-label={`${folderLabel(worktree.path)} 의 하위 Git 저장소`}>
-          {repos.map(repo => {
-            const tabs = tabsOf(repo.path)
-            // Open by default while a terminal of the repository is open (its tabs stay in sight), folded
-            // otherwise; one mark per case records the user's own choice (a click changes one key only)
-            const key = tabs.length > 0 ? `${nestedFoldKey(repo.path)}:closed` : nestedFoldKey(repo.path)
-            const open = tabs.length > 0 ? !folded.has(key) : folded.has(key)
-            const work = nestedWorkOf(repo)
-            const NestedChevron = open ? RiArrowDownSLine : RiArrowRightSLine
-            const working = !open && tabs.some(tab => tab.working)
-            return (
-              <li key={repo.path} className="local-project is-nested-work" data-nested-folder={repo.folder} data-nested-path={repo.path}>
-                <div className="local-project-head" onContextMenu={event => openFolderMenu(event, repo.path, repo.folder)}>
-                  <button type="button" className="local-project-row" aria-expanded={open} onClick={() => onToggleFold(key)} title={repo.path}
-                    data-agent-work={working ? 'working' : undefined} aria-description={working ? '작업 중인 에이전트 있음' : undefined}>
-                    <NestedChevron size={14} className="local-project-chevron" />
-                    <RiFolder3Line size={14} className="local-project-icon" />
-                    <span className="local-project-name">{repo.folder}</span>
-                    <span className="local-project-extras">
-                      {repo.error !== undefined
-                        ? <span className="local-project-note" title={repo.error}>확인 필요</span>
-                        : <>
-                          <GitMark branch={repo.branch} />
-                          {repo.behind > 0 && <span className="nested-repository-behind" title={`받을 커밋 ${repo.behind}개`}>↓{repo.behind}</span>}
-                        </>}
-                    </span>
-                  </button>
+      <li key={repo.path} className="local-project is-nested-work" data-nested-folder={repo.folder} data-nested-path={repo.path}
+        style={nestedColor && { '--local-project-hue': nestedColor.hue, '--local-project-color': nestedColor.css } as CSSProperties}>
+        <div className="local-project-head" onContextMenu={event => openFolderMenu(event, repo.path, repo.folder)}>
+          <button type="button" className="local-project-row" aria-expanded={open} onClick={() => onToggleFold(key)} title={repo.path}
+            data-agent-work={working ? 'working' : undefined} aria-description={working ? '작업 중인 에이전트 있음' : undefined}>
+            <NestedChevron size={14} className="local-project-chevron" />
+            <RiFolder3Line size={14} className="local-project-icon" />
+            <span className="local-project-name">{repo.folder}</span>
+            <span className="local-project-extras">
+              {repo.error !== undefined
+                ? <span className="local-project-note" title={repo.error}>확인 필요</span>
+                : <>
+                  <GitMark branch={repo.branch} />
+                  {repo.behind > 0 && <span className="nested-repository-behind" title={`받을 커밋 ${repo.behind}개`}>↓{repo.behind}</span>}
+                </>}
+            </span>
+          </button>
+        </div>
+        {open && (
+          <ul className="local-worktrees">
+            <li className={`local-worktree is-lone${tabs.length > 0 ? ' has-tabs' : ''}`} data-worktree-path={repo.path}>
+              <div className="local-worktree-row">
+                <button type="button" className="local-worktree-open" onClick={() => onOpenWorktree(work, work.worktrees[0])}
+                  title={`${repo.path}\n${tabs.length > 0 ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}>
+                  <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
+                  <span className="local-worktree-label"><span className="local-worktree-name">로컬 터미널</span></span>
+                </button>
+              </div>
+              {tabs.length > 0 && (
+                <div className="local-worktree-content">
+                  <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>
                 </div>
-                {open && (
-                  <ul className="local-worktrees">
-                    <li className={`local-worktree is-lone${tabs.length > 0 ? ' has-tabs' : ''}`} data-worktree-path={repo.path}>
-                      <div className="local-worktree-row">
-                        <button type="button" className="local-worktree-open" onClick={() => onOpenWorktree(work, work.worktrees[0])}
-                          title={`${repo.path}\n${tabs.length > 0 ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}>
-                          <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
-                          <span className="local-worktree-label"><span className="local-worktree-name">로컬 터미널</span></span>
-                        </button>
-                      </div>
-                      {tabs.length > 0 && (
-                        <div className="local-worktree-content">
-                          <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>
-                        </div>
-                      )}
-                    </li>
-                  </ul>
-                )}
-              </li>
-            )
-          })}
+              )}
+            </li>
+          </ul>
+        )}
+      </li>
+    )
+  }
+  const nestedWorks = (worktree: WorktreeNode) => {
+    const root = pathKey(worktree.path)
+    const repos = nestedGroups[root]?.repositories ?? []
+    if (!repos.length) return null
+    const visible = repos.filter(repo => !hiddenRepositories.has(pathKey(repo.path)))
+    const hidden = repos.filter(repo => hiddenRepositories.has(pathKey(repo.path)))
+    const hiddenKey = `nh:${root}`
+    const hiddenOpen = folded.has(hiddenKey)
+    return (
+      <li key={`n:${root}`} className="local-worktree local-nested-works">
+        <div className="local-nested-works-label local-worktree-name">하위 저장소</div>
+        <ul className="local-projects is-nested" aria-label={`${folderLabel(worktree.path)} 의 하위 Git 저장소`}>
+          {visible.map(nestedRepositoryCard)}
+          {hidden.length > 0 && (
+            <li className="local-worktree local-hidden-repositories">
+              <LocalSectionHeader label="숨긴 저장소" expanded={hiddenOpen} onToggle={() => onToggleFold(hiddenKey)} />
+              {hiddenOpen && (
+                <ul className="local-projects is-nested" aria-label="숨긴 저장소">{hidden.map(nestedRepositoryCard)}</ul>
+              )}
+            </li>
+          )}
         </ul>
       </li>
     )
@@ -510,7 +544,7 @@ export function LocalProjectsTree({
         target={{ name: folderMenu.name, hint: '프로젝트', items: projectItems(folderMenu.folder) }} />}
       {colorTarget && <ProjectColorDialog projectKey={projectKeyOf(colorTarget)} folder={colorTarget.folder}
         name={colorTarget.name} source={treeRef}
-        color={projectColors[projectKeyOf(colorTarget)] ?? projectColor(colorSettings.baseColor ?? colorSettings.baseHue)}
+        color={projectColors[projectKeyOf(colorTarget)] ?? nestedColors[projectKeyOf(colorTarget)] ?? projectColor(colorSettings.baseColor ?? colorSettings.baseHue)}
         onClose={() => setColorTarget(null)} />}
   </>)
 }

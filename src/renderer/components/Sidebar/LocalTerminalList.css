@@ -379,6 +379,12 @@
   background: var(--bg-modifier-selected);
 }
 
+.local-nested-works-label {
+  padding: 6px 8px 3px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .local-worktree-row,
 .local-section-row {
   display: flex;

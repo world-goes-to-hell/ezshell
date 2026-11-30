@@ -832,3 +832,15 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* 설정 > 터미널: the portable copy's Explorer item (PortableExplorerSettings.tsx) */
+.portable-explorer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.portable-explorer-state {
+  color: var(--text-secondary);
+}

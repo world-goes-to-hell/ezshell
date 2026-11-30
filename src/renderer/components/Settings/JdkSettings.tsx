@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { takePendingJdkFeature } from '../../lib/settingsNavigation'
 import { formatBytes } from '../../lib/mcpLabels'
 import type { HotswapAgentStatus, JdkBuild, JdkProgress, JdkRuntime, JdkVendor, ToolBuild, ToolRuntime } from '../../types'
@@ -24,7 +24,7 @@ export function JdkRequirementNotice({ feature, jdks, onInstall }: { feature: nu
   </div>
 }
 
-export function JdkSettings() {
+export function JdkSettings({ tomcatDownload = false }: { tomcatDownload?: boolean }) {
   const api = window.electronAPI
   const [jdks, setJdks] = useState<JdkRuntime[] | null>(null)
   const [hotswapAgent, setHotswapAgent] = useState<HotswapAgentStatus | null>(null)
@@ -45,6 +45,9 @@ export function JdkSettings() {
   const [removing, setRemoving] = useState(false)
   const [registering, setRegistering] = useState(false)
   const [pendingRemoval, setPendingRemoval] = useState<string | null>(null)
+  const [jbrJump, setJbrJump] = useState(0)
+  const jdkDownloadPanel = useRef<HTMLDivElement>(null)
+  const jdkVersionSelect = useRef<HTMLSelectElement>(null)
   // A done download or removal is a short toast; only errors stay in the tab, above the cards
   const say = (next: { text: string; error?: boolean } | null) => {
     if (next && !next.error) { setNotice(null); toast.success('개발 도구', next.text) }
@@ -85,6 +88,12 @@ export function JdkSettings() {
     })
     return () => { current = false }
   }, [api, expanded, vendor, feature, retry])
+
+  useEffect(() => {
+    if (!jbrJump) return
+    jdkDownloadPanel.current?.scrollIntoView({ block: 'nearest' })
+    jdkVersionSelect.current?.focus({ preventScroll: true })
+  }, [jbrJump])
 
   const busy = installing || progress !== null
   const selectedBuild = build?.vendor === vendor && build.feature === feature ? build : null
@@ -160,7 +169,11 @@ export function JdkSettings() {
     setVendor('jbr')
     if (!JBR_FEATURES.includes(feature)) setFeature(21)
     setExpanded(true)
+    setJbrJump(value => value + 1)
   }
+
+  const apacheTools = <ApacheToolSettings tools={tools} busy={busy || removing || registering} onInstall={build => void install(false, build)}
+    onRegisterTomcat={registerTomcat} removeButtons={(id, label) => removeButtons(id, label, true)} tomcatDownload={tomcatDownload} />
 
   return <section className="settings-section jdk-settings devtools">
     {notice?.error && <p className="jdk-error devtools-alert" role="alert">{notice.text}</p>}
@@ -169,6 +182,8 @@ export function JdkSettings() {
       <progress aria-label="개발 도구 받기 진행률" max={progress?.total ?? undefined} value={progress?.total ? progress.received : undefined} />
       <button type="button" className="devtools-btn" disabled={cancelling} onClick={() => void cancel()}>받기 취소</button>
     </div>}
+
+    {tomcatDownload && apacheTools}
 
     <div className="devtools-card">
       <div className="jdk-heading devtools-card-head">
@@ -180,7 +195,7 @@ export function JdkSettings() {
           <RiDownloadLine size={13} aria-hidden="true" />JDK 받기
         </button>
       </div>
-      {expanded && <div className="jdk-download">
+      {expanded && <div className="jdk-download" ref={jdkDownloadPanel}>
         <div className="jdk-choice-row">
           <label>공급자<select value={vendor} disabled={busy} onChange={event => {
             const next = event.target.value as JdkVendor
@@ -191,7 +206,7 @@ export function JdkSettings() {
             <option value="zulu">Azul Zulu</option>
             <option value="jbr">JetBrains Runtime (확장 바로 반영)</option>
           </select></label>
-          <label>버전<select value={feature} disabled={busy} onChange={event => setFeature(Number(event.target.value))}>
+          <label>버전<select ref={jdkVersionSelect} value={feature} disabled={busy} onChange={event => setFeature(Number(event.target.value))}>
             {(vendor === 'jbr' ? JBR_FEATURES : FEATURES).map(version => <option key={version} value={version}>JDK {version}</option>)}
           </select></label>
           <button type="button" className="devtools-btn is-primary" disabled={lookingUp || !selectedBuild || busy || alreadyInstalled || registering || removing} onClick={() => void install()}>
@@ -262,7 +277,6 @@ export function JdkSettings() {
       </ul>
     </div>
 
-    <ApacheToolSettings tools={tools} busy={busy || removing || registering} onInstall={build => void install(false, build)}
-      onRegisterTomcat={registerTomcat} removeButtons={(id, label) => removeButtons(id, label, true)} />
+    {!tomcatDownload && apacheTools}
   </section>
 }

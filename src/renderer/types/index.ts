@@ -913,6 +913,16 @@ export interface LocalProjectInfo {
   gitMissing: boolean
 }
 
+export interface AgentSendTargets {
+  success: true
+  projects: { folder: string; name: string; favorite: boolean; agents: string[] }[]
+  recent: { folder: string; agentId: string | null } | null
+}
+
+export type PortableExplorerMenuResult =
+  | { success: true; portable: boolean; registered: boolean; current: boolean }
+  | { success: false; error: string }
+
 export type NestedRepositoryStatus = {
   folder: string
   path: string
@@ -1164,6 +1174,9 @@ export interface WorkspaceServer {
   name: string
   source?: string
   webapp?: string
+  /** Explicit deployment decisions for IntelliJ artifacts and Maven WARs. */
+  prepare?: Extract<RunPrepare, { tool: 'maven' }> | null
+  deploymentNotice?: string
   port?: number
   vmArgs?: string
   contextPath?: string
@@ -1596,6 +1609,9 @@ declare global {
       /** main builds the bundle again and writes it where the user picks */
       diagnosticsSave?: () => Promise<{ success: true; path: string } | { success: false; cancelled: true } | { success: false; error: string }>
       diagnosticsOpenLogs?: () => Promise<{ success: boolean }>
+      /** The portable copy's Explorer item (src/portableExplorerMenu.js): `portable` false outside a portable run */
+      portableExplorerMenuStatus?: () => Promise<PortableExplorerMenuResult>
+      portableExplorerMenuSet?: (enabled: boolean) => Promise<PortableExplorerMenuResult>
       workspaceFileFreeze?: (root: string, frozen: boolean, except?: string, reason?: string) => Promise<{ success: true; freeze: WorkspaceFreeze | null } | { success: false; error: string }>
       /** The owners of a repository changed (at most every 0.5s): read them again. Returns the cleanup. */
       onWorkspaceFileOwnersChanged?: (callback: (event: { root: string }) => void) => () => void
@@ -1629,7 +1645,11 @@ declare global {
       agentMessageStorageSet?: (next: Partial<AgentMessageStorageSettings>) => Promise<AgentMessageStorageState | null>
       agentMessageStorageCount?: (filter: AgentMessageStorageFilter) => Promise<number | null>
       agentMessageStorageRemove?: (filter: AgentMessageStorageFilter) => Promise<(AgentMessageStorageState & { removed: number }) | null>
-      agentMessageSendCopiedText: (to: string, text: string) => Promise<{ success: true } | { success: false; error: string }>
+      /** `folder`: the picker's project of that agent, remembered as the last place sent to */
+      agentMessageSendCopiedText: (to: string, text: string, folder?: string) => Promise<{ success: true } | { success: false; error: string }>
+      /** The active agents grouped by project as the capture's 바로작업 picker does, with its favorites and last place */
+      agentSendTargets?: () => Promise<AgentSendTargets | { success: false; error: string }>
+      agentSendTargetFavorite?: (folder: string, on: boolean) => Promise<{ success: boolean }>
       agentMessageSetRole: (id: string, role: string) => Promise<{ success: true } | { success: false; error: string }>
       browserReviewOpen: () => Promise<{ success: true; id: string } | { success: false; error: string }>
       browserReviewOpenWorkspace: (root: string, relative: string) => Promise<BrowserReviewResult>
