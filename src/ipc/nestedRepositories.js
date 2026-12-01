@@ -282,7 +282,7 @@ function createNestedRepositories({ discover, runGit = git, now = Date.now, conf
             const permitted = mode === 'manual' || await allowAutoFetch(project, root, directory)
             check()
             return permitted
-          }, { automatic: mode === 'automatic' })
+          }, { upstreamOnly: mode === 'automatic' })
         } catch (error) { fetchError = messageOf(error, '가져오기에 실패했습니다.') }
       }
       check()
@@ -546,7 +546,27 @@ function createNestedRepositories({ discover, runGit = git, now = Date.now, conf
     return { ...state, target }
   }
 
-  return { status, pull, branches, switchBranch, remotes, setRemote, removeRemote, testRemote }
+  async function fetchUpstream(directory, check) {
+    check()
+    const checkout = await checkoutMetadata(directory)
+    if (!checkout) throw new Error('Git 저장소 경로를 확인할 수 없습니다.')
+    return queue(checkout.common, async () => {
+      const settings = await settingsOf(directory, directory, check)
+      if (!settings || !samePath(settings.common, checkout.common)) throw new Error('Git 저장소 경로를 확인할 수 없습니다.')
+      await verify(directory, check)
+      if (!await approveSettings(directory, directory, settings, check)) throw new Error(CONFIRM_SETTINGS)
+      const branch = trimLine(await optionalGit(directory, ['symbolic-ref', '--quiet', 'HEAD'], runGit))
+        .replace(/^refs\/heads\//, '')
+      const upstream = await fetchCurrent(directory, branch, runGit, async () => {
+        await settingsUnchanged(directory, directory, settings, check)
+        check()
+      }, { upstreamOnly: true })
+      if (!upstream) throw new Error('원격 추적 브랜치가 없습니다.')
+      return upstream
+    })
+  }
+
+  return { status, pull, branches, switchBranch, remotes, setRemote, removeRemote, testRemote, fetchUpstream }
 }
 
 async function resolveRoot(folder) {
@@ -674,6 +694,13 @@ function registerNestedRepositoryIpc({ ipcMain, fromMainWindow, isLocked, discov
     const { localChanges, checkout, ...status } = await service.switchBranch(await branchRoot(project, root, folder), folder, branch ?? {}, check, { mode })
     return localChanges ? { localChanges } : { status, ...(checkout && { checkout }) }
   })
+  return async (directory, check) => {
+    try {
+      return await service.fetchUpstream(await resolveRoot(directory), check)
+    } catch (error) {
+      throw new Error(messageOf(error, '원격 상태를 새로 고치지 못했습니다.'))
+    }
+  }
 }
 
 module.exports = { createNestedRepositories, parseStatus, registerNestedRepositoryIpc }

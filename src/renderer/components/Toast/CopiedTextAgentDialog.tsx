@@ -6,7 +6,7 @@ import { toast } from '../../stores/toastStore'
 import { useAgentMessagesStore } from '../Terminal/AgentMessages'
 import { AgentTargetPicker } from './AgentTargetPicker'
 
-const MAX_MESSAGE_LENGTH = 8000
+export const MAX_COPIED_TEXT_LENGTH = 8000
 
 export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 내용 보내기' }: { copiedText: string; onClose: () => void; title?: string }) {
   const allAgents = useAgentMessagesStore(state => state.snapshot.agents)
@@ -20,7 +20,7 @@ export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 
   const textId = useId()
   const statusId = useId()
   const recipient = agents.find(agent => agent.id === agentId)
-  const tooLong = text.length > MAX_MESSAGE_LENGTH
+  const tooLong = text.length > MAX_COPIED_TEXT_LENGTH
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

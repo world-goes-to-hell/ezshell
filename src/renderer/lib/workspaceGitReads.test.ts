@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { createReadCache, gitLogKey, gitStatusKey } from './gitReadCache'
 import { prefetchWorkspaceGit, type GitReadApi } from './workspaceGitReads'
 
-const repo = { root: 'D:/work/app', head: 'abc', branch: 'main', worktrees: [], nestedRepositories: [], allBranches: false, commits: [], hasMore: false }
+const repo = { root: 'D:/work/app', head: 'abc', branch: 'main', worktrees: [], nestedRepositories: [], allBranches: false,
+  upstream: null, commits: [], tips: [], hasMore: false }
 
 function fakeApi(log: Awaited<ReturnType<GitReadApi['workspaceGitLog']>>): GitReadApi & { calls: string[] } {
   const calls: string[] = []

@@ -1,6 +1,6 @@
 [package]
 name = "ezshell-indexer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "ezShell disk file name index (NTFS MFT + USN journal)"

@@ -93,7 +93,8 @@ export interface TreeReveal {
 
 export const TreeRevealContext = createContext<TreeReveal | null>(null)
 
-const COPY_PATH_KEYS = ['Ctrl', 'Shift', 'C'] as const
+/** Copies the chosen row's path: the workspace trees and the search panel's 이 PC results */
+export const COPY_PATH_KEYS = ['Ctrl', 'Shift', 'C'] as const
 const TreeSelectionContext = createContext<{ selected: string | null; select: (path: string) => void } | null>(null)
 
 function copyWorkspacePath(root: string, relative: string) {

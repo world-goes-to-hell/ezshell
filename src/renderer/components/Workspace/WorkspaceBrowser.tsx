@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiFolderLine, RiGitBranchLine, RiGitCommitLine, RiGitMergeLine, RiRefreshLine, RiSearchLine } from 'react-icons/ri'
-import type { WorkspaceDirectorySearchResult, WorkspaceGitCommit, WorkspaceGitRepository, WorkspaceGitSearchResult, WorkspaceGitUpstreamComparison } from '../../types'
+import { RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiFolderLine, RiGitBranchLine, RiGitCommitLine, RiRefreshLine, RiSearchLine } from 'react-icons/ri'
+import type { WorkspaceDirectorySearchResult, WorkspaceGitCommit, WorkspaceGitRepository, WorkspaceGitSearchResult, WorkspaceGitUpstream } from '../../types'
 import { workspaceGitGraph, type GitGraphRow } from '../../lib/workspaceGitGraph'
 import { folderName } from '../../lib/agentHistory'
 import { TreeLevel, TreeRevealContext, WorkspaceFileResults, type TreeReveal } from './WorkspaceDetails'
@@ -14,6 +14,7 @@ const prepareFiles = (folder: string, refresh = false, includeAll = false) => wi
 const searchGit = (folder: string, query: string) => window.electronAPI.workspaceGitSearch?.(folder, query)
 const searchCheckoutGit = (folder: string, query: string) => window.electronAPI.workspaceGitSearch?.(folder, query, true)
 const date = new Intl.DateTimeFormat('ko-KR', { month: 'short', day: 'numeric' })
+const checkTime = new Intl.DateTimeFormat('ko-KR', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const REVEAL_GIVE_UP_MS = 6000
 
 type SearchAnswer<T> = ({ success: true } & T) | { success: false; error: string }
@@ -174,8 +175,9 @@ function GraphRow({ row, lanes, isHead }: { row: GitGraphRow; lanes: number; isH
   )
 }
 
-function GitCommitList({ root, head, commits, label, showGraph = false }: {
-  root: string; head: string | null; commits: WorkspaceGitCommit[]; label: string; showGraph?: boolean
+function GitCommitList({ root, head, upstream, commits, tips, label, showGraph }: {
+  root: string; head: string | null; upstream: WorkspaceGitUpstream | null
+  commits: WorkspaceGitCommit[]; tips?: WorkspaceGitCommit[]; label: string; showGraph: boolean
 }) {
   const graph = useMemo(() => showGraph ? workspaceGitGraph(commits) : null, [commits, showGraph])
   // The commits opened to show the files they changed
@@ -189,14 +191,22 @@ function GitCommitList({ root, head, commits, label, showGraph = false }: {
   if (!commits.length) return null
   return (
     <ol className="workspace-git-list" aria-label={label}>
-      {commits.map((commit, index) => {
+      {[...commits, ...(tips ?? [])].map((commit, index) => {
         const isHead = commit.hash === head
+        const isRemote = commit.hash === upstream?.target
+        const direction = upstream?.status === 'compared'
+          ? upstream.incoming.includes(commit.hash) ? 'incoming' : upstream.outgoing.includes(commit.hash) ? 'outgoing' : undefined
+          : undefined
+        const refs = commit.refs.filter(ref => ref !== 'HEAD' && !ref.startsWith('HEAD -> ') && ref !== upstream?.name)
+        const graphRow = graph?.rows[index]
         const isOpen = opened.has(commit.hash)
         const Chevron = isOpen ? RiArrowDownSLine : RiArrowRightSLine
         return (
-          <li key={commit.hash} className="workspace-git-commit" data-merge={commit.parents.length > 1 || undefined} data-open={isOpen || undefined}>
+          <li key={commit.hash} className="workspace-git-commit" data-merge={commit.parents.length > 1 || undefined}
+            data-open={isOpen || undefined} data-current={isHead || undefined} data-remote-tip={isRemote || undefined}
+            data-direction={direction} data-history-gap={Boolean(tips?.length) && index === commits.length || undefined}>
             <div className="workspace-git-commit-row">
-              {graph ? <GraphRow row={graph.rows[index]} lanes={graph.laneCount} isHead={isHead} />
+              {graph && graphRow ? <GraphRow row={graphRow} lanes={graph.laneCount} isHead={isHead} />
                 : <RiGitCommitLine size={16} className="workspace-git-search-marker" aria-hidden="true" />}
               <button
                 type="button"
@@ -206,11 +216,18 @@ function GitCommitList({ root, head, commits, label, showGraph = false }: {
                 title={`${commit.subject}\n${commit.hash}\n${commit.author} · ${new Date(commit.time).toLocaleString('ko-KR')}\n눌러서 바뀐 파일 보기`}
               >
                 <Chevron size={14} className="workspace-commit-chevron" aria-hidden="true" />
-                <span className="workspace-commit-subject" dir="auto">{commit.subject || '(제목 없음)'}</span>
+                <span className="workspace-commit-title">
+                  <span className="workspace-commit-subject" dir="auto">{commit.subject || '(제목 없음)'}</span>
+                  {isHead && <span className="workspace-commit-position" data-kind="current" title="내 위치 (HEAD)">내 위치</span>}
+                  {isRemote && <span className="workspace-commit-position" data-kind="incoming" title={upstream?.name}>원격 최신</span>}
+                  {!isHead && !isRemote && direction && <span className="workspace-commit-position" data-kind={direction}>
+                    {direction === 'incoming' ? '받을 커밋' : '보낼 커밋'}
+                  </span>}
+                </span>
                 <span className="workspace-commit-meta">
                   <code>{commit.shortHash}</code>
                   <span className="workspace-commit-author">{commit.author}</span>
-                  {commit.refs.length > 0 && <span className="workspace-commit-refs" title={commit.refs.join(', ')}>{commit.refs.join(' · ')}</span>}
+                  {refs.length > 0 && <span className="workspace-commit-refs" title={refs.join(', ')}>{refs.join(' · ')}</span>}
                   <time dateTime={commit.time}>{date.format(new Date(commit.time))}</time>
                 </span>
               </button>
@@ -231,53 +248,56 @@ function GitLog({ repo, searching, found }: { repo: WorkspaceGitRepository; sear
   return (
     <>
       {searching && <WorkspaceNote>{found?.success && found.hasMore ? `최근 검색 결과 ${commits.length}개 표시` : `검색 결과 ${commits.length}개`}</WorkspaceNote>}
-      <GitCommitList root={repo.root} head={repo.head} commits={commits} showGraph={!searching}
+      <GitCommitList root={repo.root} head={repo.head} upstream={repo.upstream} commits={commits} tips={searching ? undefined : repo.tips} showGraph={!searching}
         label={searching ? 'Git 커밋 검색 결과' : 'Git 커밋 기록'} />
-      {!searching && repo.hasMore && <WorkspaceNote>최근 {repo.commits.length}개 커밋 표시</WorkspaceNote>}
+      {!searching && repo.hasMore && <WorkspaceNote>
+        최근 {repo.commits.length}개 커밋{repo.tips.length > 0 ? '과 목록 밖 브랜치 위치' : ''} 표시
+      </WorkspaceNote>}
     </>
   )
 }
 
-function GitUpstreamComparison({ root }: { root: string }) {
-  const [answer, setAnswer] = useState<SearchAnswer<{ comparison: WorkspaceGitUpstreamComparison | null }> | null>(null)
-  useEffect(() => {
-    let active = true
-    const load = async () => {
-      try {
-        const result = await window.electronAPI.workspaceGitUpstream(root)
-        if (active) setAnswer(result)
-      } catch {
-        if (active) setAnswer({ success: false, error: '원격 추적 브랜치와 비교하지 못했습니다.' })
-      }
+function GitUpstreamStatus({ repo, onRefresh }: { repo: WorkspaceGitRepository; onRefresh: () => void }) {
+  const [fetching, setFetching] = useState(false)
+  const [error, setError] = useState('')
+  const { upstream } = repo
+  const refresh = async () => {
+    setFetching(true)
+    setError('')
+    try {
+      const result = await window.electronAPI.workspaceGitFetchUpstream(repo.root)
+      if (result.success) onRefresh()
+      else setError(result.error)
+    } catch {
+      setError('원격 상태를 새로 고치지 못했습니다.')
+    } finally {
+      setFetching(false)
     }
-    void load()
-    return () => { active = false }
-  }, [root])
-
-  if (!answer) return <WorkspaceNote>원격 추적 브랜치와 비교하는 중…</WorkspaceNote>
-  if (!answer.success) return <WorkspaceNote error>{answer.error}</WorkspaceNote>
-  const { comparison } = answer
-  if (!comparison) return <WorkspaceNote>비교할 원격 추적 브랜치가 없습니다.</WorkspaceNote>
-  if (comparison.status === 'missing') return <WorkspaceNote>{comparison.upstream}의 원격 추적 정보가 없습니다.</WorkspaceNote>
-
-  const { branch, head, upstream } = comparison
-  const groups = [
-    { label: '보낼 커밋', count: comparison.ahead, commits: comparison.outgoing },
-    { label: '받을 커밋', count: comparison.behind, commits: comparison.incoming }
-  ]
+  }
+  const time = upstream?.checkedAt ? new Date(upstream.checkedAt) : null
   return (
-    <div className="workspace-upstream-results">
-      <div className="workspace-upstream-target">
-        <span title={`${branch} ↔ ${upstream}`}>{branch} ↔ {upstream}</span>
-        <small>마지막으로 가져온 원격 정보 기준</small>
+    <div className="workspace-upstream">
+      <div className="workspace-upstream-status">
+        <div className="workspace-upstream-counts" role="status">
+          {upstream?.status === 'compared' ? <>
+            <span data-direction="incoming" data-pending={upstream.behind > 0 || undefined}>받을 커밋 {upstream.behind}개</span>
+            <span data-direction="outgoing" data-pending={upstream.ahead > 0 || undefined}>보낼 커밋 {upstream.ahead}개</span>
+          </> : !upstream ? '원격 추적 브랜치 없음'
+            : upstream.status === 'missing' ? '원격 추적 정보 없음' : '원격 상태를 확인할 수 없음'}
+        </div>
+        {upstream && <button type="button" className="workspace-close workspace-upstream-refresh"
+          aria-label="원격 상태 새로고침" title="원격 상태 새로고침" data-refreshing={fetching || undefined}
+          disabled={fetching} onClick={() => void refresh()}>
+          <RiRefreshLine size={14} aria-hidden="true" />
+          <span>원격 새로고침</span>
+        </button>}
       </div>
-      {groups.map(({ label, count, commits }) => (
-        <section key={label} aria-label={label}>
-          <h3>{label} {count}개</h3>
-          {count > 0 && <GitCommitList root={root} head={head} commits={commits} label={label} />}
-          {count > commits.length && <WorkspaceNote>최근 {commits.length}개 커밋 표시</WorkspaceNote>}
-        </section>
-      ))}
+      {upstream && <div className="workspace-upstream-source">
+        <span title={upstream.name}>{upstream.name}</span>
+        {time ? <time dateTime={time.toISOString()}>· {checkTime.format(time)} 확인</time>
+          : upstream.status === 'compared' && <small>· 저장된 원격 정보 기준</small>}
+      </div>}
+      {error && <div className="workspace-upstream-error" role="alert">{error}</div>}
     </div>
   )
 }
@@ -289,10 +309,8 @@ export function WorkspaceGit({ folder }: { folder: string }) {
   const repoRoot = repo?.root
   const scope = repo ? `${repo.allBranches ? 'all' : 'checkout'}:${repo.root}` : ''
   const [search, setSearch] = useState<{ scope: string; query: string } | null>(null)
-  const [comparisonScope, setComparisonScope] = useState<string | null>(null)
-  const comparing = comparisonScope === scope
   const query = search && search.scope === scope ? search.query : ''
-  const term = comparing ? '' : query.trim()
+  const term = query.trim()
   const found = useWorkspaceSearch<WorkspaceGitSearchResult>(repoRoot ?? '', term, revision, repo?.allBranches === false ? searchCheckoutGit : searchGit)
   return (
     <>
@@ -301,15 +319,11 @@ export function WorkspaceGit({ folder }: { folder: string }) {
         : !data?.success ? <WorkspaceNote error>{data?.error ?? 'Git 기록을 읽지 못했습니다.'}</WorkspaceNote>
         : data.repo ? (
           <>
-             <button type="button" className="workspace-upstream-toggle" aria-pressed={comparing}
-               onClick={() => setComparisonScope(comparing ? null : scope)}>
-               <RiGitMergeLine size={15} aria-hidden="true" /> 원격과 비교
-             </button>
-             {comparing ? <GitUpstreamComparison key={`${scope}:${data.repo.branch}:${data.repo.head}:${revision}`} root={data.repo.root} /> : <>
-               <WorkspaceSearchBox label="Git 이력 검색" placeholder="커밋 메시지, 작성자, 해시" query={query}
-                 onChange={value => setSearch({ scope, query: value })} />
-               <GitLog key={scope} repo={data.repo} searching={Boolean(term)} found={found} />
-             </>}
+            <GitUpstreamStatus key={`${data.repo.root}:${data.repo.branch}:${data.repo.upstream?.name}`}
+              repo={data.repo} onRefresh={target.refresh} />
+            <WorkspaceSearchBox label="Git 이력 검색" placeholder="커밋 메시지, 작성자, 해시" query={query}
+              onChange={value => setSearch({ scope, query: value })} />
+            <GitLog key={scope} repo={data.repo} searching={Boolean(term)} found={found} />
           </>
         )
         : <WorkspaceNote>{gitMissingNote(data.reason)}</WorkspaceNote>}

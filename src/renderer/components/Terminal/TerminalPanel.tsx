@@ -19,7 +19,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { drawerVariants } from '../../lib/animation/variants'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { clampExplorerWidth, loadExplorerWidth, saveExplorerWidth, FILE_EXPLORER_DEFAULT_WIDTH } from '../../lib/fileExplorerWidth'
-import { copyToClipboard, enableCopyOnSelect, isPasteShortcut } from '../../lib/terminalClipboard'
+import { enableCopyOnSelect, handleSshClipboardKey } from '../../lib/terminalClipboard'
 import { useTerminalCommandHistory } from '../../hooks/useTerminalCommandHistory'
 import { insertIntoSession } from '../../lib/terminalInputTargets'
 import { CommandHistoryPanel } from './CommandHistoryPanel'
@@ -288,22 +288,7 @@ export function TerminalPanel({ sessionId, isActive, onActivate, onClose }: Term
       terminalInstance.current = term
       isInitialized.current = true
 
-      // Handle Ctrl+C for copy when there's a selection
-      term.attachCustomKeyEventHandler((event) => {
-        // Ctrl+Shift+H = command history popup
-        if (commandHistory.handleKeyEvent(event)) return false
-        // Ctrl+C with selection = copy
-        if (event.ctrlKey && event.key === 'c' && event.type === 'keydown') {
-          const selection = term!.getSelection()
-          if (selection) {
-            copyToClipboard(selection)
-            return false // Prevent default (don't send SIGINT)
-          }
-        }
-        // Ctrl+V = paste, done by xterm from the native paste event
-        if (isPasteShortcut(event)) return false
-        return true // Let other keys through
-      })
+      term.attachCustomKeyEventHandler(event => !commandHistory.handleKeyEvent(event) && !handleSshClipboardKey(term!, event))
 
       // Earlier screen of this session first, then output that arrived while mounting.
       // Size the terminal first so full-screen programs (vim, top) are not restored into 80x24.

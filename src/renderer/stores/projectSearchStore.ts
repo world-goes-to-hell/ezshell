@@ -3,17 +3,19 @@ import { persist } from 'zustand/middleware'
 import { withSearch, withoutSearch } from '../lib/projectSearchHistory'
 
 export type ProjectSearchMode = 'file' | 'content'
+/** The tab an opening starts on: also 'disk' (이 PC, main window only), which keeps no history */
+export type ProjectSearchOpenMode = ProjectSearchMode | 'disk'
 
 /** 프로젝트 검색 (components/ProjectSearch): open in a mode, with text to start from */
 interface ProjectSearchState {
-  open: { mode: ProjectSearchMode; query: string; regex: boolean; at: number } | null
+  open: { mode: ProjectSearchOpenMode; query: string; regex: boolean; at: number } | null
   /** The text in the search box, kept after it closes: opening again shows the same search (2026-11-26 user request) */
   lastQuery: string
   lastRegex: boolean
   /** The searches whose result was opened, newest first (stored) */
   history: Record<ProjectSearchMode, string[]>
   regexHistory: Record<ProjectSearchMode, string[]>
-  show: (mode: ProjectSearchMode, query?: string) => void
+  show: (mode: ProjectSearchOpenMode, query?: string) => void
   close: () => void
   keep: (query: string, regex?: boolean) => void
   record: (mode: ProjectSearchMode, text: string, regex?: boolean) => void

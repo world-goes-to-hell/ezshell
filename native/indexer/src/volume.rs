@@ -1,7 +1,7 @@
 //! Reading an NTFS volume directly: the list of fixed NTFS drives, the USN journal's state, and the
 //! MFT walk (FSCTL_ENUM_USN_DATA). Opening `\\.\C:` needs administrator rights.
 
-use crate::usn::{RecordIter, UsnRecord};
+use crate::usn::{RecordIter, UsnRecord, REASON_CLOSE};
 use std::ffi::c_void;
 use windows::core::{Error, PCWSTR};
 use windows::Win32::Foundation::{
@@ -61,6 +61,7 @@ impl Drop for Volume {
 #[derive(Debug, Clone, Copy)]
 pub struct Journal {
     pub id: u64,
+    pub first_usn: i64,
     pub next_usn: i64,
 }
 
@@ -100,7 +101,7 @@ impl Volume {
                 None,
             )?;
         }
-        Ok(Journal { id: data.UsnJournalID, next_usn: data.NextUsn })
+        Ok(Journal { id: data.UsnJournalID, first_usn: data.FirstUsn.max(data.LowestValidUsn), next_usn: data.NextUsn })
     }
 
     /// Every file and folder record in the MFT, in record order. `high_usn` is the journal's next USN
@@ -140,14 +141,16 @@ impl Volume {
 
     /// Journal records from `start` that have one of `reasons`, without waiting. Returns the USN to
     /// read from next time (the same as `start` when nothing new was written).
-    pub fn read_changes(&self, journal: &Journal, start: i64, reasons: u32, mut each: impl FnMut(UsnRecord)) -> Result<i64, JournalError> {
+    pub fn read_changes(&self, journal: &Journal, start: i64, reasons: u32, history_end: Option<i64>, mut each: impl FnMut(UsnRecord)) -> Result<i64, JournalError> {
         let mut buffer = vec![0u64; BUFFER_WORDS];
         let mut next = start;
-        loop {
+        let close_only = history_end.is_some();
+        let reason_mask = if close_only { reasons | REASON_CLOSE } else { reasons };
+        while history_end.is_none_or(|end| next < end) {
             let request = READ_USN_JOURNAL_DATA_V0 {
                 StartUsn: next,
-                ReasonMask: reasons,
-                ReturnOnlyOnClose: 0,
+                ReasonMask: reason_mask,
+                ReturnOnlyOnClose: u32::from(close_only),
                 Timeout: 0,
                 BytesToWaitFor: 0,
                 UsnJournalID: journal.id,
@@ -174,13 +177,19 @@ impl Volume {
             }
             let bytes = unsafe { std::slice::from_raw_parts(buffer.as_ptr() as *const u8, returned) };
             let after = u64::from_le_bytes(bytes[..8].try_into().expect("8 bytes")) as i64;
-            RecordIter::new(&bytes[8..]).for_each(&mut each);
+            for record in RecordIter::new(&bytes[8..]) {
+                if history_end.is_some_and(|end| record.usn >= end) {
+                    break;
+                }
+                each(record);
+            }
             // Nothing more written since `next`: caught up
             if returned == 8 || after <= next {
                 return Ok(after.max(next));
             }
             next = after;
         }
+        Ok(next)
     }
 }
 

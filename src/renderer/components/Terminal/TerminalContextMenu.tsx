@@ -54,6 +54,8 @@ interface TerminalContextMenuProps {
   /** Each opens a submenu to the side */
   groups?: TerminalMenuGroup[]
   variant?: 'tab'
+  /** Added to the menu's classes (a menu over a dialog raises itself above it) */
+  className?: string
   onClose: () => void
 }
 
@@ -73,9 +75,9 @@ function Item({ item, tab }: { item: TerminalMenuItem; tab: boolean }) {
  * point there), so submenus, keyboard use and staying inside the window come from Radix.
  * Not modal: a right-click elsewhere in the terminal moves the menu instead of only closing it.
  */
-export function TerminalContextMenu({ position, target, top, groups = [], variant, onClose }: TerminalContextMenuProps) {
+export function TerminalContextMenu({ position, target, top, groups = [], variant, className, onClose }: TerminalContextMenuProps) {
   const tab = variant === 'tab'
-  const contentClass = tab ? 'terminal-menu tab-context-menu' : 'terminal-menu'
+  const contentClass = `${tab ? 'terminal-menu tab-context-menu' : 'terminal-menu'}${className ? ` ${className}` : ''}`
   const separatorClass = tab ? 'terminal-menu-separator menu-separator' : 'terminal-menu-separator'
   const entries = menuRows(menuSections<TerminalMenuEntry>(target?.items ?? [], top, groups))
   return (

@@ -28,6 +28,8 @@ const REPOSITORY_SCAN_TTL_MS = 10000
 const REPOSITORY_SCAN_TIMEOUT_MS = 15000
 const REPOSITORY_SCAN_CACHE_MAX = 20
 const repositoryScans = new Map()
+const workspaceRemoteChecks = new Map()
+const remoteCheckKey = (root, ref) => `${root}\0${ref}`
 const LOG_OPTIONS = ['log', '-z', '--no-color', '--no-show-signature', '--decorate=short', '--encoding=UTF-8', '--format=%H%x00%P%x00%h%x00%an%x00%aI%x00%s%x00%D']
 
 async function git(cwd, args, { timeout = 15000, signal, noLazyFetch = false } = {}) {
@@ -175,14 +177,19 @@ async function readWorkspaceGit(folder, includeAllBranches = false) {
   if (current < 0) worktrees.unshift(active)
   else worktrees[current] = active
   const allBranches = includeAllBranches || worktrees.length < 2
-  const refs = [...(allBranches ? ['--all'] : []), ...(head ? ['HEAD'] : [])]
-  const [log, discovered] = await Promise.all([
-    refs.length ? git(root, [...SAFE, ...LOG_OPTIONS, '--topo-order', `--max-count=${COMMIT_LIMIT + 1}`, ...refs, '--']) : '',
-    nested
+  const remote = await readWorkspaceUpstreamRef(root, branch).catch(() => null)
+  const refs = [...(allBranches ? ['--all'] : []), ...new Set([head, remote?.target].filter(Boolean))]
+  const [log, discovered, upstream] = await Promise.all([
+    refs.length ? gitOffline(root, [...LOG_OPTIONS, '--topo-order', `--max-count=${COMMIT_LIMIT + 1}`, ...refs, '--']) : '',
+    nested,
+    compareWorkspaceUpstream(root, head, remote)
   ])
   const nestedRepositories = discovered.filter(folder => !worktrees.some(tree => path.relative(folder, tree.path) === ''))
   const commits = parseCommits(log)
-  return { repo: { root, head, branch, worktrees, nestedRepositories, allBranches, commits: commits.slice(0, COMMIT_LIMIT), hasMore: commits.length > COMMIT_LIMIT } }
+  const visible = commits.slice(0, COMMIT_LIMIT)
+  const outsideList = [...new Set([head, remote?.target].filter(hash => hash && !visible.some(commit => commit.hash === hash)))]
+  const tips = outsideList.length ? parseCommits(await gitOffline(root, [...LOG_OPTIONS, '--no-walk', ...outsideList, '--'])) : []
+  return { repo: { root, head, branch, worktrees, nestedRepositories, allBranches, upstream, commits: visible, tips, hasMore: commits.length > COMMIT_LIMIT } }
 }
 
 function missingHead(error) {
@@ -200,52 +207,69 @@ function parseCommits(log) {
   return commits
 }
 
-async function readWorkspaceUpstream(root) {
+async function readWorkspaceUpstreamRef(root, branch) {
+  if (!branch) return null
   const read = args => gitOffline(root, args)
-  const top = (await read(['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '')
-  if (path.relative(root, top) !== '') throw new Error('비교할 Git 저장소를 확인하지 못했습니다.')
-  const branch = await read(['symbolic-ref', '--quiet', 'HEAD']).then(text => text.trim(), missingHead)
-  if (!branch) return { comparison: null }
+  const local = `refs/heads/${branch}`
   const output = await read(['for-each-ref', '--count=1',
-    '--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:short)', '--', branch])
-  const [ref, head, upstream, name] = output.trimEnd().split('\0')
-  if (ref !== branch || !upstream?.startsWith('refs/remotes/')) return { comparison: null }
+    '--format=%(refname)%00%(upstream)%00%(upstream:short)', '--', local])
+  const [ref, upstream, name] = output.trimEnd().split('\0')
+  if (ref !== local || !upstream?.startsWith('refs/remotes/')) return null
   const target = await read(['rev-parse', '--verify', '--quiet', '--end-of-options', `${upstream}^{commit}`])
     .then(text => text.trim(), missingHead)
-  if (!target) return { comparison: { upstream: name, status: 'missing' } }
+  const check = workspaceRemoteChecks.get(remoteCheckKey(root, upstream))
+  return { name, target, checkedAt: check?.target === target ? check?.checkedAt : undefined }
+}
 
-  const [ahead, behind] = (await read(['rev-list', '--left-right', '--count', `${head}...${target}`, '--']))
-    .trim().split(/\s+/).map(Number)
-  const commits = range => read([...LOG_OPTIONS, '--topo-order', `--max-count=${COMMIT_LIMIT}`, range, '--']).then(parseCommits)
-  const [outgoing, incoming] = await Promise.all([
-    ahead ? commits(`${target}..${head}`) : [],
-    behind ? commits(`${head}..${target}`) : []
-  ])
-  return { comparison: { upstream: name, branch: branch.slice('refs/heads/'.length), head, status: 'compared', ahead, behind, outgoing, incoming } }
+async function compareWorkspaceUpstream(root, head, remote) {
+  if (!remote) return null
+  const { name, target, checkedAt } = remote
+  if (!head || !target) return { name, target, checkedAt, status: 'missing' }
+  if (head === target) return { name, target, checkedAt, status: 'compared', ahead: 0, behind: 0, incoming: [], outgoing: [] }
+  const read = args => gitOffline(root, ['rev-list', ...args, '--'])
+  try {
+    const [ahead, behind] = (await read(['--left-right', '--count', `${head}...${target}`])).trim().split(/\s+/).map(Number)
+    const hashes = range => read(['--topo-order', `--max-count=${COMMIT_LIMIT}`, range]).then(text => text.trim().split(/\r?\n/))
+    const [outgoing, incoming] = await Promise.all([
+      ahead ? hashes(`${target}..${head}`) : [],
+      behind ? hashes(`${head}..${target}`) : []
+    ])
+    return { name, target, checkedAt, status: 'compared', ahead, behind, outgoing, incoming }
+  } catch {
+    return { name, target, checkedAt, status: 'unavailable' }
+  }
 }
 
 async function searchWorkspaceGit(root, query, signal, worktreeOnly) {
-  const head = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], { signal }).then(text => text.trim(), missingHead)
+  const read = args => git(root, [...SAFE, ...args], { signal, noLazyFetch: true })
+  const head = await read(['rev-parse', '--verify', '--quiet', 'HEAD']).then(text => text.trim(), missingHead)
   if (worktreeOnly && !head) return { commits: [], hasMore: false }
+  const upstream = worktreeOnly ? await read(['rev-parse', '--verify', '--quiet', '@{upstream}^{commit}']).then(
+    text => text.trim(), error => {
+      signal.throwIfAborted()
+      if (error.code === 1 || error.code === 128) return null
+      throw error
+    }) : null
+  const refs = [...new Set([head, upstream].filter(Boolean))]
   const filters = [...(worktreeOnly ? [] : ['--all']), '--date-order', '--fixed-strings', '--regexp-ignore-case', `--max-count=${COMMIT_LIMIT + 1}`]
-  const search = option => git(root, ['--no-pager', ...LOG_OPTIONS, ...filters, option, ...(head ? [head] : []), '--'], { signal }).then(parseCommits)
+  const search = option => read([...LOG_OPTIONS, ...filters, option, ...refs, '--']).then(parseCommits)
 
   const prefix = query.toLowerCase()
   const findHash = async () => {
     if (!/^[a-f0-9]{4,64}$/.test(prefix)) return []
-    const resolved = await git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${prefix}^{commit}`], { signal }).then(text => text.trim(), error => {
+    const resolved = await read(['rev-parse', '--verify', '--quiet', '--end-of-options', `${prefix}^{commit}`]).then(text => text.trim(), error => {
       if (error.code === 1 || error.code === 128) return ''
       throw error
     })
     if (!resolved.startsWith(prefix)) return []
     if (worktreeOnly) {
-      const reachable = await git(root, ['merge-base', '--is-ancestor', resolved, head], { signal }).then(() => true, error => {
+      const reachable = await Promise.all(refs.map(ref => read(['merge-base', '--is-ancestor', resolved, ref]).then(() => true, error => {
         if (error.code === 1) return false
         throw error
-      })
-      if (!reachable) return []
+      })))
+      if (!reachable.some(Boolean)) return []
     }
-    return parseCommits(await git(root, ['--no-pager', ...LOG_OPTIONS, '--max-count=1', resolved, '--'], { signal }))
+    return parseCommits(await read([...LOG_OPTIONS, '--max-count=1', resolved, '--']))
   }
 
   const groups = await Promise.all([search(`--grep=${query}`), search(`--author=${query}`), findHash()])
@@ -294,7 +318,7 @@ function requireSearchQuery(value) {
 function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = null, git: localGit = null, gitCommit = null, fileOwners = null,
   openDevelopmentTask, changeDevelopmentTask, openFolder = null, confirmNestedGit, nestedRepositoryTrustFile, confirmNestedRepositoryTrust,
   editorProjects, onSlow = null, now = Date.now }) {
-  registerNestedRepositoryIpc({ ipcMain, fromMainWindow, isLocked, discover: root => nestedRepositoriesOf(root, true),
+  const fetchUpstream = registerNestedRepositoryIpc({ ipcMain, fromMainWindow, isLocked, discover: root => nestedRepositoriesOf(root, true),
     worktrees: listWorktrees, confirmSettings: confirmNestedGit, trustFile: nestedRepositoryTrustFile,
     confirmTrust: confirmNestedRepositoryTrust })
   const directorySearch = createDirectorySearch()
@@ -470,10 +494,22 @@ function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = nu
     return readWorkspaceGit(cwd, allBranches === true)
   })
   if (roots) {
-    handle('workspace-git-upstream', '원격 추적 브랜치와 비교하지 못했습니다.', async root => {
+    handle('workspace-git-fetch-upstream', '원격 상태를 새로 고치지 못했습니다.', async (root, event) => {
+      const check = () => {
+        if (!fromMainWindow(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame || isLocked()) {
+          throw new Error('잠금 해제 후 본창에서 이용할 수 있습니다.')
+        }
+      }
+      check()
       const directory = await roots.resolveRoot(root, { refreshWorktreesOnMiss: true })
-      if (!isLocalFilePath(directory)) throw new Error('이 PC의 Git 저장소만 비교할 수 있습니다.')
-      return readWorkspaceUpstream(directory)
+      const ref = await fetchUpstream(directory, check)
+      const target = (await gitOffline(directory, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim()
+      check()
+      const key = remoteCheckKey(directory, ref)
+      workspaceRemoteChecks.delete(key)
+      workspaceRemoteChecks.set(key, { target, checkedAt: now() })
+      if (workspaceRemoteChecks.size > 64) workspaceRemoteChecks.delete(workspaceRemoteChecks.keys().next().value)
+      return {}
     })
     handle('workspace-directory-prepare', '폴더를 검색하지 못했습니다.', async ({ root, refresh, includeAll } = {}, event) => {
       const generation = searchGeneration

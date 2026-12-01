@@ -83,7 +83,7 @@ const { check, finish } = createChecks()
     check('Git reads the repository from the subfolder and shows real merge edges', await until(`(() => {
       const rows = [...document.querySelectorAll('.workspace-git-commit')]
       return rows.length === 4 && rows[0].dataset.merge === 'true' &&
-        rows[0].textContent.includes('Merge feature') && rows[0].textContent.includes('HEAD') &&
+        rows[0].textContent.includes('Merge feature') && rows[0].dataset.current === 'true' &&
         rows[0].querySelectorAll('path[data-segment=parent]').length === 2
     })()`))
     git('commit', '--allow-empty', '-m', 'Refresh this commit')
@@ -133,6 +133,22 @@ const { check, finish } = createChecks()
     check('commit search reads the selected worktree', await until(`
       document.querySelector('.workspace-git-list[aria-label="Git 커밋 검색 결과"]') && ${subjects}.join() === 'Backend checkout commit'
     `))
+    const upstream = gitIn(backend, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Backend remote commit').trim()
+    git('remote', 'add', 'origin', repo)
+    git('config', 'branch.backend.remote', 'origin')
+    git('config', 'branch.backend.merge', 'refs/heads/backend')
+    git('update-ref', 'refs/remotes/origin/backend', upstream)
+    await search('')
+    await js(`document.querySelector('.workspace-browser-header [aria-label="새로 고침"]').click()`)
+    check('the worktree graph includes its own upstream without pulling in other branches', await until(`
+      ${subjects}[0] === 'Backend remote commit' && ${subjects}[1] === 'Backend checkout commit' &&
+      !${subjects}.includes('Refresh this commit') && document.querySelector('.workspace-upstream-counts').textContent.includes('받을 커밋 1개')
+    `))
+    await search(upstream.slice(0, 8))
+    check('a remote-only commit can be searched by hash in a worktree', await until(`
+      document.querySelector('.workspace-git-list[aria-label="Git 커밋 검색 결과"]') && ${subjects}.join() === 'Backend remote commit'
+    `))
+    git('remote', 'remove', 'origin')
     await selectWorktree('전체 브랜치')
     check('all branches restores the shared history', await until(`
       ${subjects}.includes('Refresh this commit') && ${subjects}.includes('Backend checkout commit') && ${subjects}.includes('Frontend checkout commit')

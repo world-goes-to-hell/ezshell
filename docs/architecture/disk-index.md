@@ -25,9 +25,10 @@ ezShell (사용자)                                    ezshell-indexer 서비스
 | `index.rs` | 드라이브마다 레코드 번호 = 칸 번호인 배열, 이름 버퍼(보이는 이름 / ASCII 소문자) |
 | `places.rs` | 항목마다 1바이트: 깊이와 "시스템 폴더 안" 여부 (순위용). `ORPHAN` 은 결과에 나오지 않음 |
 | `privacy.rs` | 다른 계정의 이름을 빼는 규칙 (아래 보안) |
-| `journal.rs`, `live.rs` | 만들기·지우기·이름 바꾸기 반영, 저널이 끊기면 그 드라이브를 다시 읽음 |
+| `journal.rs`, `live.rs` | 만들기·지우기·이름 바꾸기와 속성 변경 반영, 최근 목록 초기화, 저널이 끊기면 그 드라이브를 다시 읽음 |
+| `recent.rs` | 닫힌 파일의 추가·변경 기록을 드라이브마다 5,000건 유지, 현재 경로와 속성으로 걸러 최신순으로 반환 |
 | `search.rs` | 띄어 쓴 낱말이 모두 이름에 (`\` 나 `/` 가 든 낱말은 경로에). 순위: 이름 일치 정도 → 시스템 폴더 뒤로 → 얕은 것 → 짧은 이름 |
-| `protocol.rs` | `status`·`search` 두 요청만. 한 줄 4096바이트, 답은 ASCII 만 (`\uXXXX`) |
+| `protocol.rs` | `status`·`search`·`recent` 요청. 한 줄 4096바이트, 답은 ASCII 만 (`\uXXXX`) |
 | `pipe.rs`, `server.rs`, `service.rs`, `registry.rs` | 파이프 서버, 서비스 실행·등록·해제, bridge |
 
 명령: `install --user SID`·`uninstall`(관리자), `service`(서비스 관리자만), `bridge`(사용자), `version`, `console --user SID`(관리자 터미널에서 서비스 없이, 개발용), `scan`·`selftest --dir DIR`(측정용, 관리자).
@@ -44,7 +45,8 @@ ezShell (사용자)                                    ezshell-indexer 서비스
 - **서비스는 이름만 다룬다**: 파일을 열거나 읽거나 실행하는 요청이 없다. 입력이 깨졌거나 범위를 벗어나면 오류로 답하고 연결은 계속 쓴다. 검색은 한 번에 하나씩 돈다 (거의 모두 맞는 검색어가 메모리와 모든 코어를 잠깐 쓴다). 연결은 4개까지. 연결 대기가 실패하면 100ms 쉬고 다시 기다린다.
 - **시작 실패**: 준비(파이프 만들기·프로필 읽기)는 `RUNNING` 을 알리기 전에 한 번 하고, 실패하면 30초마다 다시 한다. bridge 는 파이프가 아직 없으면 "실행 안 됨"(4), 다른 프로세스가 답하면 "다른 서버"(5)로 나눈다.
 - 후속 과제 (보안 검토): 서비스에 필요한 권한만 남기기 (`SERVICE_CONFIG_REQUIRED_PRIVILEGES_INFO`, 제한된 서비스 SID). MFT 읽기에 필요한 권한을 실제로 확인한 뒤에 한다.
-- **ezShell 안에서는 본창 전용**: `disk-index-*` 다섯 채널 모두 본창 주 프레임과 잠금 해제를 main 에서 확인한다. MCP·휴대폰 원격 접속·분리 창에는 열지 않는다. 검색 입력은 bridge 에 보내기 전에 검사한다 (1~256자, 결과 1~500). 탐색기 열기(`disk-index-reveal`)는 `isLocalFilePath` 이고 드라이브 경로이며 **직전 검색 결과에 있던 경로**만 받는다. 결과로 하는 일은 탐색기에서 위치 열기와 경로 복사뿐이다.
+- **ezShell 안에서는 본창 전용**: `disk-index-*` 채널은 본창 주 프레임과 잠금 해제를 main 에서 확인한다. 검색은 1~256자, 최근은 0~256자, 결과는 1~500개까지 받는다. 두 탭의 직전 결과를 따로 기억하고, 열기·경로 복사·에이전트 전달의 초기 문구에는 해당 목록의 로컬 드라이브 경로만 허용한다. 비동기 결과가 도착하거나 파일을 열기 직전에도 잠금과 프레임을 확인한다.
+- **결과 열기** (2026-12-01 사용자 요청): 한 번 클릭은 고르기만, 더블클릭·Enter 는 `disk-index-open`(`auto`). `src/diskIndex/openTarget.js` 가 Windows 탐색기의 "ezShell로 열기" 와 같은 경로 검사(`resolveLocalPreviewPath`: 장치·UNC·밖으로 나가는 링크 거부)를 한 뒤, 텍스트·이미지·PDF 는 ezShell 파일 창(`remoteFileIpc.openLocalFile`, 큰 파일은 미리보기)으로, 앞 8KB 에 NUL 이 있는 파일(exe·zip·Office 등)은 탐색기에서 위치를, 폴더는 탐색기로 연다. 바꾸면 안 되는 것: 기본 앱으로 실행(`shell.openPath` 를 파일에)하지 말 것 (검색 결과의 exe 를 더블클릭으로 실행하게 된다). 우클릭 메뉴는 작업 공간 파일 목록(`useWorkspaceFileMenu`)과 같은 `TerminalContextMenu`·같은 항목 이름(ezShell로 열기(파일만)·파일 탐색기로 열기·경로 복사)이고, 검색 창 위에 그리려고 `className`(z-index 10000)을 넘긴다. 경로 복사는 작업 공간과 같은 `COPY_PATH_KEYS`(Ctrl+Shift+C, `WorkspaceDetails.tsx` 에서 가져옴)와 `copyToClipboard`(복사 알림). Ctrl+Enter 는 탐색기. 처음 설계(편집기는 `roots.js` 허용 폴더 안만)는 이 요청으로 바뀌었다: 읽기는 사용자 권한의 ezShell 이 하므로 사용자가 열 수 없는 파일은 열리지 않는다.
 
 ### main (`src/diskIndex/`)
 
@@ -54,7 +56,9 @@ ezShell (사용자)                                    ezshell-indexer 서비스
 
 ### 화면 (`components/ProjectSearch/`)
 
-- `ProjectSearch.tsx` 의 탭이 파일 → 내용 → 이 PC 순이고 Tab 으로 돈다. 이 PC 탭은 프로젝트가 없어도 쓴다. 정규식 단추는 숨기고 "폴더 포함" 을 둔다. Enter 는 탐색기에서 위치 열기, Shift+Enter 와 줄 끝 단추는 경로 복사. 바닥줄에 "N개 중 200개" 와 준비됐을 때만 "빠른 전체 검색 끄기".
+- `ProjectSearch.tsx` 의 탭은 파일 → 내용 → 이 PC → 최근 순이고 Tab 으로 돈다. 이 PC와 최근은 프로젝트 없이 본창에서 쓴다. `Ctrl+Shift+E` (단축키 `project-disk-search`, 설정에서 바꿈)로 이 PC 탭에서 바로 연다. 결과 줄은 `lib/diskSearchRows.ts` 가 이름과 폴더를 나눠 표시한다. Enter·더블클릭으로 열고, Ctrl+Enter로 탐색기에서 위치를 연다.
+- **최근**은 색인기가 시작할 때 USN 저널 끝에서 최대 128MB를 읽고, 이후 추가·이름 변경·내용 변경의 닫기 기록을 받는다. 현재 파일 참조 번호와 다른 계정 제외 규칙을 다시 확인한다. 시스템 폴더·AppData·node_modules·.git, 숨김·시스템·임시 파일을 제외한다. 이름을 낱말로 거르고, 탭이 보이는 동안에만 `useRecentFiles.ts` 가 3초 간격으로 새로 읽는다. 옛 서비스는 `색인기 업데이트`를 안내한다.
+- 두 탭은 Ctrl+클릭 또는 Ctrl+Space로 선택을 바꾸고 Shift+클릭 또는 Shift+화살표로 범위를 고른다. 선택은 새로 읽을 때에도 경로로 유지한다. Esc는 선택부터 푼다. Ctrl+Shift+C로 선택한 경로를 줄마다 복사하고, 우클릭의 `에이전트에게 전달…`은 기존 `CopiedTextAgentDialog`에 경로만 채운다. 8,000자를 넘기는 경로는 줄째로 빼고, 사용자가 확인하고 눌러야 기존 받은편지함으로 보낸다.
 - `useDiskSearch.ts`: 상태·검색(120ms 뒤)·켜기/끄기. 상태는 탭이 앞에 있고 드라이브를 읽는 중이거나 켠 직후(15초)일 때만 1초마다 다시 읽는다. 창이 닫혀 있으면 아무것도 돌지 않는다.
 - `DiskSearchNotice.tsx`: 꺼짐·멈춤·업데이트 필요는 큰 안내와 단추(누르면 UAC 가 한 번 뜬다는 것과 이름만 읽는다는 것을 함께 적음), 읽는 중에는 드라이브별 진행.
 

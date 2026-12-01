@@ -211,7 +211,7 @@ impl VolumeIndex {
                 let Some(child) = node.child(name) else { continue };
                 if child.kind == Kind::Block {
                     blocked.push(index as usize);
-                } else if entry.dir {
+                } else if entry.is_dir() {
                     next.insert(record as u32, child);
                     watched.push(record as u32);
                 }
@@ -248,7 +248,7 @@ mod tests {
     }
 
     fn record(frn: u64, parent: u64, reason: u32, name: &str, dir: bool) -> UsnRecord {
-        UsnRecord { frn, parent, usn: 0, reason, attributes: if dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 }, name: name.to_string() }
+        UsnRecord { frn, parent, usn: 0, timestamp: 0, reason, attributes: if dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 }, name: name.to_string() }
     }
 
     /// C: with two users, the recycle bin, System Volume Information and the system profile

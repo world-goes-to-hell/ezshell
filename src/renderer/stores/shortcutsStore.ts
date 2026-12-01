@@ -192,6 +192,14 @@ const defaultShortcuts: Shortcut[] = [
     note: '터미널과 로컬 파일 편집기에서도 동작'
   },
   {
+    id: 'project-disk-search',
+    keys: ['Ctrl', 'Shift', 'E'],
+    description: '이 PC 파일 찾기',
+    category: 'navigation',
+    action: 'openProjectDiskSearch',
+    note: '터미널에서도 동작 · Windows · 본창에서만'
+  },
+  {
     id: 'next-tab',
     keys: ['Ctrl', 'Tab'],
     description: '다음 탭',

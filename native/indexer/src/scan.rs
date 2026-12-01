@@ -51,7 +51,7 @@ fn index_drive(letter: char, progress: &mut Progress) -> (Option<VolumeIndex>, V
         if records.is_multiple_of(PROGRESS_EVERY) {
             progress.line(&format!("{letter}: {records} records, {} ms, last frn {:#x}", started.elapsed().as_millis(), record.frn));
         }
-        index.insert(record.frn, record.parent, &record.name, record.is_dir());
+        index.insert_with_attributes(record.frn, record.parent, &record.name, record.attributes);
     });
     progress.line(&format!("{letter}: done {records} records in {} ms, walk {walked:?}", started.elapsed().as_millis()));
     let placed = Instant::now();

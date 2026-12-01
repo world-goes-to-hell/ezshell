@@ -925,9 +925,10 @@ function App() {
     if (!terminal) return
     detachedTabsRef.current.delete(sessionId)
     if (terminal.browser) {
-      window.electronAPI.browserReviewClose(sessionId)
-      removeTerminal(sessionId)
-      return
+      // The native page sits over the renderer. Remove the tab after main detaches it.
+      return window.electronAPI.browserReviewClose(sessionId).then(closed => {
+        if (closed) removeTerminal(sessionId)
+      }).catch(() => toast.error('브라우저 탭을 닫지 못했습니다.'))
     }
     const db = terminal.db
     if (db) {
@@ -952,7 +953,7 @@ function App() {
     const targets = sessionIds.map(id => ({ id, shells: localTabShellIds(id) }))
     const localTargets = targets.filter(target => target.shells.length > 0)
     if (localTargets.length === 0) {
-      sessionIds.forEach(closeTerminal)
+      await Promise.all(sessionIds.map(closeTerminal))
       return
     }
 
@@ -983,7 +984,7 @@ function App() {
         toast.info('다시 확인해 주세요', '닫으려는 탭에 열려 있는 세션이 바뀌었습니다.')
         return
       }
-      sessionIds.forEach(closeTerminal)
+      await Promise.all(sessionIds.map(closeTerminal))
     } finally {
       tabClosePending.current = false
     }

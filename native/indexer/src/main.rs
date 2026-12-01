@@ -14,6 +14,7 @@ mod journal;
 mod places;
 mod privacy;
 mod protocol;
+mod recent;
 mod search;
 mod usn;
 

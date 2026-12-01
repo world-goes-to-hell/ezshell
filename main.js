@@ -600,7 +600,18 @@ const remoteFileIpc = registerRemoteFileIpc({
     isLocked: () => isAppLocked,
     client: diskIndexClient,
     setup: createDiskIndexSetup({ exePath }),
-    reveal: (file) => shell.showItemInFolder(file)
+    reveal: (file) => shell.showItemInFolder(file),
+    classify: (target) => require('./src/diskIndex/openTarget.js').classifyLocalPath(target),
+    // The same file window as Windows Explorer's "ezShell로 열기" (openExplorerFiles)
+    openFile: async (file) => {
+      const { EDIT_MAX_BYTES } = require('./src/localFiles/localRead.js');
+      const { size } = await fs.promises.stat(file);
+      return remoteFileIpc.openLocalFile(file, '이 PC', { previewText: size > EDIT_MAX_BYTES });
+    },
+    openFolder: async (dir) => {
+      const failure = await shell.openPath(dir);
+      if (failure) throw new Error(failure);
+    }
   });
   app.on('will-quit', () => diskIndexClient.close());
 }

@@ -8,6 +8,7 @@ use crate::live::{open_indexed, Changes};
 use crate::pipe::Server;
 use crate::privacy::{valid_user_sid, Accounts, Rules};
 use crate::protocol::Backend;
+use crate::recent::{newest, Hit as RecentHit, Recent};
 use crate::registry::profiles;
 use crate::search::{search_in, Outcome, Query};
 use crate::volume::ntfs_fixed_drives;
@@ -24,6 +25,7 @@ const PROFILES_EVERY: Duration = Duration::from_secs(300);
 struct Slot {
     root: String,
     index: RwLock<Option<VolumeIndex>>,
+    recent: RwLock<Recent>,
     error: RwLock<Option<String>>,
     rules: RwLock<Rules>,
 }
@@ -58,6 +60,19 @@ impl Backend for State {
         let indexes: Vec<&VolumeIndex> = guards.iter().filter_map(|guard| guard.as_ref()).collect();
         search_in(&indexes, query, limit)
     }
+
+    fn recent(&self, query: &str, limit: usize) -> Vec<RecentHit> {
+        let mut results = Vec::new();
+        for slot in &self.slots {
+            let index = slot.index.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(index) = index.as_ref() {
+                let recent = slot.recent.read().unwrap_or_else(|poisoned| poisoned.into_inner());
+                results.extend(recent.search(index, query, limit));
+            }
+        }
+        newest(&mut results, limit);
+        results
+    }
 }
 
 fn set<T>(lock: &RwLock<T>, value: T) {
@@ -66,6 +81,16 @@ fn set<T>(lock: &RwLock<T>, value: T) {
 
 fn rules_of(slot: &Slot) -> Rules {
     slot.rules.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+fn publish_index(slot: &Slot, mut index: VolumeIndex, recent: Recent) {
+    let mut guard = slot.index.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let rules = rules_of(slot);
+    if index.rules.as_ref() != Some(&rules) {
+        index.set_rules(rules);
+    }
+    set(&slot.recent, recent);
+    *guard = Some(index);
 }
 
 /// Reads the profile list again every few minutes and applies changed rules to each volume
@@ -98,7 +123,7 @@ fn follow(state: Arc<State>, number: usize, letter: char) {
                 continue;
             }
         };
-        set(&slot.index, Some(index));
+        publish_index(slot, index, live.recent_history());
         set(&slot.error, None);
         loop {
             std::thread::sleep(FOLLOW_EVERY);
@@ -108,12 +133,12 @@ fn follow(state: Arc<State>, number: usize, letter: char) {
                     let mut index = slot.index.write().unwrap_or_else(|poisoned| poisoned.into_inner());
                     if let Some(index) = index.as_mut() {
                         apply_all(index, &records);
+                        let mut recent = slot.recent.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        records.iter().for_each(|record| recent.record(record));
                     }
                 }
-                Ok(Changes::Rebuilt(mut index)) => {
-                    // Walked with the rules of when the volume was opened: use the current ones
-                    index.set_rules(rules_of(slot));
-                    set(&slot.index, Some(*index));
+                Ok(Changes::Rebuilt(index)) => {
+                    publish_index(slot, *index, live.recent_history());
                 }
                 Err(error) => {
                     set(&slot.error, Some(error.to_string()));
@@ -153,6 +178,7 @@ pub fn prepare(sid: &str) -> Result<Prepared, String> {
             .map(|&letter| Slot {
                 root: format!("{letter}:\\"),
                 index: RwLock::new(None),
+                recent: RwLock::new(Recent::default()),
                 error: RwLock::new(None),
                 rules: RwLock::new(Rules::for_volume(letter, &accounts)),
             })

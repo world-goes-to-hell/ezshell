@@ -27,21 +27,25 @@ async function saveOutput(terminal: Terminal, tabName: string): Promise<void> {
   else if (!result.cancelled) toast.error('출력 저장 실패', result.error)
 }
 
-/**
- * Menu items every terminal has (SSH tabs, split shells, local terminals). `then` wraps an action so
- * the keyboard goes back to the terminal after the menu closes.
- */
-export function commonTerminalItems(terminal: Terminal, tabName: string, then: (action: () => void) => () => void, onPaste: () => void = () => void paste(terminal)): {
+type FocusAfterAction = (action: () => void) => () => void
+
+/** Clipboard actions for both docked and detached terminals. */
+export function terminalClipboardItems(terminal: Terminal, then: FocusAfterAction = action => action, onPaste: () => void = () => void paste(terminal)): TerminalMenuItem[] {
+  const selection = terminal.getSelection()
+  return [
+    { label: '복사', icon: RiFileCopyLine, disabled: !selection, onSelect: then(() => void copyToClipboard(selection)) },
+    { label: '붙여넣기', icon: RiClipboardLine, onSelect: then(onPaste) },
+    { label: '모두 선택', icon: RiCheckboxMultipleLine, onSelect: then(() => terminal.selectAll()) }
+  ]
+}
+
+/** Menu items for SSH tabs, split shells and local terminals. */
+export function commonTerminalItems(terminal: Terminal, tabName: string, then: FocusAfterAction, onPaste?: () => void): {
   clipboard: TerminalMenuItem[]
   output: TerminalMenuAction[]
 } {
-  const selection = terminal.getSelection()
   return {
-    clipboard: [
-      { label: '복사', icon: RiFileCopyLine, disabled: !selection, onSelect: then(() => void copyToClipboard(selection)) },
-      { label: '붙여넣기', icon: RiClipboardLine, onSelect: then(onPaste) },
-      { label: '모두 선택', icon: RiCheckboxMultipleLine, onSelect: then(() => terminal.selectAll()) }
-    ],
+    clipboard: terminalClipboardItems(terminal, then, onPaste),
     output: menuSections<TerminalMenuItem>([
       {
         label: '전체 출력 복사',

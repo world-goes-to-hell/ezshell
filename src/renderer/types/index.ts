@@ -1038,6 +1038,8 @@ export type DiskIndexState = 'unsupported' | 'missing' | 'off' | 'stopped' | 're
 export interface DiskIndexVolume { root: string; entries: number; ready: boolean; error?: string }
 export interface DiskIndexStatus { state: DiskIndexState; update?: boolean; volumes?: DiskIndexVolume[] }
 export interface DiskIndexHit { path: string; folder: boolean }
+export interface DiskIndexRecentHit { path: string; time: number; kind: 'added' | 'changed' }
+export type DiskIndexMode = 'search' | 'recent'
 export interface DiskIndexSearchResult { results: DiskIndexHit[]; total: number; truncated: boolean; ms: number }
 
 export interface WorkspaceDirectorySearchResult {
@@ -1114,15 +1116,18 @@ export interface WorkspaceGitRepository {
   worktrees: LocalWorktree[]
   nestedRepositories: string[]
   allBranches: boolean
+  upstream: WorkspaceGitUpstream | null
   commits: WorkspaceGitCommit[]
+  tips: WorkspaceGitCommit[]
   hasMore: boolean
 }
 
 export type WorkspaceGitSearchResult = Pick<WorkspaceGitRepository, 'commits' | 'hasMore'>
 
-export type WorkspaceGitUpstreamComparison =
-  | { upstream: string; status: 'missing' }
-  | { upstream: string; status: 'compared'; branch: string; head: string; ahead: number; behind: number; outgoing: WorkspaceGitCommit[]; incoming: WorkspaceGitCommit[] }
+export type WorkspaceGitUpstream = { name: string; checkedAt?: number } & (
+  | { status: 'missing' | 'unavailable'; target: string | null }
+  | { status: 'compared'; target: string; ahead: number; behind: number; outgoing: string[]; incoming: string[] }
+)
 
 export type WorkspaceGitFileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'conflict' | 'untracked'
 
@@ -1654,9 +1659,14 @@ declare global {
       workspaceContentSearch?: (root: WorkspaceSearchScope, query: string, caseSensitive?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceContentSearchResult) | { success: false; error: string }>
       diskIndexStatus?: () => Promise<{ success: true } & DiskIndexStatus | { success: false; error: string; state?: string }>
       diskIndexSearch?: (query: string, folders?: boolean) => Promise<({ success: true } & DiskIndexSearchResult) | { success: false; error: string; state?: string }>
+      diskIndexRecent?: (query: string) => Promise<{ success: true; results: DiskIndexRecentHit[] } | { success: false; error: string; state?: string }>
+      diskIndexPaths?: (paths: string[], mode: DiskIndexMode) => Promise<{ success: true; paths: string[] } | { success: false; error: string }>
       diskIndexEnable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
       diskIndexDisable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
       diskIndexReveal?: (path: string) => Promise<{ success: true } | { success: false; error: string }>
+      /** auto: ezShell for a file it shows, Explorer otherwise (and for a folder) */
+      diskIndexOpen?: (path: string, how?: 'auto' | 'ezshell' | 'explorer', mode?: DiskIndexMode) =>
+        Promise<{ success: true; opened: 'ezshell' | 'explorer' | 'folder'; unsupported?: boolean } | { success: false; error: string }>
       workspaceGitStatus?: (root: string) => Promise<{ success: true; repo: WorkspaceGitStatus | null } | { success: false; error: string }>
       workspaceGitCommitFiles?: (root: string, hash: string) => Promise<{ success: true; files: WorkspaceGitFile[] } | { success: false; error: string }>
       workspaceGitDiff?: (root: string, file: string, hash?: string) => Promise<({ success: true } & WorkspaceGitDiff) | { success: false; error: string }>
@@ -1680,7 +1690,7 @@ declare global {
       localFileOpen?: (root: WorkspaceSearchScope, relative: string, mode: 'edit' | 'preview', label?: string, options?: { compareHead?: boolean; line?: number }) => Promise<{ success: true } | { success: false; error: string }>
       localFileReveal?: (root: string, relative: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo' } | { success: false; error: string }>
-      workspaceGitUpstream: (root: string) => Promise<{ success: true; comparison: WorkspaceGitUpstreamComparison | null } | { success: false; error: string }>
+      workspaceGitFetchUpstream: (root: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitSearch?: (root: string, query: string, worktreeOnly?: boolean) => Promise<({ success: true } & WorkspaceGitSearchResult) | { success: false; error: string }>
       agentHistorySearch?: (shellId: string, query: string) => Promise<{ success: true; matches: { key: string; snippet: string }[] } | { success: false; cancelled?: boolean; error: string }>
       agentHistoryList?: (shellId: string) => Promise<{ success: true; project: string; sessions: AgentHistorySession[] } | { success: false; error: string }>
@@ -1731,7 +1741,7 @@ declare global {
       browserReviewLogins: (id: string, request: BrowserLoginAction) => Promise<BrowserLoginResult>
       browserReviewImportData: (id: string, request: BrowserDataImportAction) => Promise<BrowserDataImportResult>
       browserReviewBounds: (id: string, bounds: { x: number; y: number; width: number; height: number } | null) => void
-      browserReviewClose: (id: string) => void
+      browserReviewClose: (id: string) => Promise<boolean>
       onBrowserReviewState: (callback: (id: string, state: BrowserReviewState) => void) => () => void
       onBrowserReviewFocus: (callback: (id: string, focusControls?: boolean) => void) => () => void
       browserAgentPermissions: () => Promise<BrowserAgentPermission[]>

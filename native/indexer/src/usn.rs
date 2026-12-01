@@ -3,12 +3,14 @@
 //! defensively: a record that does not fit ends the walk, a malformed name skips that record.
 
 pub const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+pub const RECENT_HIDDEN_ATTRIBUTES: u32 = 0x2 | 0x4 | 0x100;
 
+pub const REASON_DATA: u32 = 0x0000_0001 | 0x0000_0002 | 0x0000_0004;
 pub const REASON_FILE_CREATE: u32 = 0x0000_0100;
 pub const REASON_FILE_DELETE: u32 = 0x0000_0200;
 pub const REASON_RENAME_OLD_NAME: u32 = 0x0000_1000;
 pub const REASON_RENAME_NEW_NAME: u32 = 0x0000_2000;
-#[cfg(test)]
+pub const REASON_BASIC_INFO_CHANGE: u32 = 0x0000_8000;
 pub const REASON_CLOSE: u32 = 0x8000_0000;
 
 const V2_HEADER: usize = 60;
@@ -18,12 +20,14 @@ pub struct UsnRecord {
     pub frn: u64,
     pub parent: u64,
     pub usn: i64,
+    pub timestamp: i64,
     pub reason: u32,
     pub attributes: u32,
     pub name: String,
 }
 
 impl UsnRecord {
+    #[cfg(test)]
     pub fn is_dir(&self) -> bool {
         self.attributes & FILE_ATTRIBUTE_DIRECTORY != 0
     }
@@ -90,6 +94,7 @@ fn parse_v2(record: &[u8]) -> Option<UsnRecord> {
         frn: u64_at(record, 8),
         parent: u64_at(record, 16),
         usn: u64_at(record, 24) as i64,
+        timestamp: u64_at(record, 32) as i64,
         reason: u32_at(record, 40),
         attributes: u32_at(record, 52),
         name: String::from_utf16_lossy(&units),
@@ -134,6 +139,14 @@ mod tests {
         assert_eq!(records[1].name, "문서");
         assert!(records[1].is_dir());
         assert_eq!(records[1].usn, 11);
+    }
+
+    #[test]
+    fn reads_the_filetime_from_the_usn_record() {
+        let mut bytes = encode_v2(0x40, 5, 10, REASON_FILE_CREATE | REASON_CLOSE, 0, "new.txt");
+        let time = 133_444_736_000_000_000i64;
+        bytes[32..40].copy_from_slice(&time.to_le_bytes());
+        assert_eq!(RecordIter::new(&bytes).next().unwrap().timestamp, time);
     }
 
     #[test]

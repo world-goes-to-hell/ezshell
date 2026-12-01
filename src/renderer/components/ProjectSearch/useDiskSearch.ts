@@ -2,7 +2,7 @@
 // name searches while the tab is in front, and turning the service on. Status is read again every second only
 // while the tab is in front and the service is starting or reading drives; nothing runs while it is closed.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DiskIndexHit, DiskIndexStatus } from '../../types'
+import type { DiskIndexHit, DiskIndexMode, DiskIndexStatus } from '../../types'
 
 const SEARCH_DELAY_MS = 120
 const POLL_MS = 1000
@@ -22,11 +22,16 @@ export interface DiskSearch {
   enable: () => void
   disable: () => void
   reveal: (path: string) => void
+  refresh: () => Promise<void>
+  /** Opens a result; resolves true when it opened in ezShell (the panel may close) */
+  open: (path: string, how: 'auto' | 'ezshell' | 'explorer', mode?: DiskIndexMode) => Promise<boolean>
+  /** A note after an action (a file ezShell does not show was opened in Explorer) */
+  info: string | null
 }
 
 const searchable = (status: DiskIndexStatus | null) => status?.state === 'ready' || status?.state === 'indexing'
 
-export function useDiskSearch(active: boolean, query: string, folders: boolean): DiskSearch {
+export function useDiskSearch(active: boolean, query: string, folders: boolean, searchNames = active): DiskSearch {
   const [status, setStatus] = useState<DiskIndexStatus | null>(null)
   const [hits, setHits] = useState<DiskIndexHit[]>([])
   const [total, setTotal] = useState(0)
@@ -35,6 +40,7 @@ export function useDiskSearch(active: boolean, query: string, folders: boolean):
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [info, setInfo] = useState<string | null>(null)
   const [starting, setStarting] = useState(0)
   const request = useRef(0)
 
@@ -74,7 +80,7 @@ export function useDiskSearch(active: boolean, query: string, folders: boolean):
     setTruncated(false)
     setError(null)
     const text = query.trim()
-    if (!active || !ready || !text) { setSearching(false); return }
+    if (!searchNames || !ready || !text) { setSearching(false); return }
     setSearching(true)
     const timer = window.setTimeout(async () => {
       try {
@@ -96,7 +102,7 @@ export function useDiskSearch(active: boolean, query: string, folders: boolean):
       }
     }, SEARCH_DELAY_MS)
     return () => { window.clearTimeout(timer); request.current++ }
-  }, [active, ready, query, folders, refresh])
+  }, [searchNames, ready, query, folders, refresh])
 
   const run = useCallback(async (action: 'enable' | 'disable') => {
     setBusy(true)
@@ -119,8 +125,22 @@ export function useDiskSearch(active: boolean, query: string, folders: boolean):
     }).catch(() => setError('탐색기에서 열지 못했습니다.'))
   }, [])
 
+  const open = useCallback(async (path: string, how: 'auto' | 'ezshell' | 'explorer', mode: DiskIndexMode = 'search') => {
+    setInfo(null)
+    try {
+      const result = await window.electronAPI.diskIndexOpen?.(path, how, mode)
+      if (!result) return false
+      if (!result.success) { setError(result.error); return false }
+      if (result.unsupported) setInfo('ezShell 에서 열 수 없는 파일이라 파일 탐색기에서 위치를 열었습니다.')
+      return result.opened === 'ezshell'
+    } catch {
+      setError('열지 못했습니다.')
+      return false
+    }
+  }, [])
+
   return {
-    status, hits, total, truncated, searching, error, busy, notice,
+    status, hits, total, truncated, searching, error, busy, notice, info, open, refresh,
     enable: () => void run('enable'),
     disable: () => void run('disable'),
     reveal

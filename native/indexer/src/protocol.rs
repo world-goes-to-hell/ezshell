@@ -5,10 +5,12 @@
 //!   → {"id":2,"op":"search","query":"main.js","limit":200,"folders":false}
 //!   ← {"id":2,"results":[{"path":"D:\\...\\main.js","folder":false}],"total":312,"truncated":true,"ms":12}
 //!
-//! Only these two requests exist: the service never opens, reads or runs anything a client names.
+//! A recent request returns file paths with their last recorded close time and kind.
+//! The service never opens, reads or runs anything a client names.
 //! Anything else (bad JSON, an unknown op, a field out of range, a line past MAX_LINE) gets an error
 //! answer and the connection stays usable.
 
+use crate::recent::{Hit as RecentHit, Kind};
 use crate::search::{Outcome, Query, MAX_LIMIT};
 use serde_json::{json, Map, Value};
 use std::io::{self, BufRead};
@@ -23,12 +25,14 @@ pub trait Backend {
     /// `{"ready":bool,"volumes":[...]}`, without id and version
     fn status(&self) -> Value;
     fn search(&self, query: &Query, limit: usize) -> Outcome;
+    fn recent(&self, query: &str, limit: usize) -> Vec<RecentHit>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
     Status,
     Search { query: String, limit: usize, folders: bool },
+    Recent { query: String, limit: usize },
 }
 
 pub enum Line {
@@ -94,6 +98,7 @@ pub fn parse(line: &[u8]) -> (Value, Result<Request, String>) {
     let request = match field(&object, "op").and_then(Value::as_str) {
         Some("status") => Ok(Request::Status),
         Some("search") => parse_search(&object),
+        Some("recent") => parse_recent(&object),
         Some(_) => Err("unknown op".into()),
         None => Err("op is missing".into()),
     };
@@ -106,18 +111,31 @@ fn parse_search(object: &Map<String, Value>) -> Result<Request, String> {
     if chars == 0 || chars > crate::search::MAX_QUERY_CHARS {
         return Err(format!("query must be 1 to {} characters", crate::search::MAX_QUERY_CHARS));
     }
-    let limit = match field(object, "limit") {
-        None => DEFAULT_LIMIT,
-        Some(value) => value
-            .as_u64()
-            .filter(|&limit| (1..=MAX_LIMIT as u64).contains(&limit))
-            .ok_or_else(|| format!("limit must be 1 to {MAX_LIMIT}"))? as usize,
-    };
+    let limit = parse_limit(object)?;
     let folders = match field(object, "folders") {
         None => false,
         Some(value) => value.as_bool().ok_or("folders must be true or false")?,
     };
     Ok(Request::Search { query: query.to_string(), limit, folders })
+}
+
+fn parse_recent(object: &Map<String, Value>) -> Result<Request, String> {
+    let query = match object.get("query") {
+        None => "",
+        Some(value) => value.as_str().ok_or("query must be text")?,
+    };
+    if query.chars().count() > crate::search::MAX_QUERY_CHARS || query.contains('\0') {
+        return Err(format!("query must be at most {} characters", crate::search::MAX_QUERY_CHARS));
+    }
+    Ok(Request::Recent { query: query.trim().into(), limit: parse_limit(object)? })
+}
+
+fn parse_limit(object: &Map<String, Value>) -> Result<usize, String> {
+    match field(object, "limit") {
+        None => Ok(DEFAULT_LIMIT),
+        Some(value) => value.as_u64().filter(|&limit| (1..=MAX_LIMIT as u64).contains(&limit))
+            .map(|limit| limit as usize).ok_or_else(|| format!("limit must be 1 to {MAX_LIMIT}")),
+    }
 }
 
 fn error(id: Value, message: &str) -> String {
@@ -175,6 +193,13 @@ fn answer_text(line: &Line, backend: &impl Backend) -> String {
             })
             .to_string()
         }
+        Ok(Request::Recent { query, limit }) => {
+            let results: Vec<Value> = backend.recent(&query, limit).into_iter().map(|hit| {
+                let kind = match hit.kind { Kind::Added => "added", Kind::Changed => "changed" };
+                json!({ "path": hit.path, "time": hit.time, "kind": kind })
+            }).collect();
+            json!({ "id": id, "results": results }).to_string()
+        }
     }
 }
 
@@ -193,6 +218,9 @@ mod tests {
         fn search(&self, _query: &Query, limit: usize) -> Outcome {
             let hits: Vec<Hit> = (0..limit.min(2)).map(|n| Hit { path: format!("C:\\a\\{n}.txt"), folder: false }).collect();
             Outcome { truncated: limit < 2, total: 2, hits }
+        }
+        fn recent(&self, query: &str, _limit: usize) -> Vec<RecentHit> {
+            vec![RecentHit { path: format!("C:\\Downloads\\{query}자료.txt"), time: 1700000000000, kind: Kind::Changed }]
         }
     }
 
@@ -240,6 +268,17 @@ mod tests {
     }
 
     #[test]
+    fn recent_accepts_an_empty_query_and_validates_fields() {
+        let result = reply(r#"{"id":8,"op":"recent","query":"회의","limit":2}"#);
+        assert_eq!(result["id"], 8);
+        assert_eq!(result["results"], json!([{ "path": "C:\\Downloads\\회의자료.txt", "time": 1700000000000i64, "kind": "changed" }]));
+        assert!(reply(r#"{"op":"recent"}"#)["results"].is_array());
+        assert_eq!(refused(r#"{"op":"recent","query":3}"#), "query must be text");
+        assert!(refused(r#"{"op":"recent","query":"\u0000"}"#).starts_with("query"));
+        assert!(refused(r#"{"op":"recent","limit":501}"#).starts_with("limit"));
+    }
+
+    #[test]
     fn broken_json_and_odd_ids_are_refused_without_an_id() {
         assert_eq!(refused("{not json"), "not a JSON object");
         assert_eq!(refused("[1,2]"), "not a JSON object");
@@ -275,6 +314,7 @@ mod tests {
             fn search(&self, _query: &Query, _limit: usize) -> Outcome {
                 Outcome { hits: vec![Hit { path: "C:\\Users\\me\\사진\\😀 \"인용\".txt".into(), folder: false }], total: 1, truncated: false }
             }
+            fn recent(&self, _query: &str, _limit: usize) -> Vec<RecentHit> { vec![] }
         }
         for line in [r#"{"id":1,"op":"search","query":"사진"}"#, r#"{"id":2,"op":"status"}"#] {
             let text = answer(&Line::Text(line.as_bytes().to_vec()), &Korean);

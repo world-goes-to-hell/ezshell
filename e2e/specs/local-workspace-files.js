@@ -463,45 +463,62 @@ const { check, finish } = createChecks()
     await clearSearch()
     check('clearing Git search restores the commit graph', await until(`!!document.querySelector('.workspace-git-graph') && !${commit}`))
 
-    // Git history compares the project repository, including when it has no nested repositories.
-    const compareUpstream = `document.querySelector('.workspace-upstream-toggle')`
-    await js(`${compareUpstream}.click()`)
-    check('the upstream comparison explains when there is no tracking branch', await until(`
-      document.querySelector('.workspace-note')?.textContent.includes('비교할 원격 추적 브랜치가 없습니다')
+    const remoteStatus = `document.querySelector('.workspace-upstream')`
+    const refreshRemote = () => js(`document.querySelector('.workspace-upstream-refresh').click()`)
+    const currentRow = `document.querySelector('.workspace-git-commit[data-current="true"]')`
+    const remoteRow = `document.querySelector('.workspace-git-commit[data-remote-tip="true"]')`
+    check('the history identifies HEAD and explains when there is no tracking branch', await until(`
+      ${remoteStatus}?.textContent.includes('원격 추적 브랜치 없음') &&
+      ${currentRow}?.querySelector('.workspace-commit-position')?.textContent === '내 위치'
     `))
     const localHead = git('rev-parse', 'HEAD').trim()
     const localStatus = git('status', '--porcelain')
-    git('remote', 'add', 'origin', repo)
+    const remote = path.join(process.env.E2E_PROFILE, 'files remote.git')
+    git('init', '--bare', '-b', 'main', remote)
+    git('remote', 'add', 'origin', remote)
     git('config', 'branch.main.remote', 'origin')
     git('config', 'branch.main.merge', 'refs/heads/main')
     await refreshPanel()
     check('an unfetched upstream is distinct from matching histories', await until(`
-      document.querySelector('.workspace-note')?.textContent.includes('origin/main의 원격 추적 정보가 없습니다')
+      ${remoteStatus}?.textContent.includes('원격 추적 정보 없음') && ${remoteStatus}.textContent.includes('origin/main')
     `))
     const remoteHead = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD^', '-m', 'Remote-only commit').trim()
-    git('update-ref', 'refs/remotes/origin/main', remoteHead)
-    await refreshPanel()
-    const outgoing = `document.querySelector('section[aria-label="보낼 커밋"]')`
-    const incoming = `document.querySelector('section[aria-label="받을 커밋"]')`
-    check('the project Git history separates outgoing and incoming commits', await until(`
-      document.querySelector('.workspace-upstream-target span')?.textContent === 'main ↔ origin/main' &&
-      ${outgoing}?.querySelector('h3').textContent === '보낼 커밋 1개' &&
-      ${incoming}?.querySelector('h3').textContent === '받을 커밋 1개' &&
-      ${outgoing}.querySelector('.workspace-commit-subject')?.textContent === 'Commit from the panel' &&
-      ${incoming}.querySelector('.workspace-commit-subject')?.textContent === 'Remote-only commit'
-    `))
-    await js(`${incoming}.querySelector('.workspace-git-detail').click()`)
+    const remoteTip = git('commit-tree', 'HEAD^{tree}', '-p', remoteHead, '-m', 'Remote tip').trim()
+    git('push', remote, `${remoteTip}:refs/heads/main`, `${remoteHead}:refs/heads/other`)
+    await refreshRemote()
+    const incoming = `[...document.querySelectorAll('.workspace-git-commit[data-direction="incoming"]')]
+      .find(row => row.querySelector('.workspace-commit-subject')?.textContent === 'Remote-only commit')`
+    check('refresh fetches and shows both sides of a diverged branch in the default graph', await until(`
+      ${remoteStatus}?.querySelector('[data-direction="incoming"]')?.textContent === '받을 커밋 2개' &&
+      ${remoteStatus}?.querySelector('[data-direction="outgoing"]')?.textContent === '보낼 커밋 1개' &&
+      !!${remoteStatus}?.querySelector('time') &&
+      ${currentRow}?.querySelector('.workspace-commit-subject')?.textContent === 'Commit from the panel' &&
+      ${remoteRow}?.querySelector('.workspace-commit-subject')?.textContent === 'Remote tip' &&
+      (${incoming})?.querySelector('.workspace-commit-position')?.textContent === '받을 커밋' &&
+      ${currentRow}.querySelector('.workspace-git-graph').getAttribute('viewBox') !== '0 0 20 44'
+    `, 15000), await js(`${remoteStatus}?.textContent`))
+    check('remote refresh leaves HEAD, the worktree and unrelated tracking refs alone',
+      git('rev-parse', 'HEAD').trim() === localHead && git('status', '--porcelain') === localStatus &&
+      git('for-each-ref', '--format=%(refname)', 'refs/remotes').trim() === 'refs/remotes/origin/main')
+    await js(`(${incoming}).querySelector('.workspace-git-detail').click()`)
     check('an incoming commit opens its changed files', await until(`
-      ${incoming}?.querySelector('.workspace-git-commit-files')?.textContent.includes('new.txt')
+      (${incoming})?.querySelector('.workspace-git-commit-files')?.textContent.includes('new.txt')
     `))
     await driver.shot('local-workspace-git-upstream')
     git('update-ref', 'refs/remotes/origin/main', localHead)
     await refreshPanel()
-    check('refresh sees a changed tracking ref and leaves the project files and HEAD as they were', await until(`
-      ${outgoing}?.querySelector('h3').textContent === '보낼 커밋 0개' && ${incoming}?.querySelector('h3').textContent === '받을 커밋 0개'
-    `) && git('rev-parse', 'HEAD').trim() === localHead && git('status', '--porcelain') === localStatus)
-    await js(`${compareUpstream}.click()`)
-    check('leaving the comparison restores history', await until(`!!document.querySelector('.workspace-git-graph')`))
+    check('matching tips share a row and still show the history graph', await until(`
+      ${remoteStatus}?.querySelector('[data-direction="incoming"]')?.textContent === '받을 커밋 0개' &&
+      ${remoteStatus}?.querySelector('[data-direction="outgoing"]')?.textContent === '보낼 커밋 0개' &&
+      ${currentRow} === ${remoteRow} && ${currentRow}?.textContent.includes('내 위치') && ${currentRow}.textContent.includes('원격 최신') &&
+      !!${currentRow}?.querySelector('.workspace-git-graph')
+    `))
+    git('update-ref', 'refs/remotes/origin/main', oldCommit)
+    await refreshPanel()
+    check('a branch tip outside the recent log still has a labelled row', await until(`
+      ${remoteRow}?.querySelector('.workspace-commit-subject')?.textContent === 'Add a second line' &&
+      ${remoteRow}.dataset.historyGap === 'true' && !${remoteStatus}.querySelector('time')
+    `))
 
     // ---- Folders main does not know are refused ----
     const outside = JSON.stringify(os.tmpdir())
@@ -509,7 +526,7 @@ const { check, finish } = createChecks()
       window.electronAPI.workspaceDirectoryList(${outside}),
       window.electronAPI.workspaceDirectorySearch(${outside}, 'app'),
       window.electronAPI.workspaceGitSearch(${outside}, 'app'),
-      window.electronAPI.workspaceGitUpstream(${outside}),
+      window.electronAPI.workspaceGitFetchUpstream(${outside}),
       window.electronAPI.localFileOpen(${JSON.stringify(repo)}, '../outside.txt', 'edit'),
       window.electronAPI.browserReviewOpenWorkspace(${outside}, 'outside.html'),
       window.electronAPI.browserReviewOpenWorkspace(${JSON.stringify(repo)}, '../outside.html'),

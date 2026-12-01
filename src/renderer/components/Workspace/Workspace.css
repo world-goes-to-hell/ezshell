@@ -159,47 +159,52 @@
 
 .workspace-branch svg { margin-inline-end: 4px; vertical-align: -3px; }
 
-.workspace-upstream-toggle {
-  display: flex;
+.workspace-upstream {
+  display: grid;
   flex: none;
+  gap: 3px;
+  padding: 4px 10px 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.workspace-upstream-status,
+.workspace-upstream-counts,
+.workspace-upstream-source {
+  display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
-  border: 0;
-  border-bottom: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  text-align: start;
-  cursor: pointer;
 }
 
-.workspace-upstream-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
-.workspace-upstream-toggle[aria-pressed='true'] { background: var(--accent-alpha); color: var(--text-primary); }
-.workspace-upstream-toggle:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
-
-.workspace-upstream-results { flex: 1; min-height: 0; overflow: auto; }
-.workspace-upstream-results .workspace-git-list { overflow: visible; }
-.workspace-upstream-target {
-  display: grid;
+.workspace-upstream-status { min-height: 23px; justify-content: space-between; }
+.workspace-upstream-counts { flex-wrap: wrap; }
+.workspace-upstream-counts > span {
+  border-radius: var(--radius-sm);
+  padding: 2px 5px;
+  background: var(--bg-secondary);
+  white-space: nowrap;
+}
+.workspace-upstream-counts [data-pending="true"] { font-weight: 600; }
+.workspace-upstream-counts [data-pending="true"][data-direction="incoming"] { color: var(--warning); }
+.workspace-upstream-counts [data-pending="true"][data-direction="outgoing"] { color: var(--text-link); }
+.workspace-upstream-refresh {
+  display: inline-flex;
   gap: 4px;
-  padding: 10px 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
+  width: auto;
+  padding-inline: 4px;
+  font-size: 11px;
+  white-space: nowrap;
 }
-.workspace-upstream-target > span {
+.workspace-upstream-source { min-width: 0; color: var(--text-muted); font-size: 11px; }
+.workspace-upstream-source > span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.workspace-upstream-target > small { color: var(--text-muted); }
-.workspace-upstream-results h3 {
-  margin: 0;
-  padding: 6px 12px;
-  border-block: 1px solid var(--border);
-  color: var(--text-primary);
-  font-size: 12px;
-}
+.workspace-upstream-source > :not(span) { flex: none; font-size: inherit; }
+.workspace-upstream-error { color: var(--error-text); overflow-wrap: anywhere; }
 
 .workspace-file-list,
 .workspace-git-list {
@@ -249,7 +254,20 @@
 .workspace-git-graph [data-graph-color="4"] { color: var(--text-link); }
 
 .workspace-git-detail { flex: 1; min-width: 0; }
-.workspace-commit-subject { display: block; font-weight: 600; }
+.workspace-commit-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.workspace-commit-subject { display: block; flex: 1; font-weight: 600; }
+.workspace-commit-position {
+  flex: none;
+  padding-inline: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-link);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.workspace-commit-position[data-kind="current"] { background: var(--accent-alpha); color: var(--text-primary); }
+.workspace-commit-position[data-kind="incoming"] { color: var(--warning); }
+.workspace-git-commit[data-history-gap] { border-block-start: 1px dashed var(--border); }
 
 .workspace-commit-meta {
   display: flex;

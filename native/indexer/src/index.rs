@@ -6,6 +6,7 @@
 
 use crate::places::{UNKNOWN, ORPHAN};
 use crate::privacy::Rules;
+use crate::usn::{FILE_ATTRIBUTE_DIRECTORY, RECENT_HIDDEN_ATTRIBUTES};
 
 pub const ROOT_RECORD: u32 = 5;
 // Records 0..16 are NTFS's own files ($MFT, $LogFile, ...); 5 is the root folder
@@ -23,12 +24,21 @@ pub(crate) struct Entry {
     pub(crate) parent: u32,
     pub(crate) name_offset: u32,
     pub(crate) name_length: u16,
-    pub(crate) dir: bool,
+    sequence: u16,
+    attributes: u16,
 }
 
 impl Entry {
     pub(crate) fn live(&self) -> bool {
         self.parent != NONE
+    }
+
+    pub(crate) fn is_dir(&self) -> bool {
+        self.attributes as u32 & FILE_ATTRIBUTE_DIRECTORY != 0
+    }
+
+    pub(crate) fn hidden_from_recent(&self) -> bool {
+        self.attributes as u32 & RECENT_HIDDEN_ATTRIBUTES != 0
     }
 }
 
@@ -108,20 +118,39 @@ impl VolumeIndex {
         self.slots.get(record as usize).filter(|&&index| index != NONE).map(|&index| index as usize)
     }
 
+    pub(crate) fn slot_for_reference(&self, reference: u64) -> Option<usize> {
+        let slot = self.slot(record_of(reference)?)?;
+        (self.entries[slot].sequence == (reference >> 48) as u16).then_some(slot)
+    }
+
+    pub(crate) fn update_attributes(&mut self, reference: u64, attributes: u32) {
+        if let Some(slot) = self.slot_for_reference(reference) {
+            self.entries[slot].attributes = attributes as u16;
+        }
+    }
+
     /// Adds the entry for `reference`, or replaces it when its name, folder or kind changed.
     /// NTFS's own files and the root itself are not listed. Returns whether anything changed.
+    #[cfg(test)]
     pub fn insert(&mut self, reference: u64, parent: u64, name: &str, dir: bool) -> bool {
+        self.insert_with_attributes(reference, parent, name, if dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 })
+    }
+
+    pub fn insert_with_attributes(&mut self, reference: u64, parent: u64, name: &str, attributes: u32) -> bool {
+        let sequence = (reference >> 48) as u16;
+        let attributes = attributes as u16;
         let (Some(record), Some(parent)) = (record_of(reference), record_of(parent)) else { return false };
         if record < FIRST_USER_RECORD || name.is_empty() || name.len() > u16::MAX as usize {
             return false;
         }
         if let Some(existing) = self.slot(record) {
             let entry = self.entries[existing];
-            if entry.parent == parent && entry.dir == dir && self.name(existing) == name {
+            if entry.parent == parent && entry.sequence == sequence && self.name(existing) == name {
+                self.entries[existing].attributes = attributes;
                 return false;
             }
             // A folder that moved or was renamed changes its children's places
-            if entry.dir {
+            if entry.is_dir() {
                 self.stale = true;
             }
         }
@@ -136,7 +165,7 @@ impl VolumeIndex {
         }
         self.names.extend_from_slice(name.as_bytes());
         self.lower.extend(name.as_bytes().iter().map(u8::to_ascii_lowercase));
-        let entry = Entry { parent, name_offset, name_length: name.len() as u16, dir };
+        let entry = Entry { parent, name_offset, name_length: name.len() as u16, sequence, attributes };
         let place = self.place_under(parent, self.lower_name(&entry));
         if place == UNKNOWN {
             self.stale = true;
@@ -164,7 +193,7 @@ impl VolumeIndex {
         let entry = &mut self.entries[index];
         self.garbage += entry.name_length as usize;
         // The children of a removed folder no longer reach the root
-        if entry.dir {
+        if entry.is_dir() {
             self.stale = true;
         }
         entry.parent = NONE;

@@ -61,6 +61,50 @@ const { check, finish } = createChecks()
   await term.enter()
   check('it is the same shell and it answers in the window', await term.until(`(document.querySelector('.terminal-window-container .xterm-rows')?.textContent || '').includes('IN-OWN-WINDOW')`, 8000), (await windowText()).trim().slice(-120))
   check('no new login happened (one greeting of the test shell)', ((await windowText()).match(/fake shell/g) || []).length === 1, (await windowText()).trim().slice(0, 120))
+  const terminalContent = `document.querySelector('.terminal-window-content')`
+  const textarea = `${terminalContent}.querySelector('.xterm-helper-textarea')`
+  const doesShow = text => `${terminalContent}.querySelector('.xterm-rows')?.textContent.includes(${JSON.stringify(text)})`
+  const ctrlKey = (key, code, keyCode) => term.js(`(() => {
+    const input = ${textarea}
+    const options = ${JSON.stringify({ key, code, keyCode, ctrlKey: true, bubbles: true, cancelable: true })}
+    const available = input.dispatchEvent(new KeyboardEvent('keydown', options))
+    input.dispatchEvent(new KeyboardEvent('keyup', options))
+    return available
+  })()`)
+  if (process.platform !== 'darwin') {
+    // A synthetic key event cannot use the system clipboard. Supply the subsequent paste event ourselves.
+    const shortcutKeptNative = await ctrlKey('v', 'KeyV', 86)
+    await term.js(`(() => {
+      const data = new DataTransfer()
+      data.setData('text/plain', 'shell-count')
+      ${textarea}.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+    })()`)
+    await term.enter()
+    check('Ctrl+V leaves the paste event available and sends the clipboard text once to the detached SSH shell',
+      shortcutKeptNative && await term.until(doesShow('OPEN-SHELLS 1')) && ((await windowText()).match(/OPEN-SHELLS 1/g) || []).length === 1)
+  }
+  await term.js(`navigator.clipboard.readText = async () => 'll /var /etc'; navigator.clipboard.writeText = async value => { window.copiedTerminalText = value }`)
+  const clipboardPoint = await term.center(terminalContent)
+  const rightClick = () => term.click(...clipboardPoint, 'right')
+  await rightClick()
+  const clipboardMenu = await term.until(`!!${term.item('붙여넣기')} && !!${term.item('복사')} && !!${term.item('모두 선택')}`, 6000)
+  check('the detached terminal offers its own clipboard menu', clipboardMenu)
+  if (clipboardMenu) {
+    await term.shot('ssh-detach-clipboard-menu')
+    await term.pick('붙여넣기')
+    const focused = await term.until(`document.activeElement === ${textarea}`)
+    await term.enter()
+    check('menu Paste uses the detached SSH shell and returns keyboard focus', focused && await term.until(doesShow('old.txt')) && await term.until(doesShow('hosts')))
+    await rightClick()
+    await term.pick('모두 선택')
+    await rightClick()
+    await term.pick('복사')
+    check('the detached clipboard menu copies selected output', await term.until(`window.copiedTerminalText?.includes('IN-OWN-WINDOW')`))
+    await term.js(`window.copiedTerminalText = ''`)
+    await ctrlKey('c', 'KeyC', 67)
+    check('Ctrl+C copies the selection in the detached terminal', await term.until(`window.copiedTerminalText?.includes('IN-OWN-WINDOW')`))
+    await term.js(`delete navigator.clipboard.readText; delete navigator.clipboard.writeText`)
+  }
   await term.shot('ssh-detach-1-window')
 
   const web = http.createServer((_request, response) => response.end('SSH web link'))

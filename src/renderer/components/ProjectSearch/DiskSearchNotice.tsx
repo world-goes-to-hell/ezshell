@@ -21,9 +21,12 @@ function Action({ title, detail, button, disk }: { title: string; detail: string
   )
 }
 
-export function DiskSearchNotice({ disk }: { disk: DiskSearch }) {
+export function DiskSearchNotice({ disk, recent = false, recentNeedsUpdate = false }: {
+  disk: DiskSearch; recent?: boolean; recentNeedsUpdate?: boolean
+}) {
   const { status, notice } = disk
-  const message = notice && <div className="project-search-disk-notice" role="alert">{notice}</div>
+  const message = notice ? <div className="project-search-disk-notice" role="alert">{notice}</div>
+    : disk.info ? <div className="project-search-disk-notice" role="status">{disk.info}</div> : null
   if (!status) return message || <div className="project-search-disk-notice">색인기 상태를 확인하는 중…</div>
   const UAC = '누르면 Windows 관리자 권한 확인 창이 한 번 뜹니다. 서비스는 파일 이름만 읽고, 다른 사용자의 폴더는 결과에 넣지 않습니다. 관리자만 열 수 있는 폴더의 이름은 결과에 나올 수 있습니다.'
   switch (status.state) {
@@ -45,8 +48,10 @@ export function DiskSearchNotice({ disk }: { disk: DiskSearch }) {
       const reading = status.state === 'indexing'
         ? <div className="project-search-disk-notice">드라이브를 읽는 중… {volumes.map(volume => `${volume.root.replace('\\', '')} ${volume.ready ? entriesText(volume.entries) : volume.error ? '읽지 못함' : '읽는 중'}`).join(' · ')}</div>
         : null
-      const update = status.update
-        ? <Action disk={disk} title="색인기를 업데이트해야 합니다" detail={`앱과 함께 새 색인기가 왔습니다. 지금 것으로도 검색은 됩니다. ${UAC}`} button="색인기 업데이트" />
+      const update = (status.update || recentNeedsUpdate)
+        ? <Action disk={disk} title="색인기를 업데이트해야 합니다"
+            detail={(recent ? '최근 파일을 보려면 새 색인기가 필요합니다. ' : '앱과 함께 새 색인기가 왔습니다. 지금 것으로도 검색은 됩니다. ') + UAC}
+            button="색인기 업데이트" />
         : null
       return <>{message}{update}{reading}</>
     }

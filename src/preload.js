@@ -265,9 +265,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // "이 PC 전체" file name search (src/diskIndex): main window only
   diskIndexStatus: () => ipcRenderer.invoke('disk-index-status'),
   diskIndexSearch: (query, folders) => ipcRenderer.invoke('disk-index-search', { query, folders: folders === true }),
+  diskIndexRecent: (query) => ipcRenderer.invoke('disk-index-recent', { query }),
+  diskIndexPaths: (paths, mode) => ipcRenderer.invoke('disk-index-paths', { paths, mode }),
   diskIndexEnable: () => ipcRenderer.invoke('disk-index-enable'),
   diskIndexDisable: () => ipcRenderer.invoke('disk-index-disable'),
   diskIndexReveal: (path) => ipcRenderer.invoke('disk-index-reveal', path),
+  diskIndexOpen: (path, how, mode) => ipcRenderer.invoke('disk-index-open', { path, how, mode }),
   workspaceGitStatus: (root) => ipcRenderer.invoke('workspace-git-status', root),
   workspaceGitCommitFiles: (root, hash) => ipcRenderer.invoke('workspace-git-commit-files', { root, hash }),
   workspaceGitDiff: (root, file, hash) => ipcRenderer.invoke('workspace-git-diff', { root, file, hash }),
@@ -291,7 +294,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   workspaceContentSearch: (root, query, caseSensitive, regex) => ipcRenderer.invoke('workspace-content-search', { root, query, caseSensitive: caseSensitive === true, regex: regex === true }),
   localFileReveal: (root, relative) => ipcRenderer.invoke('local-file-reveal', { root, path: relative }),
   workspaceGitLog: (folder, allBranches) => ipcRenderer.invoke('workspace-git-log', { folder, allBranches }),
-  workspaceGitUpstream: (root) => ipcRenderer.invoke('workspace-git-upstream', root),
+  workspaceGitFetchUpstream: (root) => ipcRenderer.invoke('workspace-git-fetch-upstream', root),
   workspaceGitSearch: (root, query, worktreeOnly) => ipcRenderer.invoke('workspace-git-search', { root, query, worktreeOnly }),
   localWorktreeCreate: (options) => ipcRenderer.invoke('local-worktree-create', options),
   // Past Claude Code and Codex sessions (right panel); only keys from the list go back
@@ -366,7 +369,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   browserReviewLogins: (id, request) => ipcRenderer.invoke('browser-review-logins', id, request),
   browserReviewImportData: (id, request) => ipcRenderer.invoke('browser-review-import-data', id, request),
   browserReviewBounds: (id, bounds) => ipcRenderer.send('browser-review-bounds', id, bounds),
-  browserReviewClose: (id) => ipcRenderer.send('browser-review-close', id),
+  browserReviewClose: (id) => ipcRenderer.invoke('browser-review-close', id),
   browserAgentPermissions: () => ipcRenderer.invoke('browser-agent-permissions'),
   onBrowserAgentPermission: (callback) => {
     const handler = (_event, permission) => callback(permission)

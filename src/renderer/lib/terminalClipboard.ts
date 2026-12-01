@@ -39,6 +39,16 @@ export function isPasteShortcut(event: KeyboardEvent, onMac: boolean = isMac()):
   return event.type === 'keydown' && event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'KeyV'
 }
 
+/** SSH terminals share the same copy handling and leave paste to xterm's native paste event. */
+export function handleSshClipboardKey(terminal: Pick<Terminal, 'getSelection'>, event: KeyboardEvent): boolean {
+  if (isPasteShortcut(event)) return true
+  if (event.type !== 'keydown' || !event.ctrlKey || event.key !== 'c') return false
+  const selection = terminal.getSelection()
+  if (!selection) return false
+  void copyToClipboard(selection)
+  return true
+}
+
 /**
  * Copy-on-select: when a mouse drag (or double/triple click) selection ends,
  * copy it once. Listening to onSelectionChange instead would fire on every

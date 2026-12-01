@@ -10,7 +10,7 @@ import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
 import { useThemeStore } from '../../stores/themeStore'
 import { useTerminalStore } from '../../stores/terminalStore'
-import { copyToClipboard, enableCopyOnSelect, isPasteShortcut } from '../../lib/terminalClipboard'
+import { enableCopyOnSelect, handleSshClipboardKey } from '../../lib/terminalClipboard'
 import { useTerminalCommandHistory } from '../../hooks/useTerminalCommandHistory'
 import 'xterm/css/xterm.css'
 import { attachLogHighlight } from './terminalLogHighlight'
@@ -237,22 +237,7 @@ export function SplitTerminal({ sessionId, pane, delay = 0 }: SplitTerminalProps
         const earlyText = earlyOutput.take(streamIdRef.current ?? '')
         if (earlyText) term.write(earlyText)
 
-        // Handle Ctrl+C for copy when there's a selection
-        term.attachCustomKeyEventHandler((event) => {
-          // Ctrl+Shift+H = command history popup
-          if (commandHistory.handleKeyEvent(event)) return false
-          // Ctrl+C with selection = copy
-          if (event.ctrlKey && event.key === 'c' && event.type === 'keydown') {
-            const selection = term!.getSelection()
-            if (selection) {
-              copyToClipboard(selection)
-              return false // Prevent default (don't send SIGINT)
-            }
-          }
-          // Ctrl+V = paste, done by xterm from the native paste event
-          if (isPasteShortcut(event)) return false
-          return true // Let other keys through
-        })
+        term.attachCustomKeyEventHandler(event => !commandHistory.handleKeyEvent(event) && !handleSshClipboardKey(term!, event))
 
         // Fit after a small delay and apply font settings
         setTimeout(() => {

@@ -43,7 +43,17 @@ async function run() {
     }
     const stateOf = id => `window.electronAPI.browserReviewState(${JSON.stringify(id)})`
     const control = (id, selector) => `document.querySelector('[data-browser-tab-id="${id}"]')?.querySelector(${JSON.stringify(selector)})`
-    const closeTab = id => main.js(`document.querySelector('.terminal-tab[data-tab-id="${id}"] .tab-close').click()`)
+    const closeTab = async id => {
+      const tab = `document.querySelector('.terminal-tab[data-tab-id="${id}"]')`
+      const stayedBeforeReply = await main.js(`(async () => {
+        const tab = ${tab}
+        tab.querySelector('.tab-close').click()
+        await Promise.resolve()
+        return tab.isConnected
+      })()`)
+      if (!await main.until(`!${tab}`)) throw new Error('the browser tab did not close')
+      return stayedBeforeReply
+    }
     const navigate = (id, address) => main.js(`window.electronAPI.browserReviewAction(${JSON.stringify(id)}, { type: 'navigate', address: ${JSON.stringify(address)} })`)
     const id = await openBrowserTab()
     const tabText = `(document.querySelector('.terminal-tab[data-tab-id="${id}"]')?.textContent ?? '')`
@@ -191,11 +201,12 @@ async function run() {
       try { return (await (await fetch(process.env.E2E_CDP + '/json')).json()).filter(t => t.url.startsWith('devtools://')).length } catch { return -1 }
     }
     check('the toolbar has a developer tools button', await main.js(`!!${button} && !${button}.disabled && ${button}.getAttribute('aria-pressed') === 'false'`))
+    let stayedBeforeReply
     if (process.env.EZSHELL_TEST_HIDDEN_WINDOWS === '1') {
       await main.js(`${button}.click()`)
       check('the hidden test app never opens a detached developer tools window',
         !await main.js(devToolsOpen) && await devToolsTargets() === 0)
-      await closeTab(id)
+      stayedBeforeReply = await closeTab(id)
     } else {
       await main.js(`${button}.click()`)
       check('it opens the page\'s developer tools and shows as pressed', await main.until(`${devToolsOpen}.then(open => open && ${button}.getAttribute('aria-pressed') === 'true')`, 10000))
@@ -206,9 +217,10 @@ async function run() {
       // CDP key events do not reach before-input-event, so the test uses the toolbar.
       await main.js(`${button}.click()`)
       await main.until(devToolsOpen, 10000)
-      await closeTab(id)
+      stayedBeforeReply = await closeTab(id)
       check('closing the tab closes its developer tools window', await (async () => { for (let i = 0; i < 30; i++) { if (await devToolsTargets() === 0) return true; await new Promise(r => setTimeout(r, 300)) } return false })())
     }
+    check('the browser tab stays until main has removed the native view', stayedBeforeReply && await main.js(`${stateOf(id)}.then(state => state === null)`))
 
     const savedUrl = origin + '/?view=demo#section'
     const savedId = await openBrowserTab()

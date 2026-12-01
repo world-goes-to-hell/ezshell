@@ -43,10 +43,11 @@ function fakeBridge({ reply = request => ({ id: request.id, ready: true, version
   return { spawn, spawned }
 }
 
-function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bundled = '0.1.0' } = {}) {
+function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bundled = '0.1.0', classify = async target => ({ kind: 'refused', path: target }) } = {}) {
   const handlers = new Map()
   const state = { locked }
   const reveal = vi.fn()
+  const opener = { openFile: vi.fn(() => ({ ok: true })), openFolder: vi.fn(async () => undefined) }
   const enable = vi.fn(async () => ({ success: true }))
   const disable = vi.fn(async () => ({ success: true }))
   const diskSetup = { enable, disable, bundledVersion: async () => bundled }
@@ -58,15 +59,18 @@ function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bu
     platform,
     client: diskClient,
     setup: diskSetup,
-    reveal
+    reveal,
+    classify,
+    openFile: opener.openFile,
+    openFolder: opener.openFolder
   })
   const frame = {}
   const event = { fromMain: true, senderFrame: frame, sender: { mainFrame: frame, isDestroyed: () => false } }
   const call = (name, input, from = event) => handlers.get(name)(from, input)
-  return { handlers, state, reveal, enable, disable, call, event, bridge, diskClient, setup: diskSetup }
+  return { handlers, state, reveal, enable, disable, call, event, bridge, diskClient, setup: diskSetup, opener }
 }
 
-const CHANNELS = ['disk-index-status', 'disk-index-search', 'disk-index-enable', 'disk-index-disable', 'disk-index-reveal']
+const CHANNELS = ['disk-index-status', 'disk-index-search', 'disk-index-recent', 'disk-index-paths', 'disk-index-enable', 'disk-index-disable', 'disk-index-reveal', 'disk-index-open']
 
 test('every channel refuses a window other than the main one, a frame inside it, and the locked app', async () => {
   const { call, event, state, bridge, enable, disable, reveal } = harness()
@@ -91,6 +95,57 @@ test('search checks its input before asking the service', async () => {
     expect(result.success, JSON.stringify(input)).toBe(false)
   }
   expect(bridge.spawn).not.toHaveBeenCalled()
+})
+
+test('recent accepts a missing query and checks query and limit before asking the service', async () => {
+  const replies = vi.fn(request => ({ id: request.id, results: [] }))
+  const { call, bridge, diskClient } = harness({ bridge: fakeBridge({ reply: replies }) })
+  for (const input of [null, [], 'doc', { query: 3 }, { query: 'a'.repeat(257) }, { query: 'a\0b' }, { limit: 0 }, { limit: 501 }, { limit: 1.5 }]) {
+    expect(await call('disk-index-recent', input)).toMatchObject({ success: false })
+  }
+  expect(bridge.spawn).not.toHaveBeenCalled()
+  expect(await call('disk-index-recent', { limit: 2 })).toMatchObject({ success: true, results: [] })
+  expect(replies).toHaveBeenCalledWith(expect.objectContaining({ op: 'recent', query: '', limit: 2 }))
+  diskClient.close()
+})
+
+test('recent tells the app when an old service needs an update', async () => {
+  const { call, diskClient } = harness({ bridge: fakeBridge({ reply: request => ({ id: request.id, error: 'unknown op' }) }) })
+  expect(await call('disk-index-recent', {})).toMatchObject({ success: false, state: 'update' })
+  diskClient.close()
+})
+
+test('recent allows only validated paths in the latest list for open, reveal, copy and handoff', async () => {
+  const first = { path: 'C:\\Users\\me\\first.txt', kind: 'added', time: 1700000000000 }
+  const second = { path: 'C:\\Users\\me\\second.txt', kind: 'changed', time: 1700000100000 }
+  const search = { path: 'D:\\letter.txt', folder: false }
+  const paths = (call, list, mode = 'recent') => call('disk-index-paths', { paths: list, mode })
+  const { call, reveal, diskClient } = harness({ bridge: fakeBridge({ reply: request => ({ id: request.id,
+    results: request.op === 'search' ? [search] : request.query ? [second] : [first, { ...first, path: '\\\\server\\share\\name' }, { ...first, kind: 'other' }] }) }) })
+  expect(await paths(call, [first.path])).toMatchObject({ success: false })
+  expect(await call('disk-index-search', { query: 'a' })).toMatchObject({ success: true })
+  expect(await call('disk-index-recent', {})).toEqual({ success: true, results: [first] })
+  expect(await paths(call, [first.path, search.path])).toMatchObject({ success: false })
+  expect(await paths(call, [first.path])).toEqual({ success: true, paths: [first.path] })
+  expect(await paths(call, [search.path], 'search')).toEqual({ success: true, paths: [search.path] })
+  expect(await call('disk-index-open', { path: first.path, how: 'explorer', mode: 'recent' })).toMatchObject({ success: true })
+  expect(await call('disk-index-recent', { query: 'second' })).toMatchObject({ success: true, results: [second] })
+  expect(await paths(call, [first.path])).toMatchObject({ success: false })
+  expect(await call('disk-index-reveal', first.path)).toMatchObject({ success: false })
+  expect(reveal.mock.calls).toEqual([[first.path]])
+  diskClient.close()
+})
+
+test('a recent reply received after the window locks cannot expose or authorize its paths', async () => {
+  const path = 'C:\\Users\\me\\secret.txt'
+  const { call, diskClient, state } = harness({ bridge: fakeBridge({ reply: request => {
+    state.locked = true
+    return { id: request.id, results: [{ path, time: 1700000000000, kind: 'added' }] }
+  } }) })
+  expect(await call('disk-index-recent', {})).toEqual({ success: false, error: PAUSED })
+  state.locked = false
+  expect(await call('disk-index-paths', { paths: [path], mode: 'recent' })).toMatchObject({ success: false })
+  diskClient.close()
 })
 
 test('reveal opens only a local path the last search returned', async () => {
@@ -211,4 +266,31 @@ test('every PowerShell single quote in the path is doubled and system tools run 
   for (const SystemRoot of [undefined, String.raw`.\evil`, String.raw`C:\Users\me\bin`, String.raw`\\server\share`]) {
     expect(systemTool('whoami.exe', { SystemRoot })).toBe(String.raw`C:\Windows\System32\whoami.exe`)
   }
+})
+
+test('open runs ezShell for viewable files, Explorer for binaries and folders, and only for paths the last search returned', async () => {
+  const results = [
+    { path: 'C:\\w\\notes.md', folder: false }, { path: 'C:\\w\\tool.exe', folder: false },
+    { path: 'C:\\w\\dir', folder: true }, { path: 'C:\\w\\gone.txt', folder: false }
+  ]
+  const bridge = fakeBridge({ reply: request => request.op === 'search'
+    ? { id: request.id, results, total: 4, truncated: false, ms: 1 }
+    : { id: request.id, ready: true, version: '0.1.0', volumes: [] } })
+  const kinds = { 'C:\\w\\notes.md': 'viewable', 'C:\\w\\tool.exe': 'binary', 'C:\\w\\dir': 'folder', 'C:\\w\\gone.txt': 'missing' }
+  const { call, reveal, opener } = harness({ bridge, classify: async target => ({ kind: kinds[target] ?? 'refused', path: target }) })
+  expect(await call('disk-index-open', { path: 'C:\\w\\notes.md' })).toMatchObject({ success: false })
+  await call('disk-index-search', { query: 'w' })
+  expect(await call('disk-index-open', { path: 'C:\\w\\notes.md' })).toEqual({ success: true, opened: 'ezshell' })
+  expect(opener.openFile).toHaveBeenCalledWith('C:\\w\\notes.md')
+  expect(await call('disk-index-open', { path: 'C:\\w\\tool.exe' })).toMatchObject({ success: true, opened: 'explorer', unsupported: true })
+  expect(reveal).toHaveBeenCalledWith('C:\\w\\tool.exe')
+  expect(await call('disk-index-open', { path: 'C:\\w\\dir' })).toEqual({ success: true, opened: 'folder' })
+  expect(opener.openFolder).toHaveBeenCalledWith('C:\\w\\dir')
+  expect(await call('disk-index-open', { path: 'C:\\w\\gone.txt' })).toMatchObject({ success: false })
+  // Explorer on request, even for a file ezShell could open
+  expect(await call('disk-index-open', { path: 'C:\\w\\notes.md', how: 'explorer' })).toEqual({ success: true, opened: 'explorer' })
+  for (const input of [{ path: 'C:\\Windows\\notepad.exe' }, { path: '\\\\server\\s\\a.txt' }, { path: 'C:\\w\\notes.md', how: 'run' }, 'C:\\w\\notes.md', null]) {
+    expect(await call('disk-index-open', input), JSON.stringify(input)).toMatchObject({ success: false })
+  }
+  expect(opener.openFile).toHaveBeenCalledOnce()
 })

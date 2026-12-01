@@ -245,13 +245,13 @@ async function upstreamFetch(directory, branch, runGit) {
   const invalidRef = value => /[:*\s]/.test(value)
   if (actual !== head || !remote || remote === '.' || !source?.startsWith('refs/heads/')
     || !target?.startsWith('refs/remotes/') || invalidRef(source) || invalidRef(target)) return null
-  return { remote, refspec: `+${source}:${target}` }
+  return { remote, target, refspec: `+${source}:${target}` }
 }
 
-async function fetchCurrent(directory, branch, runGit, check, { automatic = false } = {}) {
-  const upstream = automatic ? await upstreamFetch(directory, branch, runGit) : null
-  if (automatic && !upstream) return
-  const configured = !automatic && branch
+async function fetchCurrent(directory, branch, runGit, check, { upstreamOnly = false } = {}) {
+  const upstream = upstreamOnly ? await upstreamFetch(directory, branch, runGit) : null
+  if (upstreamOnly && !upstream) return
+  const configured = !upstreamOnly && branch
     ? await optionalGit(directory, ['config', '--null', '--get', `branch.${branch}.remote`], runGit) : ''
   let remote = upstream?.remote ?? configured.replace(/\0$/, '')
   if (!remote) {
@@ -268,6 +268,7 @@ async function fetchCurrent(directory, branch, runGit, check, { automatic = fals
   const scope = upstream ? ['--no-tags', '--no-prune', '--no-prune-tags', '--refmap='] : []
   await runGit(directory, ['fetch', '--quiet', '--no-recurse-submodules', ...scope, '--', remote,
     ...(upstream ? [upstream.refspec] : [])], { network: true, sshCommand })
+  return upstream?.target
 }
 
 module.exports = { git, gitEnvironment, inspectLocalSettings, checkRemote, fetchCurrent, optionalGit, readBranches,

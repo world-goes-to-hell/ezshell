@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
 import { SerializeAddon } from 'xterm-addon-serialize'
 import { useThemeStore } from '../../stores/themeStore'
 import { readTerminalScrollback } from '../../lib/terminalScrollback'
 import { RiTerminalBoxFill, RiMergeCellsHorizontal } from 'react-icons/ri'
-import { enableCopyOnSelect } from '../../lib/terminalClipboard'
+import { enableCopyOnSelect, handleSshClipboardKey } from '../../lib/terminalClipboard'
+import { createRightClickFilter } from '../../lib/rightClickReports'
 import { SNAPSHOT_SCROLLBACK_ROWS } from '../../lib/terminalSnapshots'
 import { PopoutTitleBar } from '../TitleBar/PopoutTitleBar'
 import { usePopoutTheme } from '../../hooks/usePopoutTheme'
@@ -15,6 +16,8 @@ import type { ConnectionLink } from '../../lib/connectionLost'
 import { ConnectionLostOverlay } from './ConnectionLostOverlay'
 import { attachLogHighlight } from './terminalLogHighlight'
 import { attachTerminalWebLinks } from './terminalWebLinks'
+import { TerminalContextMenu } from './TerminalContextMenu'
+import { terminalClipboardItems } from './terminalMenuCommon'
 import 'xterm/css/xterm.css'
 
 interface TerminalWindowProps {
@@ -49,6 +52,7 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
   const isInitialized = useRef(false)
   // This window has no terminal store; it follows the connection events for its own session
   const [link, setLink] = useState<ConnectionLink>(linkConnected)
+  const [clipboardMenu, setClipboardMenu] = useState<{ terminal: Terminal; x: number; y: number } | null>(null)
 
   useEffect(() => {
     const api = window.electronAPI
@@ -73,7 +77,8 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
   // Connected again: the new shell opened at 80x24, so tell it the real size
   const wasConnected = useRef(true)
   useEffect(() => {
-    if (link.connected && !wasConnected.current && fitAddon.current) {
+    if (!link.connected) setClipboardMenu(null)
+    else if (!wasConnected.current && fitAddon.current) {
       try {
         fitAddon.current.fit()
         const dims = fitAddon.current.proposeDimensions()
@@ -147,6 +152,8 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
       term.loadAddon(serializeAddon.current)
 
       term.open(terminalRef.current)
+      const opened = term
+      opened.attachCustomKeyEventHandler(event => !handleSshClipboardKey(opened, event))
       attachTerminalWebLinks(term)
       disableCopyOnSelect = enableCopyOnSelect(term)
       logHighlight = attachLogHighlight(term)
@@ -178,8 +185,10 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
         }
       }, 50)
 
-      term.onData((data) => {
-        window.electronAPI.sshSend(sessionId, data)
+      const withoutRightClick = createRightClickFilter()
+      term.onData((raw) => {
+        const data = withoutRightClick(raw)
+        if (data) window.electronAPI.sshSend(sessionId, data)
       })
 
       resizeObserver = new ResizeObserver(() => {
@@ -218,6 +227,22 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
     }
   }, [sessionId])
 
+  const openClipboardMenu = (event: MouseEvent<HTMLDivElement>) => {
+    const terminal = terminalInstance.current
+    if (!terminal || !link.connected) return
+    event.preventDefault()
+    const keyboard = event.clientX === 0 && event.clientY === 0
+    const bounds = keyboard ? event.currentTarget.getBoundingClientRect() : null
+    setClipboardMenu({ terminal, x: bounds?.left ?? event.clientX, y: bounds?.top ?? event.clientY })
+  }
+
+  const closeClipboardMenu = () => {
+    setClipboardMenu(null)
+    window.setTimeout(() => {
+      if (wasConnected.current) terminalInstance.current?.focus()
+    }, 0)
+  }
+
   // Output in the few ms between this serialize and the main process routing data back to the main
   // window is not carried over; this window closes right after.
   const handleMerge = async () => {
@@ -244,7 +269,7 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
         }
       />
       <div className={`terminal-window-body${link.connected ? '' : ' is-disconnected'}`}>
-        <div ref={terminalRef} className="terminal-window-content" />
+        <div ref={terminalRef} className="terminal-window-content" onContextMenu={openClipboardMenu} />
         <ConnectionLostOverlay
           connected={link.connected}
           sessionId={sessionId}
@@ -255,6 +280,8 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
           onReconnectFailed={(note) => setLink(previous => linkDisconnected(previous, note))}
         />
       </div>
+      {clipboardMenu && link.connected && <TerminalContextMenu key={`${clipboardMenu.x}:${clipboardMenu.y}`} position={clipboardMenu}
+        top={terminalClipboardItems(clipboardMenu.terminal)} onClose={closeClipboardMenu} />}
     </div>
   )
 }

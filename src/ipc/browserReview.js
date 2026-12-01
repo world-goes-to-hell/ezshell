@@ -180,6 +180,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     let hasBounds = false
     let visible = false
     let painted = false
+    let closing = false
     let viewportBounds
     let agentWork = false
     let thumbnailWork = false
@@ -313,6 +314,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
       ui.picking = false
     }
     function showPage() {
+      if (closing) return
       const ready = Boolean(ui.url) && !ui.error && !ui.alert
       visible = hasBounds && ready
       // Chromium collapses a hidden WebContentsView's viewport. Paint off the client area during work.
@@ -654,13 +656,20 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
         const zoom = contents.getZoomFactor()
         return { width: Math.max(1, Math.round(width / zoom)), height: Math.max(1, Math.round(height / zoom)) }
       },
+      detach() {
+        closing = true
+        visible = false
+        if (!win.isDestroyed()) {
+          page.setVisible(false)
+          win.contentView.removeChildView(page)
+        }
+      },
       close() {
         generation++
         finishAlert(false)
         if (workspace) workspacePreviews.delete(workspace.host)
         // Its developer tools window goes with the tab (closing the app locks or closes every tab)
         if (!contents.isDestroyed() && contents.isDevToolsOpened()) contents.closeDevTools()
-        if (!win.isDestroyed()) win.contentView.removeChildView(page)
         if (!contents.isDestroyed()) contents.close()
       }
     }
@@ -728,6 +737,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
   function closePage(id) {
     const tab = tabs.get(id)
     if (!tab) return
+    tab.detach()
     tabs.delete(id)
     tab.group.pages.delete(id)
     agentBrowser.release(id)
@@ -743,6 +753,7 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     const group = tab.group
     if (id === group.tabId) {
       groups.delete(id)
+      closePage(group.activePageId)
       for (const pageId of group.pages) closePage(pageId)
     } else {
       if (group.activePageId === id) selectPage(group, group.tabId)
@@ -949,7 +960,11 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     if (rect && rect.width > 0 && rect.height > 0) group.lastRect = rect
     tab.bounds(rect ?? null)
   })
-  ipcMain.on('browser-review-close', (event, id) => { if (allowed(event)) close(id) })
+  ipcMain.handle('browser-review-close', (event, id) => {
+    if (!allowed(event)) return false
+    close(id)
+    return true
+  })
 
   ipcMain.handle('browser-review-import-data', async (event, id, request) => {
     const tab = tabFor(event, id)

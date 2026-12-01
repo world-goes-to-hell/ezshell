@@ -3,10 +3,11 @@
 //! A rename gives an old-name record (ignored) and a new-name record (the new name and folder).
 
 use crate::index::VolumeIndex;
-use crate::usn::{UsnRecord, REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME, REASON_RENAME_OLD_NAME};
+use crate::recent::RECENT_REASONS;
+use crate::usn::{UsnRecord, REASON_BASIC_INFO_CHANGE, REASON_FILE_CREATE, REASON_FILE_DELETE, REASON_RENAME_NEW_NAME, REASON_RENAME_OLD_NAME};
 
-/// The reasons the journal reader asks for; other changes (writes, attributes) do not touch names
-pub const WATCHED_REASONS: u32 = REASON_FILE_CREATE | REASON_FILE_DELETE | REASON_RENAME_OLD_NAME | REASON_RENAME_NEW_NAME;
+pub const INDEX_REASONS: u32 = REASON_FILE_CREATE | REASON_FILE_DELETE | REASON_RENAME_OLD_NAME | REASON_RENAME_NEW_NAME | REASON_BASIC_INFO_CHANGE;
+pub const WATCHED_REASONS: u32 = INDEX_REASONS | RECENT_REASONS;
 
 /// Applies one record; returns whether the index changed
 pub fn apply(index: &mut VolumeIndex, record: &UsnRecord) -> bool {
@@ -14,7 +15,10 @@ pub fn apply(index: &mut VolumeIndex, record: &UsnRecord) -> bool {
         return index.remove(record.frn);
     }
     if record.reason & (REASON_FILE_CREATE | REASON_RENAME_NEW_NAME) != 0 {
-        return index.insert(record.frn, record.parent, &record.name, record.is_dir());
+        return index.insert_with_attributes(record.frn, record.parent, &record.name, record.attributes);
+    }
+    if record.reason & REASON_BASIC_INFO_CHANGE != 0 {
+        index.update_attributes(record.frn, record.attributes);
     }
     false
 }
@@ -35,7 +39,7 @@ mod tests {
     use crate::usn::{FILE_ATTRIBUTE_DIRECTORY, REASON_CLOSE};
 
     fn record(frn: u64, parent: u64, reason: u32, name: &str, dir: bool) -> UsnRecord {
-        UsnRecord { frn, parent, usn: 0, reason, attributes: if dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 }, name: name.to_string() }
+        UsnRecord { frn, parent, usn: 0, timestamp: 0, reason, attributes: if dir { FILE_ATTRIBUTE_DIRECTORY } else { 0 }, name: name.to_string() }
     }
 
     fn found(index: &VolumeIndex, text: &str) -> Vec<String> {

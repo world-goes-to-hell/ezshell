@@ -83,7 +83,7 @@ fn key(rank: u64, place: u8, length: u16, volume: usize, entry: usize) -> u64 {
 fn scan(volume: &VolumeIndex, number: usize, query: &Query, start: usize, end: usize) -> Vec<u64> {
     let mut found = Vec::new();
     for (offset, entry) in volume.entries()[start..end].iter().enumerate() {
-        if !entry.live() || (entry.dir && !query.folders) {
+        if !entry.live() || (entry.is_dir() && !query.folders) {
             continue;
         }
         let name = volume.lower_name(entry);
@@ -152,7 +152,7 @@ pub fn search_in(volumes: &[&VolumeIndex], query: &Query, limit: usize) -> Outco
         let index = (key & 0xffff_ffff) as usize;
         // An entry that does not reach the root ($Extend's files) is not a result
         if let Some(path) = volume.path(index) {
-            hits.push(Hit { path, folder: volume.entry(index).dir });
+            hits.push(Hit { path, folder: volume.entry(index).is_dir() });
         }
     }
     Outcome { truncated: total > hits.len(), total, hits }
