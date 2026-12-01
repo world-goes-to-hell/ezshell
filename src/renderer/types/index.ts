@@ -1295,7 +1295,7 @@ export interface RunSuggestion {
   kind: 'missingClass' | 'jdkVersion' | 'jndi' | 'sourceEncoding' | 'portInUse' | 'mavenHttpBlocked'
     | 'databaseConnection' | 'databaseAuth' | 'databaseMissing'
     | 'mavenRepositoryUnavailable' | 'mavenUnauthorized' | 'mavenTls' | 'mavenArtifactMissing' | 'mavenPluginJdk' | 'mavenUserMirror'
-    | 'mavenPinnedAvailable' | 'mavenObsoleteJvmOption'
+    | 'mavenPinnedAvailable' | 'mavenObsoleteJvmOption' | 'mavenSystemJarMissing'
   message: string
   apply?: 'mavenMirror' | 'mavenUserSettings' | 'tomcatJar' | 'mavenPinned' | 'mavenRunner'
   /** tomcatJar: the jars found with the missing class */
@@ -1306,6 +1306,7 @@ export interface RunSuggestion {
   mirrorId?: string
   reason?: 'notFound' | 'unknownHost' | 'refused' | 'timeout'
   artifact?: string
+  systemJar?: { filename: string; path: string; downloadUrl?: string; cachedPaths?: string[] }
   className?: string
   requiredFeature?: number | null
   classMajor?: number

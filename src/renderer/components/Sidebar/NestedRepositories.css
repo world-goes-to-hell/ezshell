@@ -99,9 +99,15 @@
 .nested-repositories .nested-repository-ref[data-different] { color: var(--warning-text, var(--warning, #b36b15)); }
 .nested-repository-changes { gap: 3px; white-space: nowrap; }
 .nested-repository-more { display: grid; place-items: center; padding: 3px; }
-.nested-repository-result { grid-column: 1 / -1; margin-inline: 20px 5px; overflow-wrap: anywhere; color: var(--text-muted); font-size: 10px; }
-.nested-repository-result[data-result="received"] { color: var(--accent); }
-.nested-repository-result[data-result="failed"] { color: var(--error, #d74d51); }
+.nested-repository-result { grid-column: 1 / -1; margin-inline: 20px 5px; overflow-wrap: anywhere; color: var(--text-muted); font-size: 11px; }
+.nested-repository-result[data-result="queued"],
+.nested-repository-result[data-result="running"],
+.nested-repository-result[data-result="skipped"][data-reason="busy"] { color: var(--text-link, var(--info)); }
+.nested-repository-result[data-result="received"] { color: color-mix(in srgb, var(--success) 75%, var(--text-primary)); font-weight: 600; }
+.nested-repository-result[data-result="skipped"]:not([data-reason="current"], [data-reason="busy"]) {
+  color: var(--warning-text, color-mix(in srgb, var(--warning) 75%, var(--text-primary)));
+}
+.nested-repository-result[data-result="failed"] { color: var(--error-text, var(--error)); }
 .nested-repository-empty { margin: 3px 5px 6px; color: var(--text-muted); }
 
 .modal-content.nested-branch-dialog { width: min(420px, calc(100vw - 32px)); max-width: none; padding: 18px; }

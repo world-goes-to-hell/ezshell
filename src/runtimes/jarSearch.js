@@ -364,4 +364,42 @@ async function searchJars({ className, ...options } = {}) {
   return { ...result, matches: result.matches.get(className) }
 }
 
-module.exports = { searchJars, searchJarClasses, allowedJar, jarHasClass, jarClassName, normalizeJarReferences, copyCheckedJar }
+/** Find exact filenames in the local Maven cache without opening or loading the archives. */
+async function searchMavenJarFiles(filenames, home = os.homedir()) {
+  const matches = new Map()
+  if (!filenames.length) return matches
+  const root = (await cacheRoots(home)).maven
+  if (!root) return matches
+  const wanted = new Set(filenames)
+  const signal = AbortSignal.timeout(4000)
+  let entries = 0
+  const context = {
+    signal,
+    stopped: false,
+    takeEntry() {
+      if (++entries <= LIMITS.maxEntries) return true
+      context.stopped = true
+      return false
+    },
+    async visit(cache, file) {
+      const name = path.basename(file)
+      if (!wanted.has(name) || (matches.get(name)?.length ?? 0) >= 3) return
+      const coordinate = cacheCoordinate(file, { maven: cache })
+      if (!coordinate || !(await checkedEntry(cache, file))?.isFile()) return
+      matches.set(name, [...(matches.get(name) ?? []), `~/${CACHE_ROOTS.maven}/${relativePath(cache, file)}`])
+    }
+  }
+  try {
+    // Spread the bounded search over group directories. A large group should not consume
+    // the whole budget before any of its siblings can be checked.
+    const first = (await fs.promises.readdir(root, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && !SKIP_FOLDERS.has(entry.name.toLowerCase()))
+    for (let i = 0; i < first.length && !context.stopped; i += 12) {
+      await Promise.all(first.slice(i, i + 12).map(entry => scanScope(root, path.join(root, entry.name), false, context)))
+    }
+  }
+  catch (error) { if (!signal.aborted) throw error }
+  return matches
+}
+
+module.exports = { searchJars, searchJarClasses, searchMavenJarFiles, allowedJar, jarHasClass, jarClassName, normalizeJarReferences, copyCheckedJar }

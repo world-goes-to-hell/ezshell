@@ -11,7 +11,7 @@ const { prepareMavenRun } = require('./runMaven.js')
 const { removeMavenSettings } = require('../runtimes/mavenSettings.js')
 const { inspectMavenPin, exportMavenPin, mavenExportDestination, deleteMavenPin, cleanMavenPinRuns } = require('../runtimes/mavenPin.js')
 const { selectMavenJdk } = require('../runtimes/mavenJdk.js')
-const { allowedJar } = require('../runtimes/jarSearch.js')
+const { allowedJar, searchMavenJarFiles } = require('../runtimes/jarSearch.js')
 const { tomcatInvocation, findJarCandidates, jarSuggestion, mcpJarSuggestion, selectedJarReferences, STALE_JAR } = require('./runJarSuggestions.js')
 const { MAX_PROPOSALS, STALE_PROPOSAL, prepareProposal, proposalStillCurrent, approvedProposalStatus, pendingProposals, agentProposals } = require('./runProposals.js')
 const { prepareHotReload, prepareTomcatReload, javaRunWithOptions, startHotReload, reloadLog, RESULTS: RELOAD_RESULTS } = require('./hotReload.js')
@@ -986,13 +986,20 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     const run = getRun(project, id)
     const currentDiagnosis = run?.jarDiagnosis
     const mavenDiagnosis = run?.diagnosis
-    const [candidates] = await Promise.all([jarCandidates(project, preset, run), refreshMavenDiagnosis(preset, mavenDiagnosis)])
+    const missingFiles = presetSuggestions(preset, run).flatMap(item => item.systemJar ? [item.systemJar.filename] : [])
+    const [candidates, cachedJars] = await Promise.all([
+      jarCandidates(project, preset, run), searchMavenJarFiles(missingFiles, jarHome).catch(() => new Map()),
+      refreshMavenDiagnosis(preset, mavenDiagnosis)
+    ])
     ensureAllowed(allowed)
     if (getRun(project, id) !== run || run?.jarDiagnosis !== currentDiagnosis || run?.diagnosis !== mavenDiagnosis || find(project, id) !== preset) throw new Error(MOVED)
     if (run) run.jarOffered = candidates
     const suggestions = presetSuggestions(preset, run)
     expireProposals(run, preset, suggestions)
-    return { ok: true, suggestions: redactRunOutput(suggestions.map(item => jarSuggestion(item, candidates, preset, run))) }
+    return { ok: true, suggestions: redactRunOutput(suggestions.map(item => {
+      const cachedPaths = cachedJars.get(item.systemJar?.filename)
+      return cachedPaths ? { ...item, systemJar: { ...item.systemJar, cachedPaths } } : jarSuggestion(item, candidates, preset, run)
+    })) }
   }
 
   async function refreshMavenDiagnosis(preset, diagnosis) {

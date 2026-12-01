@@ -2,6 +2,7 @@ const { cleanLogLine, MAX_LOG_LINES } = require('./developmentErrors.js')
 const { classifyDetail } = require('./logLevels.mjs')
 const { redactRunSecrets } = require('./runSecrets.js')
 const { projectMirrorId } = require('../runtimes/mavenSettings.js')
+const { isLocalFilePath } = require('../localKeyPath.js')
 
 const MESSAGES = {
   missingClass: '이 클래스가 들어 있는 JAR를 찾아 클래스패스에 추가할 수 있습니다.',
@@ -17,12 +18,15 @@ const MESSAGES = {
   mavenUnauthorized: 'Maven 저장소 접근 권한을 확인하세요.',
   mavenTls: 'Maven을 실행하는 JDK의 TLS 지원과 저장소 인증서를 확인하세요.',
   mavenArtifactMissing: '의존성 좌표를 확인하고 프로젝트에 필요한 JAR를 찾아보세요.',
+  mavenSystemJarMissing: 'Maven 빌드에 필요한 로컬 JAR입니다. 같은 파일을 아래 경로에 추가한 뒤 다시 실행하세요.',
   mavenPluginJdk: '빌드 플러그인이 요구하는 JDK와 Maven을 실행하는 JDK를 확인하세요.',
   mavenUserMirror: '사용자 미러가 선택됐습니다. 별도 승인 후 프로젝트 설정을 사용자 설정으로 지정해 재시도할 수 있습니다. 이때 사용자 서버 인증·프록시·미러·로컬 저장소 설정이 적용되지 않습니다.'
 }
 
 const CLASS_NAME = /^[$_\p{ID_Start}][$\p{ID_Continue}]*(?:[/.][$_\p{ID_Start}][$\p{ID_Continue}]*)*$/u
 const ARTIFACT = /\bCould not find artifact\s+([A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.+-]+){2,3})(?=[\s,)]|$)/i
+const SYSTEM_JAR = /\bCould not find artifact\s+([A-Za-z0-9_.-]+:([A-Za-z0-9_.-]+):jar(?::[A-Za-z0-9_.+-]+){1,2})\s+at specified path\s+["']?(.+?\.jar)(?=["']?\s*(?:[,;)]|->|$))/gi
+const CENTRAL_DOWNLOAD = /\bDownloaded from [\w.-]+:\s+https:\/\/(?:repo\.maven\.apache\.org|repo1\.maven\.org)\/maven2\/((?:[\w+-]+\/)+([\w][\w.-]*)\/([\w][\w.+-]*)\/([\w.+-]+\.jar))(?=\s|$)/i
 const REPOSITORY = /\b(?:from\/to|from|in)\s+([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\s*\((?:https?|file):\/\/[^\s)]+\)/i
 const BLOCKED_REPOSITORY = /([A-Za-z0-9][A-Za-z0-9_.-]{0,127})\s*\(https?:\/\/[^\s,)]+/gi
 const MAVEN_BUILD = /Failed to execute goal|Failed to read artifact descriptor|(?:Non-resolvable|Unresolvable) parent POM|Could not (?:find|transfer|resolve) artifact|The following artifacts could not be resolved|Plugin\s+[\w.-]+:[\w.-]+(?::[\w.-]+)?|org\.(?:apache\.maven|eclipse\.aether)\./i
@@ -93,6 +97,34 @@ function inspectDatabase(line, preceding, errorLine, add) {
 function repositoryId(line) {
   const id = REPOSITORY.exec(line)?.[1]
   return id !== 'maven-default-http-blocker' ? id : undefined
+}
+
+// A system coordinate may be an alias. Only offer the exact filename from an observed Central download.
+function centralDownloads(lines) {
+  const found = new Map()
+  for (const raw of lines.slice(-MAX_LOG_LINES)) {
+    if (typeof raw !== 'string') continue
+    const match = CENTRAL_DOWNLOAD.exec(cleanLogLine(raw))
+    if (!match) continue
+    const [, location, artifact, version, file] = match
+    if (file !== `${artifact}-${version}.jar`) continue
+    const address = `https://repo.maven.apache.org/maven2/${location}`
+    if (!found.has(file)) found.set(file, address)
+    else if (found.get(file) !== address) found.set(file, null)
+  }
+  return found
+}
+
+function systemJars(line, downloads, add) {
+  let found = false
+  for (const [, artifact, artifactId, jarPath] of line.matchAll(SYSTEM_JAR)) {
+    if (!isLocalFilePath(jarPath)) continue
+    const filename = jarPath.split(/[\\/]/).at(-1)
+    const downloadUrl = filename.startsWith(`${artifactId}-`) ? downloads.get(filename) : null
+    add('mavenSystemJarMissing', { artifact, systemJar: { filename, path: jarPath, ...(downloadUrl && { downloadUrl }) } })
+    found = true
+  }
+  return found
 }
 
 function normalizedUrl(value) {
@@ -172,6 +204,7 @@ function diagnoseRun({ groups = [], lines = [], mirrors = [], maven = true } = {
   }
   const blocks = Array.isArray(groups) ? groups.slice(-20).map(group => ({ lines: group?.lines, errorGroup: true })) : []
   blocks.push({ lines, errorGroup: false })
+  const downloads = centralDownloads(Array.isArray(lines) ? lines : [])
   for (const block of blocks) {
     if (!Array.isArray(block.lines)) continue
     const rows = block.lines.slice(-MAX_LOG_LINES).filter(line => typeof line === 'string').map(line => cleanLogLine(line.slice(0, 8192)))
@@ -204,7 +237,7 @@ function diagnoseRun({ groups = [], lines = [], mirrors = [], maven = true } = {
       if (PORT_BUSY.test(line)) add('portInUse', { port: busyPort(line, nearby) })
       if (!detail.explicit || detail.level === 'error') inspectDatabase(line, preceding, errorLine, add)
       if (/\bCould not transfer artifact\b/i.test(line)) transferContext = line
-      inspectMaven(line, nearby, transferContext, add)
+      if (!errorLine || !systemJars(line, downloads, add)) inspectMaven(line, nearby, transferContext, add)
       const obsolete = maven && OBSOLETE_JVM_OPTION.exec(line)?.[1]
       if (obsolete) add('mavenObsoleteJvmOption', { option: obsolete })
       if (expectedMirrors.size) inspectMirrorSelection(line, expectedMirrors, add)
@@ -279,6 +312,8 @@ function failureSummary(text) {
 function describeRunFailure({ lines = [], exitCode, maven = false } = {}) {
   const rows = lines.slice(-MAX_LOG_LINES).map(cleanLogLine)
   const findings = diagnoseRun({ lines: rows, maven })
+  const missingJars = new Set(findings.filter(item => item.kind === 'mavenSystemJarMissing').map(item => item.systemJar.path))
+  if (missingJars.size) return `Maven 빌드 실패 · 지정 경로에 로컬 JAR ${missingJars.size}개 없음`
   const last = findings.findLast(item => FAILURE_REASONS[item.kind])
   if (last) {
     const specific = ['portInUse', 'databaseConnection'].includes(last.kind) && !last.port

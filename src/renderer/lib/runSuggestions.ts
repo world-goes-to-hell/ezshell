@@ -28,6 +28,7 @@ export function suggestionTitle(item: RunSuggestion): string {
     case 'mavenUnauthorized': return `저장소 인증 실패 (401)${repo(item)}`
     case 'mavenTls': return `저장소 TLS 연결 실패${repo(item)}`
     case 'mavenArtifactMissing': return item.artifact ? `의존성을 찾지 못함: ${item.artifact}` : `의존성을 찾지 못함${repo(item)}`
+    case 'mavenSystemJarMissing': return item.systemJar ? `로컬 JAR 없음 · ${item.systemJar.filename}` : '로컬 JAR 없음'
     case 'mavenPluginJdk': return item.requiredFeature ? `빌드 플러그인에 JDK ${item.requiredFeature} 필요` : '빌드 플러그인과 JDK 가 맞지 않음'
     case 'mavenUserMirror': return `사용자 미러가 대신 쓰임${item.mirrorId ? `: ${item.mirrorId}` : ''}${repo(item)}`
     case 'mavenPinnedAvailable': return '성공한 빌드의 Maven 보관본이 있음'

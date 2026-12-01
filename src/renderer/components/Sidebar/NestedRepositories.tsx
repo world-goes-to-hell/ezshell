@@ -213,7 +213,8 @@ export function NestedRepositoryList({ root, onAddPreset }: {
               </span>
               <button type="button" className="nested-repository-more" aria-label={`${repo.folder} 메뉴`}
                 onClick={event => openMenu(event, repo)}><RiMoreLine size={14} /></button>
-              {result && <span className="nested-repository-result" data-result={result.kind} role="status">
+              {result && <span className="nested-repository-result" data-result={result.kind}
+                data-reason={result.kind === 'skipped' ? result.reason : undefined} role="status">
                 {pullLabel(result)}{'message' in result && ` · ${result.message}`}
                 {result.kind === 'failed' && needsGitLogin(result.message) && <GitLoginButton directory={repo.path} label={repo.folder} />}
                 {result.kind === 'failed' && <RemoteAction folder={repo.folder} open={setRemoteFolder} />}

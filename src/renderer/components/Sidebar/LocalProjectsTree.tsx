@@ -315,11 +315,11 @@ export function LocalProjectsTree({
   } : {}
   const nestedRepositoryCard = (repo: NestedRepositoryStatus) => {
     const tabs = tabsOf(repo.path)
-    // Open by default while a terminal of the repository is open (its tabs stay in sight), folded
-    // otherwise; one mark per case records the user's own choice (a click changes one key only)
-    const key = tabs.length > 0 ? `${nestedFoldKey(repo.path)}:closed` : nestedFoldKey(repo.path)
-    const open = tabs.length > 0 ? !folded.has(key) : folded.has(key)
-    const work = nestedWorkOf(repo)
+    // No "로컬 터미널" row (2026-12-01 user request: a new terminal is on the card's right-click menu). Only a
+    // card with open terminals folds; it starts open so they stay in sight, the key records the user's folding
+    const key = `${nestedFoldKey(repo.path)}:closed`
+    const foldable = tabs.length > 0
+    const open = foldable && !folded.has(key)
     const nestedColor = nestedColors[pathKey(repo.path)]
     const NestedChevron = open ? RiArrowDownSLine : RiArrowRightSLine
     const working = !open && tabs.some(tab => tab.working)
@@ -327,9 +327,11 @@ export function LocalProjectsTree({
       <li key={repo.path} className="local-project is-nested-work" data-nested-folder={repo.folder} data-nested-path={repo.path}
         style={nestedColor && { '--local-project-hue': nestedColor.hue, '--local-project-color': nestedColor.css } as CSSProperties}>
         <div className="local-project-head" onContextMenu={event => openFolderMenu(event, repo.path, repo.folder)}>
-          <button type="button" className="local-project-row" aria-expanded={open} onClick={() => onToggleFold(key)} title={repo.path}
+          <button type="button" className="local-project-row" aria-expanded={foldable ? open : undefined}
+            onClick={foldable ? () => onToggleFold(key) : undefined}
+            title={foldable ? repo.path : `${repo.path}\n우클릭: 터미널 실행`}
             data-agent-work={working ? 'working' : undefined} aria-description={working ? '작업 중인 에이전트 있음' : undefined}>
-            <NestedChevron size={14} className="local-project-chevron" />
+            <NestedChevron size={14} className="local-project-chevron" style={foldable ? undefined : { visibility: 'hidden' }} />
             <RiFolder3Line size={14} className="local-project-icon" />
             <span className="local-project-name">{repo.folder}</span>
             <span className="local-project-extras">
@@ -344,19 +346,8 @@ export function LocalProjectsTree({
         </div>
         {open && (
           <ul className="local-worktrees">
-            <li className={`local-worktree is-lone${tabs.length > 0 ? ' has-tabs' : ''}`} data-worktree-path={repo.path}>
-              <div className="local-worktree-row">
-                <button type="button" className="local-worktree-open" onClick={() => onOpenWorktree(work, work.worktrees[0])}
-                  title={`${repo.path}\n${tabs.length > 0 ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}>
-                  <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
-                  <span className="local-worktree-label"><span className="local-worktree-name">로컬 터미널</span></span>
-                </button>
-              </div>
-              {tabs.length > 0 && (
-                <div className="local-worktree-content">
-                  <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>
-                </div>
-              )}
+            <li className="local-worktree is-folder has-tabs" data-worktree-path={repo.path}>
+              <ul className="local-terms-list is-nested">{tabs.map(tab => renderTab(tab.id))}</ul>
             </li>
           </ul>
         )}
@@ -371,10 +362,12 @@ export function LocalProjectsTree({
     const hidden = repos.filter(repo => hiddenRepositories.has(pathKey(repo.path)))
     const hiddenKey = `nh:${root}`
     const hiddenOpen = folded.has(hiddenKey)
+    const sectionKey = `ns:${root}`
+    const sectionOpen = !folded.has(sectionKey)
     return (
       <li key={`n:${root}`} className="local-worktree local-nested-works">
-        <div className="local-nested-works-label local-worktree-name">하위 저장소</div>
-        <ul className="local-projects is-nested" aria-label={`${folderLabel(worktree.path)} 의 하위 Git 저장소`}>
+        <LocalSectionHeader label={`하위 저장소 ${repos.length}개`} expanded={sectionOpen} onToggle={() => onToggleFold(sectionKey)} />
+        {sectionOpen && <ul className="local-projects is-nested" aria-label={`${folderLabel(worktree.path)} 의 하위 Git 저장소`}>
           {visible.map(nestedRepositoryCard)}
           {hidden.length > 0 && (
             <li className="local-worktree local-hidden-repositories">
@@ -384,7 +377,7 @@ export function LocalProjectsTree({
               )}
             </li>
           )}
-        </ul>
+        </ul>}
       </li>
     )
   }

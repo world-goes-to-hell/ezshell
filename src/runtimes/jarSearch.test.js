@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { zipOf } from '../../e2e/support/jdkFixture.js'
-import { searchJars } from './jarSearch.js'
+import { searchJars, searchMavenJarFiles } from './jarSearch.js'
 
 const entry = 'org/example/Driver$Proxy.class'
 let root, projectRoot, home
@@ -29,6 +29,15 @@ function file(relative, bytes) {
 
 const jar = (relative, entries = { [entry]: 'fixture' }) => file(relative, zipOf(entries))
 const search = options => searchJars({ projectRoot, home, className: 'org.example.Driver$Proxy', ...options })
+
+it('finds exact filenames in the Maven cache with their Maven layout', async () => {
+  jar('home/.m2/repository/org/example/demo/2.0/demo-2.0.jar')
+  jar('home/.m2/repository/org/example/demo/3.0/demo-3.0.jar')
+  jar('home/.m2/repository/downloads/vendor.jar')
+  expect(await searchMavenJarFiles(['demo-2.0.jar', 'vendor.jar'], home)).toEqual(new Map([
+    ['demo-2.0.jar', ['~/.m2/repository/org/example/demo/2.0/demo-2.0.jar']]
+  ]))
+})
 
 describe('local class lookup in JAR central directories', () => {
   it('returns all matches in project libraries, Eclipse lib entries, Maven, Gradle and a user folder', async () => {

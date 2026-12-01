@@ -11,6 +11,7 @@ import {
   type RunSuggestion
 } from '../../lib/runSuggestions'
 import { reloadAge } from '../../lib/runPresets'
+import { copyToClipboard } from '../../lib/terminalClipboard'
 import type { RunProposal } from '../../types'
 import { reloadProjectPresets } from '../../stores/runPresetStore'
 import { toast } from '../../stores/toastStore'
@@ -115,6 +116,38 @@ export function RunSuggestionsDialog({ folder, presetId, presetName, proposals, 
   )
 }
 
+function SystemJarGuide({ jar }: { jar: NonNullable<RunSuggestion['systemJar']> }) {
+  const download = jar.downloadUrl?.startsWith('https://repo.maven.apache.org/maven2/') ? jar.downloadUrl : undefined
+  const openDownload = async () => {
+    if (!download) return
+    try {
+      const result = await window.electronAPI.browserReviewOpenLink(download, 'external')
+      if (!result.success) toast.error('다운로드 주소를 열지 못했습니다', result.error)
+    } catch { toast.error('다운로드 주소를 열지 못했습니다') }
+  }
+  return (
+    <div className="run-suggestion-apply">
+      <div className="run-suggestion-jar-text">
+        <small>추가할 파일 경로</small>
+        <code>{jar.path}</code>
+      </div>
+      {jar.cachedPaths?.map(path => (
+        <div className="run-suggestion-jar-text" key={path}>
+          <small>로컬 Maven 캐시 후보</small>
+          <code>{path}</code>
+        </div>
+      ))}
+      {download || jar.cachedPaths?.length
+        ? <small className="run-preset-hint">후보가 프로젝트에서 사용하던 파일과 같은지 확인하세요.</small>
+        : <small className="run-preset-hint">다운로드 출처를 확인할 수 없습니다. 기존 배포본의 WEB-INF/lib, 사내 저장소 또는 공급사 배포본에서 같은 파일을 확인하세요.</small>}
+      <div className="run-suggestion-jar-actions">
+        <button type="button" className="btn-secondary modal-btn" onClick={() => void copyToClipboard(jar.path)}>경로 복사</button>
+        {download && <button type="button" className="btn-secondary modal-btn" onClick={() => void openDownload()}>Maven Central 다운로드 후보</button>}
+      </div>
+    </div>
+  )
+}
+
 function SuggestionItem({ item, busy, onApply, proposal, onDismiss }: {
   item: RunSuggestion; busy: boolean; onApply: (item: RunSuggestion, url?: string, jarId?: string) => void
   proposal?: RunProposal; onDismiss: (proposal: RunProposal) => void
@@ -130,6 +163,7 @@ function SuggestionItem({ item, busy, onApply, proposal, onDismiss }: {
     <li className="run-suggestion" data-kind={item.kind} data-apply={item.apply}>
       <strong className="run-suggestion-title">{suggestionTitle(item)}</strong>
       <p className="run-suggestion-message">{item.message}</p>
+      {item.systemJar && <SystemJarGuide jar={item.systemJar} />}
       {proposal && <ProposalBox proposal={proposal} busy={busy} onDismiss={onDismiss} />}
       {item.apply === 'mavenMirror' && (
         <div className="run-suggestion-apply">

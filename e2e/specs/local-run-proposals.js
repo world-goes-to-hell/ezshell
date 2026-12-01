@@ -9,6 +9,8 @@ const project = path.join(process.env.E2E_PROFILE, 'Proposal fixture')
 const name = 'Maven 설정 시험'
 const mirror = 'https://mirror.example.test/maven/'
 const newerMirror = 'https://alternate.example.test/maven/'
+const localJar = path.join(project, 'src', 'main', 'webapp', 'WEB-INF', 'lib', 'javase-3.1.0.jar')
+const vendorJar = path.join(path.dirname(localJar), 'vendor.jar')
 
 function fixture() {
   fs.mkdirSync(project)
@@ -16,6 +18,9 @@ function fixture() {
   fs.writeFileSync(path.join(project, 'mvnw.cmd'), '@echo off\r\nnode fail.cjs\r\n')
   fs.writeFileSync(path.join(project, 'mvnw'), '#!/bin/sh\nexec node fail.cjs\n', { mode: 0o755 })
   fs.writeFileSync(path.join(project, 'fail.cjs'), `
+    console.log('[INFO] Downloaded from central: https://repo1.maven.org/maven2/com/google/zxing/javase/3.1.0/javase-3.1.0.jar (39 kB)');
+    console.error('[ERROR] Could not find artifact javase:javase:jar:1.0.0 at specified path ' + ${JSON.stringify(localJar)});
+    console.error('[ERROR] Could not find artifact company:vendor:jar:1 at specified path ' + ${JSON.stringify(vendorJar)});
     console.error('[ERROR] Could not transfer artifact sample:demo:jar:1 from/to maven-default-http-blocker (http://0.0.0.0/): Blocked mirror for repositories: [legacy (http://legacy.invalid/maven/, default)] password=fixture-maven-secret');
     process.exitCode = 1;
   `)
@@ -92,6 +97,14 @@ async function run() {
 
     await js(`(${view}).click()`)
     const dialog = `document.querySelector('.run-suggestions-dialog')`
+    const guide = `${dialog}?.querySelectorAll('[data-kind="mavenSystemJarMissing"]')`
+    check('a missing system JAR has its exact path and a verified download candidate while an unknown JAR has an original-source hint', await until(`(() => {
+      const guides = [...(${guide} ?? [])];
+      const published = guides.find(item => item.textContent.includes(${JSON.stringify(localJar)}));
+      const vendor = guides.find(item => item.textContent.includes(${JSON.stringify(vendorJar)}));
+      return guides.length === 2 && published?.textContent.includes('Maven Central 다운로드 후보') &&
+        vendor?.textContent.includes('공급사 배포본') && !vendor.textContent.includes('Maven Central 다운로드 후보');
+    })()`))
     const urlInput = `${dialog}?.querySelector('[id^="run-suggestion-url-"]')`
     const chosen = `(await window.electronAPI.runPresetsList(${folder})).presets.find(item => item.id === ${id})`
     if (!await until(`${urlInput}?.value === ${JSON.stringify(newerMirror)}`)) throw new Error('The latest proposal was not prefilled')

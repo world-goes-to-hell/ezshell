@@ -69,6 +69,7 @@ function fixture() {
   const card = `document.querySelector('.local-project[data-project-folder=' + CSS.escape(${JSON.stringify(project)}) + ']')`
   const section = `document.querySelector('.workspace-panel .nested-repositories[data-nested-root=' + CSS.escape(${JSON.stringify(project)}) + ']')`
   const row = name => `${section}?.querySelector('[data-nested-repo="${name}"]')`
+  const result = name => `${row(name)}?.querySelector('.nested-repository-result')`
   const menuItem = label => `[...document.querySelectorAll('.terminal-menu [role="menuitem"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`
   try {
     await unlock(driver)
@@ -90,7 +91,8 @@ function fixture() {
         && !${card}?.querySelector(':scope > .local-worktrees > .local-worktree > .local-worktree-row')`))
     const nestedCard = folder => `[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].find(item => item.dataset.nestedFolder === ${JSON.stringify(folder)})`
     check('the nested repository list has a visible label above its cards', await until(
-      `${card}?.querySelector('.local-nested-works > .local-nested-works-label')?.textContent === '하위 저장소'`))
+      // A fold header since 2026-12-01 (the section folds as a whole); it still names the list above its cards
+      `${card}?.querySelector('.local-nested-works > .local-section-row .local-worktree-name')?.textContent === '하위 저장소 3개'`))
     check('each nested repository is a local work card with its Git mark and branch', await until(
       `${card}?.querySelectorAll('.local-project.is-nested-work').length === 3
         && ${nestedCard('services/catalog')}?.querySelector('.local-project-name')?.textContent === 'services/catalog'
@@ -203,6 +205,17 @@ function fixture() {
     check('pull advanced HEAD to the remote commit and kept other worktrees intact',
       git(catalog, 'rev-parse', 'HEAD') === updated && fs.existsSync(path.join(project, 'orders', 'draft')))
     await shot('local-nested-repos-after')
+    const receivedColor = await js(`getComputedStyle(${result('services/catalog')}).color`)
+    const pullAll = `[...${section}.querySelectorAll('.nested-repository-pull')].find(button => button.textContent.trim() === '모두 최신으로')`
+    await js(`${pullAll}.click()`)
+    check('the result colors distinguish a successful pull, no incoming commits and a blocked pull', await until(`(() => {
+      const current = ${result('payments')}
+      const dirty = ${result('orders')}
+      if (${pullAll}.disabled || current?.dataset.reason !== 'current' || dirty?.dataset.reason !== 'dirty') return false
+      const colors = [${JSON.stringify(receivedColor)}, getComputedStyle(current).color, getComputedStyle(dirty).color]
+      return new Set(colors).size === 3 && current.textContent.includes('받을 커밋이 없습니다.') && dirty.textContent.includes('수정한 파일이 있습니다.')
+    })()`))
+    await shot('local-nested-repos-pull-results')
 
     commit(source, 'manual-fetch')
     git(source, 'push')
@@ -435,20 +448,32 @@ function fixture() {
     }
     if (!await until(`!${remoteDialog}`)) throw new Error('The remote dialog did not close')
 
-    // A nested repository card without a terminal starts folded and opens to its own terminal row; a terminal
-    // opened there is listed under it and the card stays open (catalog, with a terminal from above, is open)
-    check('a nested card with an open terminal shows it, one without starts folded', await until(
-      `!!${nestedCard('services/catalog')}?.querySelector('.local-terms-item') && ${nestedCard('payments')}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === 'false'`))
-    await js(`${nestedCard('payments')}?.querySelector('.local-project-row')?.click()`)
-    if (!await until(`!!${nestedCard('payments')}?.querySelector('.local-worktree-open')`)) throw new Error('The nested card did not open')
-    await js(`${nestedCard('payments')}?.querySelector('.local-worktree-open')?.click()`)
-    check('a terminal opened from a nested repository card is listed under that card, which stays open', await until(
+    // 2026-12-01 user request: no "로컬 터미널" row on nested cards (a new terminal is on the right-click menu);
+    // a card lists its open terminals and folds only when it has some
+    check('a nested card lists its open terminal, has no terminal row, and one without a terminal does not fold', await until(
+      `!!${nestedCard('services/catalog')}?.querySelector('.local-terms-item')
+        && !${card}?.querySelector('.local-project.is-nested-work .local-worktree-open')
+        && ${nestedCard('payments')}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === null`))
+    await js(`${nestedCard('payments')}.querySelector('.local-project-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }))`)
+    if (!await until(`!!${menuItem('터미널 실행')}`)) throw new Error('Missing 터미널 실행 on the nested card menu')
+    await js(`${menuItem('터미널 실행')}.click()`)
+    check('a terminal opened from a nested card menu is listed under that card, which opens', await until(
       `!!${nestedCard('payments')}?.querySelector('.local-terms-item')
         && ${nestedCard('payments')}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === 'true'
         && [...${card}.querySelectorAll('.local-terms-item')].filter(item => item.querySelector('.local-terms-name')?.textContent === 'payments').length === 1`, 15000),
       await js(`[...${card}.querySelectorAll('.local-terms-item')].map(item => item.textContent).join(' | ')`))
-    check('a nested repository Git could not read says so briefly, the reason in its tooltip', await js(
-      `${nestedCard('payments')}?.querySelector('.local-project-note')?.textContent === '확인 필요' && !!${nestedCard('payments')}?.querySelector('.local-project-note')?.title`))
+    // The section of nested repositories folds as a whole
+    const nestedSection = `${card}?.querySelector('.local-nested-works > .local-section-row .local-section-toggle')`
+    check('the nested repository section has its own fold with the count', await js(`${nestedSection}?.textContent.includes('하위 저장소') && ${nestedSection}?.getAttribute('aria-expanded') === 'true'`),
+      await js(`${nestedSection}?.textContent`))
+    await js(`${nestedSection}.click()`)
+    check('folding the section hides the nested cards', await until(`${nestedSection}?.getAttribute('aria-expanded') === 'false' && !${card}?.querySelector('.local-project.is-nested-work')`))
+    await js(`${nestedSection}.click()`)
+    await until(`!!${nestedCard('payments')}`)
+    check('a nested repository Git could not read says so briefly, uncut, the reason in its tooltip', await js(`(() => {
+      const note = ${nestedCard('payments')}?.querySelector('.local-project-note')
+      return note?.textContent === '확인 필요' && !!note.title && note.scrollWidth <= note.clientWidth + 0.5
+    })()`))
     await shot('local-nested-repos-nested-card')
     await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
     if (!await until(`!!${menuItem('따로 로컬 작업으로 올리기')}`)) throw new Error('Missing repository promotion')

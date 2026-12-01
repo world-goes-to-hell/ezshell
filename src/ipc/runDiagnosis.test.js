@@ -170,6 +170,26 @@ describe('local run diagnosis', () => {
 })
 
 describe('Maven 3.6, 3.8 and 3.9 failure diagnosis', () => {
+  it('shows exact local JAR targets and offers only matching Maven Central downloads', () => {
+    const local = String.raw`D:\work folder\WEB-INF\lib\javase-3.1.0.jar`
+    const vendor = '/work/WEB-INF/lib/vendor.jar'
+    const core = '/work/WEB-INF/lib/core-3.2.2.jar'
+    const lines = [
+      '[INFO] Downloaded from mvn2: https://repo1.maven.org/maven2/com/google/zxing/javase/3.1.0/javase-3.1.0.jar (39 kB)',
+      '[INFO] Downloaded from mvn2: https://repo1.maven.org/maven2/com/google/zxing/core/3.1.0/core-3.1.0.jar (538 kB)',
+      '[INFO] Downloaded from other: https://example.test/maven2/org/vendor/vendor/1/vendor.jar',
+      `[ERROR] Could not find artifact javase:javase:jar:1.0.0 at specified path ${local}`,
+      `[ERROR] Could not find artifact vendor:vendor:jar:1 at specified path ${vendor}, Could not find artifact core:core:jar:3.2.2 at specified path ${core} -> [Help 1]`
+    ]
+    expect(diagnoseRun({ lines, groups: [{ lines: lines.slice(-2) }] }).map(item => [item.kind, item.systemJar])).toEqual([
+      ['mavenSystemJarMissing', { filename: 'javase-3.1.0.jar', path: local,
+        downloadUrl: 'https://repo.maven.apache.org/maven2/com/google/zxing/javase/3.1.0/javase-3.1.0.jar' }],
+      ['mavenSystemJarMissing', { filename: 'vendor.jar', path: vendor }],
+      ['mavenSystemJarMissing', { filename: 'core-3.2.2.jar', path: core }]
+    ])
+    expect(describeRunFailure({ lines, exitCode: 1, maven: true })).toBe('Maven 빌드 실패 · 지정 경로에 로컬 JAR 3개 없음')
+  })
+
   it('recognizes a Maven 3.6.3 transfer failure with a separate DNS cause', () => {
     const lines = [
       '[FATAL] Non-resolvable parent POM: Could not transfer artifact org.ezshell.fixture:demo-parent:pom:1.0 from/to legacy (http://legacy.invalid/repo/): transfer failed',

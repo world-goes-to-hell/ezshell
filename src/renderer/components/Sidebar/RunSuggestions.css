@@ -66,6 +66,7 @@
 .run-suggestion-check input[type="checkbox"] { flex: none; width: auto; min-width: 0; padding: 0; box-shadow: none; }
 .run-suggestion-jar-text { flex: 1; text-align: left; }
 .run-suggestion-jar[data-readonly] { cursor: default; }
+.run-suggestion-jar-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 
 /* An agent's proposal on a finding: who, why (plain text), the proposed address */
 .run-proposal {
