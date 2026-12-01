@@ -202,25 +202,25 @@ const hostKeyFailureText = (err) => {
 };
 
 // 파일에서 데이터 로드
-function loadFromFile(filePath, defaultValue = []) {
+function loadFromFile(filePath, defaultValue = [], { quiet = false } = {}) {
   try {
     if (fs.existsSync(filePath)) {
       const data = fs.readFileSync(filePath, 'utf-8');
       return JSON.parse(data);
     }
   } catch (error) {
-    console.error(`Failed to load ${filePath}:`, error);
+    if (!quiet) console.error(`Failed to load ${filePath}:`, error);
   }
   return defaultValue;
 }
 
 // 파일에 데이터 저장
-function saveToFile(filePath, data) {
+function saveToFile(filePath, data, { quiet = false } = {}) {
   try {
     fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
     return true;
   } catch (error) {
-    console.error(`Failed to save ${filePath}:`, error);
+    if (!quiet) console.error(`Failed to save ${filePath}:`, error);
     return false;
   }
 }
@@ -1429,6 +1429,20 @@ ipcMain.handle('agent-message-storage-remove', (event, filter) => {
   return { removed, ...messageStorageState() };
 });
 const copiedTextAllowed = event => fromMainWindow(event) && Boolean(event.senderFrame) && event.senderFrame === event.sender.mainFrame && !isAppLocked;
+// Seal integrations' secrets with the OS account, like the auto-unlock password.
+const sealer = {
+  isAvailable: () => safeStorage.isEncryptionAvailable(),
+  seal: text => safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text).toString('base64') : null,
+  unseal: sealed => safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(sealed, 'base64')) : null
+};
+const rocketChat = require('./src/ipc/rocketChat.js').registerRocketChatIpc({
+  ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow,
+  isLocked: () => isAppLocked, sealer, fetchImpl: (...args) => electron.net.fetch(...args),
+  notify: (channel, payload) => {
+    if (!isAppLocked && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  }
+});
+app.on('will-quit', () => rocketChat.clear());
 ipcMain.handle('agent-message-send-copied-text', (event, to, text, folder) => {
   if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
   if (typeof to !== 'string' || to === 'user') return { success: false, error: '받을 에이전트를 선택해 주세요.' };
@@ -1832,12 +1846,7 @@ const remoteAccess = require('./src/remoteAccess/controller.js').registerRemoteA
   notify: (channel, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
   },
-  // The authenticator secret is sealed with the OS account (DPAPI on Windows), like the auto-unlock password
-  sealer: {
-    isAvailable: () => safeStorage.isEncryptionAvailable(),
-    seal: (text) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(text).toString('base64') : null),
-    unseal: (sealed) => (safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(sealed, 'base64')) : null)
-  }
+  sealer
 });
 app.on('will-quit', () => remoteAccess.stop());
 remoteTabOutput = remoteAccess.tabOutput;
@@ -1933,6 +1942,7 @@ ipcMain.handle('setup-master-password', async (event, { password }) => {
   savedSessionRecords = null;
   currentMasterPassword = password;
   isAppLocked = false;
+  rocketChat.resume();
   restoreAgentHandoff();
   openAgentMessageStore();
   globalPointerEffects.resume();
@@ -1958,6 +1968,7 @@ ipcMain.handle('unlock-app', async (event, { password }) => {
     savedSessionRecords = null;
     currentMasterPassword = password;
     isAppLocked = false;
+    rocketChat.resume();
     restoreAgentHandoff();
     openAgentMessageStore();
   globalPointerEffects.resume();
@@ -1983,6 +1994,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   agentMessageStore.lock();
   currentMasterPassword = null;
   isAppLocked = true;
+  rocketChat.clear();
   runtimes.cancel();
   runPresetIpc.clearConfirmations();
   runPresets.cancelBatches();
@@ -2085,6 +2097,7 @@ ipcMain.handle('reset-master-password', async () => {
 
   currentMasterPassword = null;
   isAppLocked = true;
+  rocketChat.clear();
   runtimes.cancel();
   runPresetIpc.clearConfirmations();
   runPresets.cancelBatches();

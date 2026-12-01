@@ -1,0 +1,192 @@
+// @vitest-environment node
+import http from 'node:http'
+import { afterEach, describe, expect, it } from 'vitest'
+import { createRocketChatClient, normalizeBaseUrl, RocketChatError } from './client.js'
+
+const servers = []
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
+})
+
+function listen(handler) {
+  return new Promise(resolve => {
+    const server = http.createServer(handler)
+    servers.push(server)
+    server.listen(0, '127.0.0.1', () => resolve({ server, url: `http://127.0.0.1:${server.address().port}` }))
+  })
+}
+
+function json(res, body, status = 200, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', ...headers })
+  res.end(JSON.stringify(body))
+}
+
+const TOTAL = 250
+const SERVER_CAP = 40 // the server returns fewer than asked
+const base = Date.parse('2026-11-01T00:00:00.000Z')
+const all = Array.from({ length: TOTAL }, (_, i) => ({
+  _id: `m${i}`, rid: 'room1', msg: `안녕 ${i}`, ts: new Date(base + i * 60_000).toISOString(),
+  u: { _id: 'u1', username: 'hong', name: '홍길동' }
+}))
+
+function historyServer(seen = []) {
+  return listen((req, res) => {
+    const url = new URL(req.url, 'http://x')
+    seen.push({ path: url.pathname, headers: req.headers, query: Object.fromEntries(url.searchParams) })
+    if (url.pathname === '/api/v1/channels.history') {
+      const latest = url.searchParams.get('latest')
+      const oldest = url.searchParams.get('oldest')
+      const inclusive = url.searchParams.get('inclusive') === 'true'
+      const count = Math.min(Number(url.searchParams.get('count') || 20), SERVER_CAP)
+      const rows = all
+        .filter(m => !latest || m.ts < latest || (inclusive && m.ts === latest))
+        .filter(m => !oldest || m.ts > oldest || (inclusive && m.ts === oldest))
+        .sort((a, b) => b.ts.localeCompare(a.ts))
+        .slice(0, count)
+      return json(res, { messages: rows, success: true })
+    }
+    json(res, { success: false }, 404)
+  })
+}
+
+const credentials = { userId: 'uid1', token: 'tok-secret-1' }
+
+describe('normalizeBaseUrl', () => {
+  it('accepts https and a loopback http, strips the trailing slash', () => {
+    expect(normalizeBaseUrl('https://chat.example.com/')).toBe('https://chat.example.com')
+    expect(normalizeBaseUrl('https://chat.example.com/rc/')).toBe('https://chat.example.com/rc')
+    expect(normalizeBaseUrl('http://localhost:3000')).toBe('http://localhost:3000')
+    expect(normalizeBaseUrl('http://127.0.0.1:3000/')).toBe('http://127.0.0.1:3000')
+  })
+  it('refuses plain http to other hosts, credentials, queries and non-urls', () => {
+    for (const bad of ['http://chat.example.com', 'ftp://x', 'https://u:p@chat.example.com', 'https://x.com/?a=1', 'https://x.com/#h', 'nonsense', '', null, 5]) {
+      expect(normalizeBaseUrl(bad)).toBeNull()
+    }
+  })
+})
+
+describe('createRocketChatClient', () => {
+  it('needs a valid address and credentials', () => {
+    expect(() => createRocketChatClient({ baseUrl: 'http://chat.example.com', ...credentials })).toThrow(RocketChatError)
+    expect(() => createRocketChatClient({ baseUrl: 'https://chat.example.com', userId: 'bad id!', token: 'x' })).toThrow(RocketChatError)
+    expect(() => createRocketChatClient({ baseUrl: 'https://chat.example.com', userId: 'uid1', token: '' })).toThrow(RocketChatError)
+  })
+
+  it('lists rooms: unread first, hidden and unsupported rooms left out, headers sent', async () => {
+    const seen = []
+    const { url } = await listen((req, res) => {
+      seen.push(req.headers)
+      json(res, {
+        update: [
+          { rid: 'old', t: 'c', name: 'general', open: true, unread: 0, _updatedAt: '2026-11-01T00:00:00.000Z' },
+          { rid: 'dm1', t: 'd', name: 'hong', fname: '홍길동', open: true, unread: 2, userMentions: 1, alert: true, _updatedAt: '2026-11-02T00:00:00.000Z' },
+          { rid: 'hidden', t: 'c', name: 'closed', open: false, unread: 9, _updatedAt: '2026-11-03T00:00:00.000Z' },
+          { rid: 'live', t: 'l', name: 'omnichannel', open: true, unread: 1, _updatedAt: '2026-11-03T00:00:00.000Z' },
+          { rid: 'quiet', t: 'p', name: 'team', fname: '팀방', open: true, unread: 0, _updatedAt: '2026-11-05T00:00:00.000Z' }
+        ],
+        success: true
+      })
+    })
+    const rooms = await createRocketChatClient({ baseUrl: url, ...credentials }).listRooms()
+    expect(rooms.map(room => room.id)).toEqual(['dm1', 'quiet', 'old'])
+    expect(rooms[0]).toMatchObject({ type: 'd', displayName: '홍길동', unread: 2, mentions: 1, alert: true })
+    expect(seen[0]['x-user-id']).toBe('uid1')
+    expect(seen[0]['x-auth-token']).toBe('tok-secret-1')
+  })
+
+  it('reads one history page oldest first and keeps only the needed fields', async () => {
+    const { url } = await listen((req, res) => json(res, {
+      messages: [
+        { _id: 'b', ts: '2026-11-01T00:02:00.000Z', msg: '두번째', u: { username: 'hong' }, tmid: 'a', secret: 'drop me' },
+        { _id: 'a', ts: '2026-11-01T00:01:00.000Z', msg: '첫번째', u: { username: 'hong', name: '홍길동' },
+          attachments: [{ title: 'error.png', image_url: '/file-upload/x/error.png', title_link: '/file-upload/x/error.png' }] },
+        { _id: 's', ts: '2026-11-01T00:00:00.000Z', t: 'uj', u: { username: 'hong' } }
+      ],
+      success: true
+    }))
+    const { messages, oldestTs } = await createRocketChatClient({ baseUrl: url, ...credentials }).history({ id: 'room1', type: 'c' })
+    expect(messages.map(m => m.id)).toEqual(['s', 'a', 'b'])
+    expect(oldestTs).toBe('2026-11-01T00:00:00.000Z')
+    expect(messages[0].system).toBe('uj')
+    expect(messages[1].attachments).toEqual([{ title: 'error.png', kind: 'image', link: '/file-upload/x/error.png' }])
+    expect(messages[2]).toEqual({ id: 'b', ts: '2026-11-01T00:02:00.000Z', user: 'hong', name: '', text: '두번째', system: null, threadId: 'a', attachments: [] })
+    expect(JSON.stringify(messages)).not.toContain('drop me')
+  })
+
+  it('pages back with latest and reaches every message even when the server caps the count', async () => {
+    const seen = []
+    const { url } = await historyServer(seen)
+    const client = createRocketChatClient({ baseUrl: url, ...credentials })
+    const room = { id: 'room1', type: 'c' }
+    const collected = new Map()
+    let latest
+    for (let pages = 0; pages < 20; pages++) {
+      const page = await client.history(room, { count: 100, latest })
+      if (page.messages.length === 0) break
+      for (const message of page.messages) collected.set(message.id, message)
+      latest = page.oldestTs
+    }
+    expect(collected.size).toBe(TOTAL)
+    expect(Number(seen[0].query.count)).toBe(100)
+    expect(seen.every(call => call.query.roomId === 'room1')).toBe(true)
+  })
+
+  it('picks the endpoint by room type and refuses a bad room', async () => {
+    const seen = []
+    const { url } = await listen((req, res) => { seen.push(req.url.split('?')[0]); json(res, { messages: [], success: true }) })
+    const client = createRocketChatClient({ baseUrl: url, ...credentials })
+    await client.history({ id: 'r1', type: 'c' })
+    await client.history({ id: 'r2', type: 'p' })
+    await client.history({ id: 'r3', type: 'd' })
+    expect(seen).toEqual(['/api/v1/channels.history', '/api/v1/groups.history', '/api/v1/im.history'])
+    await expect(client.history({ id: 'r4', type: 'l' })).rejects.toMatchObject({ code: 'bad-room' })
+    await expect(client.history({ id: '../x', type: 'c' })).rejects.toMatchObject({ code: 'bad-room' })
+  })
+
+  it('waits and retries on 429 (limit from X-RateLimit-Reset)', async () => {
+    let calls = 0
+    const { url } = await listen((req, res) => {
+      calls++
+      if (calls === 1) return json(res, { success: false }, 429, { 'X-RateLimit-Reset': String(Date.now() + 2500) })
+      json(res, { _id: 'uid1', username: 'skyoo', name: '유성관' })
+    })
+    const waits = []
+    const client = createRocketChatClient({ baseUrl: url, ...credentials, sleep: async ms => { waits.push(ms) } })
+    expect(await client.me()).toEqual({ id: 'uid1', username: 'skyoo', name: '유성관' })
+    expect(calls).toBe(2)
+    expect(waits).toHaveLength(1)
+    expect(waits[0]).toBeGreaterThan(1500)
+    expect(waits[0]).toBeLessThanOrEqual(3000)
+  })
+
+  it('gives up after the retries and reports the status', async () => {
+    const { url } = await listen((req, res) => json(res, { success: false }, 429))
+    const client = createRocketChatClient({ baseUrl: url, ...credentials, sleep: async () => {} })
+    await expect(client.me()).rejects.toMatchObject({ status: 429, code: 'http' })
+  })
+
+  it('reports a bad token without echoing it', async () => {
+    const { url } = await listen((req, res) => json(res, { status: 'error', message: 'You must be logged in' }, 401))
+    const error = await createRocketChatClient({ baseUrl: url, ...credentials }).me().catch(e => e)
+    expect(error).toMatchObject({ code: 'unauthorized', status: 401 })
+    expect(error.message).not.toContain('tok-secret-1')
+  })
+
+  it('does not follow a redirect (the token headers must stay on this server)', async () => {
+    const other = []
+    const { url: otherUrl } = await listen((req, res) => { other.push(req.headers); json(res, { _id: 'uid1' }) })
+    const { url } = await listen((req, res) => { res.writeHead(302, { Location: `${otherUrl}/api/v1/me` }); res.end() })
+    const error = await createRocketChatClient({ baseUrl: url, ...credentials }).me().catch(e => e)
+    expect(error).toMatchObject({ code: 'network' })
+    expect(other).toHaveLength(0)
+  })
+
+  it('reports a server that is not there, and a body that is not json', async () => {
+    const down = await listen((req, res) => res.end())
+    const downUrl = down.url
+    await new Promise(resolve => down.server.close(resolve))
+    await expect(createRocketChatClient({ baseUrl: downUrl, ...credentials }).me()).rejects.toMatchObject({ code: 'network' })
+    const { url } = await listen((req, res) => { res.writeHead(200); res.end('<html>login</html>') })
+    await expect(createRocketChatClient({ baseUrl: url, ...credentials }).me()).rejects.toMatchObject({ code: 'bad-response' })
+  })
+})

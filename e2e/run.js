@@ -82,7 +82,7 @@ async function runSpec(name, visible) {
   const manualClaude = name === 'local-agent-chat-manual'
   const env = { ...process.env, EZSHELL_TEST_HIDDEN_WINDOWS: visible ? '0' : '1' }
   const chatFixture = manualClaude || name === 'app-chat-follow-theme' || name === 'local-agent-chat-timestamps'
-  const entry = name === 'browser-agent' ? 'e2e/support/localAgentApp.js'
+  const entry = name === 'browser-agent' || name === 'rocketchat-send' ? 'e2e/support/localAgentApp.js'
     : name === 'local-agent-chat-antigravity' && process.platform === 'win32'
     ? 'e2e/support/antigravityChatApp.js' : chatFixture ? 'e2e/support/agentChatApp.js'
       : name === 'local-nested-repos' ? 'e2e/support/localNestedReposApp.js' : appEntry

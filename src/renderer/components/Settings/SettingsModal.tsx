@@ -4,7 +4,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Tabs from '@radix-ui/react-tabs'
 import { motion, AnimatePresence } from 'framer-motion'
 import { modalOverlayVariants, modalContentVariants } from '../../lib/animation/variants'
-import { RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLine, RiDatabaseLine, RiTerminalBoxLine, RiPlugLine, RiSmartphoneLine, RiMailLine, RiCodeSSlashLine, RiUserSettingsLine, RiStethoscopeLine, RiGlobalLine } from 'react-icons/ri'
+import { RiChat3Line, RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLine, RiDatabaseLine, RiTerminalBoxLine, RiPlugLine, RiSmartphoneLine, RiMailLine, RiCodeSSlashLine, RiUserSettingsLine, RiStethoscopeLine, RiGlobalLine } from 'react-icons/ri'
 import type { IconType } from 'react-icons'
 import { ThemeSettings } from './ThemeSettings'
 import { ShortcutsPanel } from './ShortcutsPanel'
@@ -24,6 +24,7 @@ import { RemoteAccessSettings } from '../RemoteAccess/RemoteAccessSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { BrowserAgentSettings } from './BrowserAgentSettings'
 import { PortableExplorerSettings } from './PortableExplorerSettings'
+import { RocketChatSettings } from './RocketChatSettings'
 import { hasDiagnostics } from '../../lib/diagnostics'
 import '../../styles/settings.css'
 
@@ -37,6 +38,7 @@ const SETTINGS_CATEGORIES: ReadonlyArray<{ value: string; label: string; Icon: I
   { value: 'backup', label: '백업', Icon: RiDatabaseLine },
   { value: 'mcp', label: 'MCP', Icon: RiPlugLine },
   { value: 'remote', label: '원격 접속', Icon: RiSmartphoneLine },
+  { value: 'rocketchat', label: '로켓챗', Icon: RiChat3Line },
   { value: 'development', label: '개발 도구', Icon: RiCodeSSlashLine },
   { value: 'claude-accounts', label: 'Claude 계정', Icon: RiUserSettingsLine },
   // Bug reports (docs/plan/2026-11-28-diagnostics.md); shown once main offers it
@@ -231,6 +233,9 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                       <RunSummarySettings /><NestedRepositorySettings />
                       {!tomcatDownload && <JdkSettings />}
                     </div>
+                  </Tabs.Content>
+                  <Tabs.Content value="rocketchat" className="settings-tab-content">
+                    <div className="settings-content"><RocketChatSettings /></div>
                   </Tabs.Content>
                   <Tabs.Content value="claude-accounts" className="settings-tab-content">
                     <div className="settings-content"><ClaudeProfilesSettings onOpen={() => onOpenChange(false)} /></div>

@@ -1,0 +1,131 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { registerRocketChatIpc } from './rocketChat.js'
+
+const fixtures = []
+const settingsInput = { enabled: true, baseUrl: 'https://example.com', userId: 'user1', token: 'test-access-token' }
+const frame = {}
+const event = { senderFrame: frame, sender: { mainFrame: frame } }
+const sampleTime = '2026-12-01T09:00:00.000Z'
+
+afterEach(() => {
+  for (const { directory, service } of fixtures.splice(0)) {
+    service.clear()
+    for (const name of ['rocketchat.json', 'rocketchat.json.tmp']) fs.rmSync(path.join(directory, name), { force: true })
+    fs.rmdirSync(directory)
+  }
+  vi.useRealTimers()
+})
+
+function fixture(fetch) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-rocketchat-'))
+  const handlers = new Map()
+  const notify = vi.fn()
+  let locked = false
+  const fetchImpl = vi.fn(fetch ?? (async url => {
+    const endpoint = new URL(url).pathname
+    if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+    if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd', fname: '동료', unread: 3 }] })
+    return Response.json({ messages: [
+      { _id: 'msg1', ts: sampleTime, msg: 'password: sample-secret', u: { username: 'tester' },
+        attachments: [{ title: '상태표', title_link: '/fixture-attachment' }] },
+      { _id: 'msg2', ts: sampleTime, msg: 'joined', t: 'uj' }
+    ] })
+  }))
+  const service = registerRocketChatIpc({
+    ipcMain: { handle: (name, run) => handlers.set(name, run) },
+    userDataPath: directory,
+    loadFromFile: (file, fallback) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback,
+    saveToFile: (file, value) => { fs.writeFileSync(file, JSON.stringify(value)); return true },
+    fromMainWindow: context => context.sender === event.sender,
+    isLocked: () => locked,
+    sealer: { isAvailable: () => true, seal: text => Buffer.from(text).toString('base64'),
+      unseal: text => Buffer.from(text, 'base64').toString() },
+    fetchImpl, notify
+  })
+  fixtures.push({ directory, service })
+  return {
+    fetchImpl,
+    notify, service,
+    ask: (name, input, context = event) => handlers.get('rocketchat-' + name)(context, input),
+    lock() { locked = true; service.clear() },
+    unlock() { locked = false }
+  }
+}
+
+describe('Rocket.Chat IPC', () => {
+  it('starts off and refuses a subframe or locked window before making requests', async () => {
+    const f = fixture()
+    expect(await f.ask('settings-get')).toMatchObject({ enabled: false, hasToken: false })
+    expect((await f.ask('settings-save', settingsInput, { ...event, senderFrame: {} })).success).toBe(false)
+    f.lock()
+    expect((await f.ask('settings-save', settingsInput)).success).toBe(false)
+    expect(f.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('requires the configured account and does not reuse its token for a different server', async () => {
+    const f = fixture()
+    expect(await f.ask('settings-save', settingsInput)).toEqual({ success: true, username: 'tester' })
+    expect(await f.ask('settings-get')).not.toHaveProperty('token')
+    expect((await f.ask('settings-save', { ...settingsInput, baseUrl: 'https://other.example.com', token: '' })).success).toBe(false)
+    expect(f.fetchImpl).toHaveBeenCalledOnce()
+    const rejected = fixture(async () => Response.json({ _id: 'different', username: 'tester' }))
+    expect((await rejected.ask('settings-save', settingsInput)).success).toBe(false)
+    expect(await rejected.ask('settings-get')).toMatchObject({ enabled: false, hasToken: false })
+  })
+
+  it('composes only messages main has read in that room and strips attachment links', async () => {
+    const f = fixture()
+    await f.ask('settings-save', settingsInput)
+    expect((await f.ask('history', { roomId: 'room1' })).success).toBe(false)
+    await f.ask('rooms')
+    expect((await f.ask('history', { roomId: 'unlisted' })).success).toBe(false)
+    expect((await f.ask('history', { roomId: 'room1', before: 'yesterday' })).success).toBe(false)
+    const page = await f.ask('history', { roomId: 'room1' })
+    expect(page).toMatchObject({ success: true, oldestTs: sampleTime, messages: [{ attachments: [{ title: '상태표', kind: 'file' }] }, {}] })
+    expect(page.messages[0].attachments[0]).not.toHaveProperty('link')
+    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['msg2'] })).success).toBe(false)
+    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['made-up'] })).success).toBe(false)
+    const result = await f.ask('compose', { roomId: 'room1', messageIds: ['msg1', 'msg1'] })
+    expect(result).toMatchObject({ success: true, included: ['msg1'], dropped: 0 })
+    expect(result.text).toContain('password: ***')
+    expect(result.text).not.toContain('sample-secret')
+    f.lock()
+    f.unlock()
+    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['msg1'] })).success).toBe(false)
+  })
+
+  it('polls at one minute, backs off, and stops on a 401 or lock', async () => {
+    vi.useFakeTimers()
+    const answers = [200, 500, 200, 401]
+    const f = fixture(async url => {
+      if (new URL(url).pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      const status = answers.shift() ?? 200
+      return Response.json({ update: [{ rid: 'room1', t: 'c', unread: 2 }] }, { status })
+    })
+    await f.ask('settings-save', settingsInput)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-unread', expect.objectContaining({ unread: 2 }))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(119_999)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-unread', { enabled: true, rooms: [], unread: 0, needsToken: true })
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(5)
+    expect((await f.ask('rooms')).success).toBe(false)
+    await f.ask('settings-save', settingsInput)
+    f.lock()
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(6)
+    f.unlock()
+    f.service.resume()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(7)
+  })
+})

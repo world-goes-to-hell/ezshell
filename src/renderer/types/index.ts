@@ -1057,6 +1057,46 @@ export interface WorkspaceContentSearchResult {
   truncated: boolean
 }
 
+export interface RocketChatSettings {
+  enabled: boolean
+  baseUrl: string
+  userId: string
+  hasToken: boolean
+  preface: string
+}
+
+export type RocketChatSettingsInput = Omit<RocketChatSettings, 'hasToken' | 'preface'> & { token?: string; preface?: string | null }
+
+export interface RocketChatRoom {
+  id: string
+  type: 'c' | 'p' | 'd'
+  name: string
+  displayName: string
+  unread: number
+  mentions: number
+  alert: boolean
+  updatedAt: string
+}
+
+export interface RocketChatMessage {
+  id: string
+  ts: string
+  user: string
+  name: string
+  text: string
+  system: string | null
+  threadId: string | null
+  attachments: { title: string; kind: 'file' | 'image' }[]
+}
+
+export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
+export interface RocketChatUnread {
+  rooms: RocketChatRoom[]
+  unread: number
+  enabled: boolean
+  needsToken?: boolean
+}
+
 export interface WorkspaceGitCommit {
   hash: string
   shortHash: string
@@ -1668,6 +1708,13 @@ declare global {
       agentMessageStorageRemove?: (filter: AgentMessageStorageFilter) => Promise<(AgentMessageStorageState & { removed: number }) | null>
       /** `folder`: the picker's project of that agent, remembered as the last place sent to */
       agentMessageSendCopiedText: (to: string, text: string, folder?: string) => Promise<{ success: true } | { success: false; error: string }>
+      rocketChatSettingsGet: () => Promise<RocketChatSettings | { success: false; error: string }>
+      rocketChatSettingsSave: (settings: RocketChatSettingsInput) => Promise<RocketChatResult<{ username: string }>>
+      rocketChatSettingsClear: () => Promise<RocketChatResult>
+      rocketChatRooms: () => Promise<RocketChatResult<{ rooms: RocketChatRoom[] }>>
+      rocketChatHistory: (input: { roomId: string; before?: string }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; oldestTs: string | null }>>
+      rocketChatCompose: (input: { roomId: string; messageIds: string[] }) => Promise<RocketChatResult<{ text: string; included: string[]; dropped: number }>>
+      onRocketChatUnread: (callback: (state: RocketChatUnread) => void) => () => void
       /** The active agents grouped by project as the capture's 바로작업 picker does, with its favorites and last place */
       agentSendTargets?: () => Promise<AgentSendTargets | { success: false; error: string }>
       agentSendTargetFavorite?: (folder: string, on: boolean) => Promise<{ success: boolean }>

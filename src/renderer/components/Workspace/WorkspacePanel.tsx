@@ -1,8 +1,9 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
-import { RiChatHistoryLine, RiCloseLine, RiFileEditLine, RiFolder3Line, RiGitBranchLine, RiPlayCircleLine } from 'react-icons/ri'
+import { RiChat3Line, RiChatHistoryLine, RiCloseLine, RiFileEditLine, RiFolder3Line, RiGitBranchLine, RiPlayCircleLine } from 'react-icons/ri'
 import { useWorkspacePanelStore } from '../../stores/workspacePanelStore'
 import { WORKSPACE_DEFAULT_WIDTH, clampWorkspaceWidth, type WorkspaceSection } from '../../lib/workspacePanel'
 import { AgentHistoryPanel } from '../AgentHistory/AgentHistoryPanel'
+import { RocketChatWorkspace, useRocketChatUnread } from '../RocketChat/RocketChatWorkspace'
 import { useWorkspaceDirectory } from '../../hooks/useWorkspaceDirectory'
 import { WorkspaceFiles, WorkspaceGit, WorkspaceNote } from './WorkspaceBrowser'
 import { WorkspaceChanges } from './WorkspaceChanges'
@@ -16,7 +17,8 @@ const SECTIONS: ReadonlyArray<{ id: WorkspaceSection; label: string; Icon: typeo
   { id: 'files', label: '파일', Icon: RiFolder3Line },
   { id: 'changes', label: '변경', Icon: RiFileEditLine },
   { id: 'git', label: 'Git 기록', Icon: RiGitBranchLine },
-  { id: 'run', label: '실행', Icon: RiPlayCircleLine }
+  { id: 'run', label: '실행', Icon: RiPlayCircleLine },
+  { id: 'rocketchat', label: '로켓챗', Icon: RiChat3Line }
 ]
 const KEY_STEP = 24
 const REVEAL_WAIT_MS = 3000
@@ -29,10 +31,12 @@ const PREFETCH_DELAY_MS = 250
 export function WorkspacePanel() {
   const isOpen = useWorkspacePanelStore(state => state.isOpen)
   const width = useWorkspacePanelStore(state => state.width)
-  const section = useWorkspacePanelStore(state => state.section)
+  const selectedSection = useWorkspacePanelStore(state => state.section)
   const close = useWorkspacePanelStore(state => state.close)
   const setWidth = useWorkspacePanelStore(state => state.setWidth)
   const setSection = useWorkspacePanelStore(state => state.setSection)
+  const rocketChat = useRocketChatUnread()
+  const section = selectedSection === 'rocketchat' && !rocketChat.enabled ? 'history' : selectedSection
   // Read on every tab (also the history): the other tabs then open on a folder already known
   const { folder, shellId, isLoading, settled } = useWorkspaceDirectory(isOpen)
   // What the Git tabs show first is read ahead, a moment after the folder is known (not competing with
@@ -118,22 +122,28 @@ export function WorkspacePanel() {
       />
       <header className="workspace-header">
         <div className="workspace-sections" role="tablist" aria-label="작업 공간 구역">
-          {SECTIONS.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              id={`workspace-tab-${id}`}
-              aria-label={label}
-              title={label}
-              aria-selected={section === id}
-              aria-controls="workspace-content"
-              className={`workspace-section${section === id ? ' is-active' : ''}`}
-              onClick={() => setSection(id)}
-            >
-              <Icon size={17} aria-hidden="true" />
-            </button>
-          ))}
+          {SECTIONS.map(({ id, label, Icon }) => {
+            if (id === 'rocketchat' && !rocketChat.enabled) return null
+            const unread = id === 'rocketchat' ? rocketChat.unread : 0
+            const description = unread > 0 ? `${label} · 안 읽음 ${unread}` : label
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`workspace-tab-${id}`}
+                aria-label={description}
+                title={description}
+                aria-selected={section === id}
+                aria-controls="workspace-content"
+                className={`workspace-section${section === id ? ' is-active' : ''}`}
+                onClick={() => setSection(id)}
+              >
+                <Icon size={17} aria-hidden="true" />
+                {unread > 0 && <span className="rocketchat-count rocketchat-tab-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
+              </button>
+            )
+          })}
         </div>
         <button type="button" className="workspace-close" onClick={close} aria-label="작업 공간 닫기" title="닫기">
           <RiCloseLine size={16} />
@@ -142,6 +152,7 @@ export function WorkspacePanel() {
       <div className="workspace-content" id="workspace-content" role="tabpanel" aria-labelledby={`workspace-tab-${section}`}>
         {section === 'history' ? <AgentHistoryPanel />
           : section === 'run' ? <WorkspaceRuns folder={folder} />
+          : section === 'rocketchat' ? <RocketChatWorkspace snapshot={rocketChat} />
           : folder ? (section === 'files' ? <WorkspaceFiles key={folder} folder={folder} onRevealed={finishReveal}
               reveal={reveal && revealRelative !== null ? { relative: revealRelative, seq: reveal.seq } : null} />
             : section === 'changes' ? <WorkspaceChanges folder={folder} /> : <WorkspaceGit folder={folder} />)

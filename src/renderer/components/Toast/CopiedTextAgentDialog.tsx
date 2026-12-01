@@ -8,7 +8,7 @@ import { AgentTargetPicker } from './AgentTargetPicker'
 
 const MAX_MESSAGE_LENGTH = 8000
 
-export function CopiedTextAgentDialog({ copiedText, onClose }: { copiedText: string; onClose: () => void }) {
+export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 내용 보내기' }: { copiedText: string; onClose: () => void; title?: string }) {
   const allAgents = useAgentMessagesStore(state => state.snapshot.agents)
   const agents = allAgents.filter(agent => agent.active && (agent.mcpConnected || agent.status === 'sleeping'))
   const [agentId, setAgentId] = useState('')
@@ -48,7 +48,7 @@ export function CopiedTextAgentDialog({ copiedText, onClose }: { copiedText: str
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content className="modal-content copied-text-agent-dialog" aria-describedby={undefined}>
-          <Dialog.Title className="modal-title"><RiSendPlaneLine aria-hidden />복사한 내용 보내기</Dialog.Title>
+          <Dialog.Title className="modal-title"><RiSendPlaneLine aria-hidden />{title}</Dialog.Title>
           <form onSubmit={send}>
             <div className="form-group">
               <span className="form-label">받을 에이전트</span>

@@ -1,0 +1,119 @@
+.rocketchat-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.rocketchat-fields > .checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 10px;
+}
+
+.rocketchat-fields textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.rocketchat-settings [role="alert"], .rocketchat-error { color: var(--error-text); }
+.rocketchat-rooms, .rocketchat-messages { margin: 0; padding: 0; list-style: none; }
+.rocketchat-rooms { min-height: 0; overflow-y: auto; }
+.rocketchat-room {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 8px 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.rocketchat-room:is(:hover, :focus-visible) { background: var(--bg-modifier-hover); }
+.rocketchat-room-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rocketchat-mentions {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-alpha);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.rocketchat-count {
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-alpha);
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+#workspace-tab-rocketchat { position: relative; }
+.rocketchat-tab-count {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 0;
+  padding-inline: 3px;
+  background: var(--bg-tertiary);
+  font-size: 9px;
+}
+
+.modal-content.rocketchat-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(640px, calc(100vw - 32px));
+  max-width: none;
+  max-height: min(80vh, 760px);
+}
+
+.rocketchat-messages {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+}
+
+.rocketchat-picker-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.rocketchat-messages > li {
+  padding: 8px 10px;
+  border-block-end: 1px solid var(--border);
+}
+.rocketchat-messages > li:last-child { border-block-end: 0; }
+.rocketchat-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.rocketchat-message-content { display: grid; gap: 4px; min-width: 0; }
+.rocketchat-message-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rocketchat-message-meta > time, .rocketchat-attachment { color: var(--text-secondary); font-size: 11px; }
+.rocketchat-message-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.rocketchat-select-person { margin: 5px 0 0 24px; padding: 2px 6px; font-size: 11px; }
+.rocketchat-note { margin: 0; padding: 5px 8px; color: var(--text-secondary); font-size: 12px; }
+.rocketchat-selection-count { margin-inline-end: auto; align-self: center; color: var(--text-secondary); }

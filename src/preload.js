@@ -336,6 +336,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentMessageStorageCount: (filter) => ipcRenderer.invoke('agent-message-storage-count', filter),
   agentMessageStorageRemove: (filter) => ipcRenderer.invoke('agent-message-storage-remove', filter),
   agentMessageSendCopiedText: (to, text, folder) => ipcRenderer.invoke('agent-message-send-copied-text', to, text, folder),
+  rocketChatSettingsGet: () => ipcRenderer.invoke('rocketchat-settings-get'),
+  rocketChatSettingsSave: (settings) => ipcRenderer.invoke('rocketchat-settings-save', settings),
+  rocketChatSettingsClear: () => ipcRenderer.invoke('rocketchat-settings-clear'),
+  rocketChatRooms: () => ipcRenderer.invoke('rocketchat-rooms'),
+  rocketChatHistory: (input) => ipcRenderer.invoke('rocketchat-history', input),
+  rocketChatCompose: (input) => ipcRenderer.invoke('rocketchat-compose', input),
+  onRocketChatUnread: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('rocketchat-unread', listener);
+    return () => ipcRenderer.removeListener('rocketchat-unread', listener);
+  },
   agentSendTargets: () => ipcRenderer.invoke('agent-send-targets'),
   agentSendTargetFavorite: (folder, on) => ipcRenderer.invoke('agent-send-target-favorite', folder, on),
   agentMessageSetRole: (id, role) => ipcRenderer.invoke('agent-message-set-role', id, role),
