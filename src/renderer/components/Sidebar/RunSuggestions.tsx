@@ -71,7 +71,7 @@ export function RunSuggestionsDialog({ folder, presetId, presetName, proposals, 
         toast.error('제안을 적용하지 못했습니다', result.error)
         return
       }
-      toast.success(APPLIED_NOTE)
+      toast.success(item.apply === 'tomcatBundledDtd' ? 'DTD 적용을 저장했습니다. 실행 카드에서 재기동을 눌러 주세요.' : APPLIED_NOTE)
       await reloadProjectPresets(folder)
       onClose()
     } catch {
@@ -79,6 +79,13 @@ export function RunSuggestionsDialog({ folder, presetId, presetName, proposals, 
     } finally {
       setBusy(false)
     }
+  }
+
+  const openSource = async (suggestionId: string, kind: 'bean' | 'config') => {
+    try {
+      const result = await window.electronAPI.runPresetOpenDiagnosticSource?.(folder, presetId, suggestionId, kind)
+      if (!result?.ok) toast.error('설정 XML을 열지 못했습니다', result?.error)
+    } catch { toast.error('설정 XML을 열지 못했습니다') }
   }
 
   return (
@@ -96,7 +103,7 @@ export function RunSuggestionsDialog({ folder, presetId, presetName, proposals, 
             <ul className="run-suggestions">
               {items.map(item => {
                 const proposal = proposalFor(item.id)
-                return <SuggestionItem key={proposal?.id ?? item.id} item={item} busy={busy} onApply={apply} proposal={proposal} onDismiss={dismiss} />
+                return <SuggestionItem key={proposal?.id ?? item.id} item={item} onOpenSource={kind => void openSource(item.id, kind)} busy={busy} onApply={apply} proposal={proposal} onDismiss={dismiss} />
               })}
             </ul>
           )}
@@ -148,8 +155,41 @@ function SystemJarGuide({ jar }: { jar: NonNullable<RunSuggestion['systemJar']> 
   )
 }
 
-function SuggestionItem({ item, busy, onApply, proposal, onDismiss }: {
+function XmlDtdGuide({ dtd, onOpenSource, onApply, busy }: {
+  dtd: NonNullable<RunSuggestion['xmlDtd']>; onOpenSource: (kind: 'bean' | 'config') => void; onApply?: () => void; busy: boolean
+}) {
+  const source = dtd.source
+  const beanSource = dtd.beanSource
+  return <div className="run-suggestion-apply">
+    <div className="run-suggestion-jar-text">
+      <small>읽지 못한 DTD</small>
+      <code>{dtd.path}</code>
+    </div>
+    {(source || dtd.resource) && <div className="run-suggestion-jar-text">
+      <small>설정 XML</small>
+      <code>{source || dtd.resource}</code>
+    </div>}
+    {(beanSource || dtd.beanResource) && <div className="run-suggestion-jar-text">
+      <small>iBATIS 빈 설정</small>
+      <code>{beanSource || dtd.beanResource}</code>
+    </div>}
+    {dtd.bundledJar ? <div className="run-suggestion-jar-text">
+      <small>{dtd.applied ? '사용하도록 설정한 JAR' : 'DTD가 들어 있는 JAR'}</small>
+      <code>{dtd.bundledJar}</code>
+      <small>이 실행 구성의 Tomcat 실행용 XML에 적용합니다.</small>
+    </div> : dtd.ibatisMismatch && <p className="run-suggestion-message">iBATIS 빈이 MyBatis 3 설정의 DTD를 파일로 찾고 있습니다. MyBatis JAR에 같은 이름의 DTD가 들어 있으면 그 파일을 사용하세요.</p>}
+    <div className="run-suggestion-jar-actions">
+      {onApply && <button type="button" className="btn-primary modal-btn" disabled={busy} onClick={onApply}>기존 JAR의 DTD 사용</button>}
+      {beanSource && <button type="button" className={`${onApply ? 'btn-secondary' : 'btn-primary'} modal-btn`} onClick={() => onOpenSource('bean')}>iBATIS 빈 설정 열기</button>}
+      {source && <button type="button" className={`${onApply || beanSource ? 'btn-secondary' : 'btn-primary'} modal-btn`} onClick={() => onOpenSource('config')}>설정 XML 열기</button>}
+      <button type="button" className="btn-secondary modal-btn" onClick={() => void copyToClipboard(dtd.path)}>DTD 경로 복사</button>
+    </div>
+  </div>
+}
+
+function SuggestionItem({ item, busy, onApply, onOpenSource, proposal, onDismiss }: {
   item: RunSuggestion; busy: boolean; onApply: (item: RunSuggestion, url?: string, jarId?: string) => void
+  onOpenSource: (kind: 'bean' | 'config') => void
   proposal?: RunProposal; onDismiss: (proposal: RunProposal) => void
 }) {
   // An agent's proposal fills the address or picks the jar; nothing else
@@ -164,6 +204,8 @@ function SuggestionItem({ item, busy, onApply, proposal, onDismiss }: {
       <strong className="run-suggestion-title">{suggestionTitle(item)}</strong>
       <p className="run-suggestion-message">{item.message}</p>
       {item.systemJar && <SystemJarGuide jar={item.systemJar} />}
+      {item.xmlDtd && <XmlDtdGuide dtd={item.xmlDtd} onOpenSource={onOpenSource} busy={busy}
+        onApply={item.apply === 'tomcatBundledDtd' ? () => onApply(item) : undefined} />}
       {proposal && <ProposalBox proposal={proposal} busy={busy} onDismiss={onDismiss} />}
       {item.apply === 'mavenMirror' && (
         <div className="run-suggestion-apply">

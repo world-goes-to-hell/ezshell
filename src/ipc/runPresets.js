@@ -1,8 +1,9 @@
 const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
+const { stat } = require('node:fs/promises')
 const { inspectLocalProject } = require('./localProjects.js')
 const { inspectDevelopmentTasks, prepareDevelopmentTask } = require('./localDevelopmentTasks.js')
-const { sameOrInside } = require('../localFiles/roots.js')
+const { sameOrInside, resolveInsideRoot } = require('../localFiles/roots.js')
 const { createDevelopmentErrors, MAX_LOG_LINES } = require('./developmentErrors.js')
 const { describeRunFailure } = require('./runDiagnosis.js')
 const { redactRunSecrets, redactRunOutput } = require('./runSecrets.js')
@@ -15,7 +16,7 @@ const { allowedJar, searchMavenJarFiles } = require('../runtimes/jarSearch.js')
 const { tomcatInvocation, findJarCandidates, jarSuggestion, mcpJarSuggestion, selectedJarReferences, STALE_JAR } = require('./runJarSuggestions.js')
 const { MAX_PROPOSALS, STALE_PROPOSAL, prepareProposal, proposalStillCurrent, approvedProposalStatus, pendingProposals, agentProposals } = require('./runProposals.js')
 const { prepareHotReload, prepareTomcatReload, javaRunWithOptions, startHotReload, reloadLog, RESULTS: RELOAD_RESULTS } = require('./hotReload.js')
-const { planTomcat, stageTomcat, webDirectory, antTargets, webappCandidates, validContextPath, vmOptionTokens, workspaceVmArguments, tomcatJars } = require('./tomcatRun.js')
+const { planTomcat, stageTomcat, webDirectory, antTargets, webappCandidates, validContextPath, vmOptionTokens, workspaceVmArguments, tomcatJars, bundledTomcatDtd } = require('./tomcatRun.js')
 const { createWorkspaceAccess, workspaceServers } = require('./workspaceServers.js')
 const { importTomcatIde } = require('./tomcatIdeImport.js')
 const { javaVersionProbe, javaLogOptions } = require('./developmentEncoding.js')
@@ -115,7 +116,8 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   const orderOf = project => store.startOrder?.(project.key) ?? legacyStartOrder(store.list(project.key))
   const health = createRunHealthMonitor({ now, probe: probeHealth,
     onChange: (run, unresponsive) => update(run, { unresponsive }) })
-  const failedRun = run => run?.state.status === 'crashed' ||
+  const startupFailed = run => run?.state.failedAt === 'startup' && ACTIVE.has(run.state.status)
+  const failedRun = run => startupFailed(run) || run?.state.status === 'crashed' ||
     (!run?.intentionalExit && Number.isInteger(run?.state.exitCode) && run.state.exitCode !== 0)
 
   function find(project, id) {
@@ -193,7 +195,12 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   }
 
   function updateLogs(run) {
-    const { address, readyAt, errors } = run.logs.state()
+    const { address, readyAt, errors, startupFailed } = run.logs.state()
+    if (startupFailed) {
+      const failureReason = describeRunFailure({ groups: run.logs.groups(), lines: run.logs.lines(), maven: false, tomcatStartup: true })
+      update(run, { failedAt: 'startup', failureReason, address: undefined, readyAt: undefined, errors })
+      return
+    }
     update(run, { address: readyAt === undefined ? undefined : run.expectedUrl ?? address, readyAt, errors,
       ...(readyAt !== undefined && run.state.status === 'starting' ? { status: 'running' } : {}) })
   }
@@ -270,20 +277,23 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       closeReload(run)
       byShell.delete(shellId)
       if (event.wasRunning && !run.deleting) record(run, USER, 'stop')
-      update(run, { shellId: undefined, ...(ACTIVE.has(run.state.status) && { status: 'stopped' }) })
+      update(run, { shellId: undefined, ...(ACTIVE.has(run.state.status) && { status: 'stopped', failedAt: undefined, failureReason: undefined }) })
     } else if (type === 'exit' && ACTIVE.has(run.state.status)) {
       closeReload(run)
       run.logs.finish(event.phase !== 'prepare' && event.phase !== 'launch')
       run.intentionalExit = Boolean(event.action)
       const crashed = !event.action && (event.failed || (typeof event.exitCode === 'number' && event.exitCode !== 0))
       const buildFailed = crashed && event.phase === 'prepare'
+      const { startupFailed } = run.logs.state()
       const failureReason = crashed
-        ? describeRunFailure({ lines: run.logs.lines(), exitCode: event.exitCode, maven: Boolean(run.diagnosis?.invocation) })
+        ? describeRunFailure({ groups: startupFailed ? run.logs.groups() : [], lines: run.logs.lines(), exitCode: event.exitCode,
+          maven: Boolean(run.diagnosis?.invocation), tomcatStartup: startupFailed })
         : undefined
       if (buildFailed) run.logs.addError('ERROR 빌드 실패', run.logs.groups().at(-1)?.lines)
-      const logState = run.logs.state()
-      update(run, { ...logState, address: logState.readyAt !== undefined ? run.expectedUrl ?? logState.address : undefined,
-        status: crashed ? 'crashed' : 'stopped', exitCode: event.exitCode, failureReason, ...(buildFailed && { failedAt: 'prepare' }) })
+      const { readyAt, address, errors } = run.logs.state()
+      update(run, { readyAt, errors, address: readyAt !== undefined ? run.expectedUrl ?? address : undefined,
+        status: crashed ? 'crashed' : 'stopped', exitCode: event.exitCode, failureReason,
+        failedAt: buildFailed ? 'prepare' : crashed && startupFailed ? 'startup' : undefined })
       const preset = store.list(run.project.key).find(item => item.id === run.id)
       if (preset) expireProposals(run, preset)
       if (crashed && preset?.notify && !isLocked()) notifyCrash(path.basename(run.project.root) || '로컬 프로젝트', preset.name)
@@ -314,20 +324,25 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     byShell.set(shellId, run)
     run.orderLogMatched = false
     run.intentionalExit = false
-    const logs = createDevelopmentErrors(now, { tomcat: task.tomcat === true, onOutputLine: line => {
-      if (run.orderLog && line.includes(run.orderLog)) run.orderLogMatched = true
-    } })
+    // The startup line may be older than the retained buffer. Keep the original readiness time.
+    const logs = createDevelopmentErrors(now, {
+      tomcat: task.tomcat === true,
+      startupFailed: task.tomcat === true && handed.startupFailed,
+      readyAt: handed.readyAt,
+      onOutputLine: line => { if (run.orderLog && line.includes(run.orderLog)) run.orderLogMatched = true }
+    })
     logs.feed(typeof buffer === 'string' ? buffer : '', true)
-    // The start line may be older than the kept output: the old app's ready time stays
     run.logs = handed.readyAt === undefined ? logs
-      : { ...logs, state: () => { const state = logs.state(); return { ...state, readyAt: handed.readyAt, address: state.address ?? handed.address } } }
+      : { ...logs, state: () => { const state = logs.state(); return { ...state, address: state.address ?? handed.address } } }
     run.diagnosis = diagnosisContext(preset, undefined)
     run.jarDiagnosis = { invocation: tomcatInvocation(preset), major: undefined }
     run.jarOffered = undefined
     run.proposals = []
     const state = run.logs.state()
     update(run, { status: state.readyAt !== undefined ? 'running' : 'starting', startedAt: handed.startedAt ?? now(), shellId,
-      exitCode: null, failedAt: undefined, address: state.readyAt !== undefined ? handed.expectedUrl ?? state.address : undefined,
+      exitCode: null, failedAt: state.startupFailed ? 'startup' : undefined,
+      failureReason: state.startupFailed ? describeRunFailure({ groups: logs.groups(), lines: logs.lines(), maven: false, tomcatStartup: true }) : undefined,
+      address: state.readyAt !== undefined ? handed.expectedUrl ?? state.address : undefined,
       readyAt: state.readyAt, reload: undefined, proposals: undefined, errors: state.errors })
   }
 
@@ -549,6 +564,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
         const next = until === 'reload' ? run.reloadResults.findLast(entry => entry.sequence > after) : null
         if (isLocked()) finish('cancelled')
         else if (next) finish(next.reload.status, next.reload)
+        else if (startupFailed(run)) finish('startup-failed')
         else if (until === 'ready' && run.state.status === 'running') finish('ready')
         else if (!ACTIVE.has(run.state.status)) finish(run.state.status)
       }
@@ -697,9 +713,10 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     try {
       const fail = await runStartStages(batch, {
         signal: batch.signal, now, check: () => ensureAllowed(mayStart),
-        start: id => act(project, id, 'start', { by, allowed: mayStart, approve, verifyActor }),
+        start: id => act(project, id, startupFailed(getRun(project, id)) ? 'restart' : 'start', { by, allowed: mayStart, approve, verifyActor }),
         active: id => ACTIVE.has(getRun(project, id)?.state.status),
         failed: id => failedRun(getRun(project, id)),
+        startupFailed: id => startupFailed(getRun(project, id)),
         meets(id, gate) {
           const run = getRun(project, id)
           return gate.kind === 'ready' ? run.state.status === 'running' : run.orderLogMatched
@@ -731,7 +748,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       let preset = find(project, id)
       const run = runFor(project, id)
       if (by !== USER) guardAgent(preset, run, 'start')
-      if (!ACTIVE.has(run.state.status) && (!batch.startedIds.has(id) || failedRun(run))) {
+      if (startupFailed(run) || (!ACTIVE.has(run.state.status) && (!batch.startedIds.has(id) || failedRun(run)))) {
         preset = confirmCommand(project, preset, by, approve)
         await freshTask(project, preset, by, approve, allowed)
         if (verifyActor) await verifyActor()
@@ -809,7 +826,10 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     const order = orderOf(project)
     const target = order.stages.findIndex(stage => stage.ids.includes(id))
     const previous = order.stages.slice(0, Math.max(0, target)).flatMap(stage => stage.ids)
-    const missing = previous.filter(id => !ACTIVE.has(getRun(project, id)?.state.status))
+    const missing = previous.filter(id => {
+      const run = getRun(project, id)
+      return !ACTIVE.has(run?.state.status) || startupFailed(run)
+    })
     if (order.askDependencies && missing.length && choice === undefined) {
       return { needsDependencies: missing.map(id => find(project, id).name) }
     }
@@ -952,6 +972,10 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     const current = store.list(project.key)
     const previous = input?.id === undefined ? null : find(project, id)
     if (next.extraLibs?.some(reference => !previous?.extraLibs?.includes(reference))) throw new Error(STALE_JAR)
+    if (next.bundledDtd) {
+      if (JSON.stringify(next.bundledDtd) !== JSON.stringify(previous?.bundledDtd)) throw new Error('실행 진단에서 DTD 적용을 선택해 주세요.')
+      if (next.webapp !== previous.webapp || next.tomcat !== previous.tomcat || next.prepare?.tool === 'eclipse') delete next.bundledDtd
+    }
     if (current.some(item => item.name === next.name && item.id !== id)) throw new Error('같은 이름의 실행 구성이 있습니다.')
     Object.assign(next, mavenFields({ ...next, mavenMirrors: previous?.mavenMirrors, mavenUserSettings: previous?.mavenUserSettings }))
     const approval = presetApproval(next)
@@ -981,6 +1005,30 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     return search.result
   }
 
+  async function diagnosticXml(project, preset, resource) {
+    if (!resource || resource.split('/').some(part => part === '.' || part === '..')) return undefined
+    const relative = path.posix.join(preset.relative, 'src/main/resources', resource.replace(/^\/+/, ''))
+    try {
+      const source = await resolveInsideRoot(project.worktree, relative)
+      if ((await stat(source.path)).isFile()) return source
+    } catch { /* nonstandard source layouts still show the classpath resource */ }
+  }
+
+  async function openDiagnosticSource(project, id, suggestionId, kind, allowed, openFile) {
+    if (!['bean', 'config'].includes(kind)) throw new Error('열 설정 XML을 선택해 주세요.')
+    const preset = find(project, id)
+    const run = getRun(project, id)
+    const logs = run?.logs
+    const dtd = presetSuggestions(preset, run).find(item => item.id === suggestionId)?.xmlDtd
+    const source = await diagnosticXml(project, preset, kind === 'bean' ? dtd?.beanResource : dtd?.resource)
+    ensureAllowed(allowed)
+    if (!source || getRun(project, id) !== run || run?.logs !== logs || find(project, id) !== preset) {
+      throw new Error('설정 XML을 찾을 수 없습니다. 실행 진단을 다시 열어 주세요.')
+    }
+    openFile(source)
+    return { ok: true }
+  }
+
   async function diagnosis(project, id, allowed) {
     const preset = find(project, id)
     const run = getRun(project, id)
@@ -993,13 +1041,26 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     ])
     ensureAllowed(allowed)
     if (getRun(project, id) !== run || run?.jarDiagnosis !== currentDiagnosis || run?.diagnosis !== mavenDiagnosis || find(project, id) !== preset) throw new Error(MOVED)
-    if (run) run.jarOffered = candidates
     const suggestions = presetSuggestions(preset, run)
-    expireProposals(run, preset, suggestions)
-    return { ok: true, suggestions: redactRunOutput(suggestions.map(item => {
+    const sourceOf = async resource => (await diagnosticXml(project, preset, resource))?.relative.replace(/\\/g, '/')
+    const shown = await Promise.all(suggestions.map(async item => {
+      if (item.xmlDtd) {
+        // Only offer a source under this worktree. Never open the external DTD path printed by a log.
+        const [source, beanSource, bundled] = await Promise.all([sourceOf(item.xmlDtd.resource), sourceOf(item.xmlDtd.beanResource),
+          bundledTomcatDtd(project.worktree, preset, item.xmlDtd, currentDiagnosis?.major).catch(() => null)])
+        const applied = bundled && JSON.stringify(preset.bundledDtd) === JSON.stringify(bundled.setting)
+        return { ...item, ...(bundled && !applied && { apply: 'tomcatBundledDtd' }), xmlDtd: {
+          ...item.xmlDtd, ...(source && { source }), ...(beanSource && { beanSource }),
+          ...(bundled && { bundledJar: bundled.jar, ...(applied && { applied: true }) }) } }
+      }
       const cachedPaths = cachedJars.get(item.systemJar?.filename)
       return cachedPaths ? { ...item, systemJar: { ...item.systemJar, cachedPaths } } : jarSuggestion(item, candidates, preset, run)
-    })) }
+    }))
+    ensureAllowed(allowed)
+    if (getRun(project, id) !== run || run?.jarDiagnosis !== currentDiagnosis || run?.diagnosis !== mavenDiagnosis || find(project, id) !== preset) throw new Error(MOVED)
+    if (run) run.jarOffered = candidates
+    expireProposals(run, preset, suggestions)
+    return { ok: true, suggestions: redactRunOutput(shown) }
   }
 
   async function refreshMavenDiagnosis(preset, diagnosis) {
@@ -1032,12 +1093,21 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     } else {
       const context = run?.diagnosis
       const selected = presetSuggestions(preset, run).find(item => item.id === request?.id)
-      if (selected?.apply === 'mavenPinned' || selected?.apply === 'mavenRunner') {
-        await refreshMavenDiagnosis(preset, context)
+      if (selected?.xmlDtd?.ibatisMismatch) {
+        const logs = run.logs
+        const bundled = await bundledTomcatDtd(project.worktree, preset, selected.xmlDtd, run.jarDiagnosis?.major)
         ensureAllowed(allowed)
-        if (getRun(project, id) !== run || run.diagnosis !== context || run.busy || find(project, id) !== preset) throw new Error(MOVED)
+        if (getRun(project, id) !== run || run.logs !== logs || run.busy || find(project, id) !== preset) throw new Error(MOVED)
+        if (!bundled) throw new Error('배포본에서 이 XML과 MyBatis DTD를 확인할 수 없습니다. 실행 진단을 다시 열어 주세요.')
+        fields = { bundledDtd: bundled.setting }
+      } else {
+        if (selected?.apply === 'mavenPinned' || selected?.apply === 'mavenRunner') {
+          await refreshMavenDiagnosis(preset, context)
+          ensureAllowed(allowed)
+          if (getRun(project, id) !== run || run.diagnosis !== context || run.busy || find(project, id) !== preset) throw new Error(MOVED)
+        }
+        fields = suggestedMavenFields(preset, run, request)
       }
-      fields = suggestedMavenFields(preset, run, request)
     }
     const { confirmedHash: _confirmedHash, ...next } = { ...preset, ...fields }
     store.write(project.root, store.list(project.key).map(item => item.id === id ? next : item))
@@ -1198,6 +1268,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     },
     errors(project, id) { return { groups: redactRunOutput(getRun(project, find(project, id).id)?.logs.groups() ?? []) } },
     diagnosis,
+    openDiagnosticSource,
     async changeFromShell(shellId, taskId, action, allowed) {
       const run = byShell.get(shellId)
       if (!run) return getShells().changeDevelopmentTask(shellId, taskId, action, allowed)
@@ -1224,7 +1295,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   }
 }
 
-function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, chooseWorkspaceFolder = async () => null, chooseContextFile = async () => null, chooseProjectFolder = async () => null, chooseIdeFile = async () => null }) {
+function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, openDiagnosticFile, chooseWorkspaceFolder = async () => null, chooseContextFile = async () => null, chooseProjectFolder = async () => null, chooseIdeFile = async () => null }) {
   // Accept only the command shown to this frame. Keep earlier install approvals for this batch retry.
   const confirms = new Map()
   // A preview is a snapshot, including the note. Only its originating frame can send it once.
@@ -1310,6 +1381,8 @@ function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, c
   handle('run-preset-bundle-delete', (project, allowed, _frame, id) => controller.removeBundle(project, id, allowed))
   handle('run-preset-errors', (project, _allowed, _frame, id) => controller.errors(project, id))
   handle('run-preset-diagnosis', (project, allowed, _frame, id) => controller.diagnosis(project, id, allowed))
+  handle('run-preset-open-diagnostic-source', (project, allowed, _frame, id, suggestionId, kind) =>
+    controller.openDiagnosticSource(project, id, suggestionId, kind, allowed, openDiagnosticFile))
   handle('run-preset-apply-suggestion', (project, allowed, _frame, id, request) => controller.applySuggestion(project, id, request, allowed))
   handle('run-preset-maven-pin-status', (project, _allowed, _frame, id) => controller.mavenPinStatus(project, id))
   for (const action of ['export', 'delete']) handle(`run-preset-${action}-maven-pin`, (project, allowed, frame, id, config) =>

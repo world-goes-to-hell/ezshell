@@ -241,6 +241,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   runPresetBundleDelete: (folder, id) => ipcRenderer.invoke('run-preset-bundle-delete', folder, id),
   runPresetErrors: (folder, id) => ipcRenderer.invoke('run-preset-errors', folder, id),
   runPresetDiagnosis: (folder, id) => ipcRenderer.invoke('run-preset-diagnosis', folder, id),
+  runPresetOpenDiagnosticSource: (folder, id, suggestionId, kind) => ipcRenderer.invoke('run-preset-open-diagnostic-source', folder, id, suggestionId, kind),
   runPresetMavenPinStatus: (folder, id) => ipcRenderer.invoke('run-preset-maven-pin-status', folder, id),
   runPresetExportMavenPin: (folder, id, options) => ipcRenderer.invoke('run-preset-export-maven-pin', folder, id, options),
   runPresetDeleteMavenPin: (folder, id, options) => ipcRenderer.invoke('run-preset-delete-maven-pin', folder, id, options),
@@ -261,6 +262,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   workspaceDirectoryList: (folder, relative = '') => ipcRenderer.invoke('workspace-directory-list', { root: folder, path: relative }),
   workspaceDirectoryPrepare: (root, refresh, includeAll) => ipcRenderer.invoke('workspace-directory-prepare', { root, refresh, includeAll }),
   workspaceDirectorySearch: (root, query, includeAll, regex) => ipcRenderer.invoke('workspace-directory-search', { root, query, includeAll, regex: regex === true }),
+  // "이 PC 전체" file name search (src/diskIndex): main window only
+  diskIndexStatus: () => ipcRenderer.invoke('disk-index-status'),
+  diskIndexSearch: (query, folders) => ipcRenderer.invoke('disk-index-search', { query, folders: folders === true }),
+  diskIndexEnable: () => ipcRenderer.invoke('disk-index-enable'),
+  diskIndexDisable: () => ipcRenderer.invoke('disk-index-disable'),
+  diskIndexReveal: (path) => ipcRenderer.invoke('disk-index-reveal', path),
   workspaceGitStatus: (root) => ipcRenderer.invoke('workspace-git-status', root),
   workspaceGitCommitFiles: (root, hash) => ipcRenderer.invoke('workspace-git-commit-files', { root, hash }),
   workspaceGitDiff: (root, file, hash) => ipcRenderer.invoke('workspace-git-diff', { root, file, hash }),
@@ -608,6 +615,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openRemoteFile: (sessionId, sessionName, remotePath, mode) =>
     ipcRenderer.invoke('remote-file-open', { sessionId, sessionName, remotePath, mode }),
   remoteFileLoad: (docId) => ipcRenderer.invoke('remote-file-load', { docId }),
+  remoteFileProjectRoot: (docId) => ipcRenderer.invoke('remote-file-project-root', docId),
+  onRemoteFileProjectLocked: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('remote-file-project-locked', listener);
+    return () => ipcRenderer.removeListener('remote-file-project-locked', listener);
+  },
   remoteFileTail: (docId, generation, cursor) => ipcRenderer.invoke('remote-file-tail', { docId, generation, cursor }),
   remoteFileFindDefinitions: (docId, name) => ipcRenderer.invoke('remote-file-find-definitions', { docId, name }),
   remoteFileOpenDefinition: (docId, key) => ipcRenderer.invoke('remote-file-open-definition', { docId, key }),

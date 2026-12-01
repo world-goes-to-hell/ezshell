@@ -26,6 +26,7 @@ type EditableFile = Extract<RemoteFileLoaded, { kind: 'text'; editable: true }>
 
 export interface RemoteTextEditHandle {
   snapshot: () => RemoteFileDraft | null
+  selectedText: () => string
 }
 
 interface RemoteTextEditViewProps {
@@ -103,12 +104,18 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
   findRef.current = findDefinitions
 
   useImperativeHandle(ref, () => ({
+    selectedText: () => {
+      const view = getEditor()
+      if (!view?.hasFocus) return ''
+      const { from, to } = view.state.selection.main
+      return to - from <= 200 ? view.state.sliceDoc(from, to) : ''
+    },
     snapshot: () => {
       if (isBusy.current || isReloading.current || isSaving || pending || hasConflict) return null
       const snapshot = editorRef.current?.snapshot()
       return snapshot ? { ...snapshot, ending } : null
     }
-  }), [ending, isSaving, pending, hasConflict])
+  }), [ending, isSaving, pending, hasConflict, getEditor])
 
   // The window routes open requests to the document they refer to.
   const revealLine = hint?.line ?? file.revealLine

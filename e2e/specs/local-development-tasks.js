@@ -2,7 +2,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const net = require('node:net')
 const { execFileSync } = require('node:child_process')
-const { connect, createChecks, selectThemeTab, sleep, unlock } = require('../support/driver')
+const { connect, createChecks, findPage, selectThemeTab, sleep, unlock } = require('../support/driver')
+const { zipOf } = require('../support/jdkFixture')
 
 const { check, finish } = createChecks()
 const profile = process.env.E2E_PROFILE
@@ -874,6 +875,75 @@ function fixture(backendPort, frontendPort) {
     await js(`${dbRow}?.querySelector('.run-preset-failure-line')?.click()`)
     check('the failure reason opens the DB diagnosis with a connection check', await until(
       `${diagnosis}?.querySelector('.run-suggestion')?.textContent.includes('설정한 호스트와 포트에서 접속할 수 있는지')`))
+    await js(`[...${diagnosis}.querySelectorAll('button')].find(button => button.textContent.trim() === '닫기').click()`)
+    const xmlFolder = path.join(profile, 'XML startup fixture')
+    const xmlArg = JSON.stringify(xmlFolder)
+    const resource = 'app/sql-map-config.xml'
+    const xmlSource = `src/main/resources/${resource}`
+    const beanSource = 'src/main/resources/app/context-sqlMap.xml'
+    const missingDtd = '/fixture/webapps/mybatis-3-config.dtd'
+    const exploded = path.join(xmlFolder, 'WebContent/WEB-INF')
+    const original = `<!DOCTYPE configuration PUBLIC "-//mybatis.org//DTD Config 3.0//EN" "${missingDtd}"><configuration/>\n`
+    fs.mkdirSync(path.dirname(path.join(xmlFolder, xmlSource)), { recursive: true })
+    fs.mkdirSync(path.join(exploded, 'classes/app'), { recursive: true })
+    fs.mkdirSync(path.join(exploded, 'lib'))
+    fs.writeFileSync(path.join(xmlFolder, xmlSource), original)
+    fs.writeFileSync(path.join(exploded, 'classes', resource), original)
+    fs.writeFileSync(path.join(xmlFolder, beanSource), '<beans/>\n')
+    fs.writeFileSync(path.join(exploded, 'lib/mybatis-3.2.7.jar'), zipOf({ 'org/apache/ibatis/builder/xml/mybatis-3-config.dtd': '<!ELEMENT configuration EMPTY>' }))
+    const tomcatId = 'tomcat-8.5.100'
+    const tool = path.join(profile, 'runtimes/tools', tomcatId)
+    fs.mkdirSync(path.join(tool, 'home/bin'), { recursive: true })
+    fs.mkdirSync(path.join(tool, 'home/conf'))
+    fs.writeFileSync(path.join(tool, 'release.json'), '{"sizeBytes":0}')
+    fs.writeFileSync(path.join(tool, 'home/bin/bootstrap.jar'), '')
+    fs.writeFileSync(path.join(tool, 'home/conf/server.xml'), '<Server><Service><Connector/><Engine><Host/></Engine></Service></Server>')
+    fs.writeFileSync(path.join(tool, 'home/bin/catalina.bat'), '@echo off\r\nnode xml-fail.cjs\r\n')
+    fs.writeFileSync(path.join(tool, 'home/bin/catalina.sh'), '#!/bin/sh\nexec node xml-fail.cjs\n', { mode: 0o755 })
+    fs.writeFileSync(path.join(xmlFolder, 'xml-fail.cjs'), `
+      const fs = require('node:fs')
+      const path = require('node:path')
+      const runtime = path.join(process.env.CATALINA_BASE, 'mybatis-dtd-config.xml')
+      if (fs.existsSync(runtime)) {
+        fs.copyFileSync(runtime, 'verified-dtd.xml')
+        console.log('INFO Server startup in 10 milliseconds')
+      } else {
+        console.error('ERROR org.springframework.web.context.ContextLoader - Context initialization failed')
+        console.error(${JSON.stringify(`org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'sqlMapClient' defined in file [${path.join(xmlFolder, 'WebContent/WEB-INF/classes/app/context-sqlMap.xml')}]:`)})
+        console.error(${JSON.stringify(`Caused by: com.ibatis.common.xml.NodeletException: Failed to parse config resource: class path resource [${resource}]; java.io.FileNotFoundException: ${missingDtd} (missing)`)})
+        console.log('INFO Server startup in 15 milliseconds')
+      }
+      setInterval(() => {}, 1000)
+    `)
+    const xml = await js(`window.electronAPI.runPresetsSave(${xmlArg}, { name: 'XML 기동 시험', kind: 'tomcat', tomcat: ${JSON.stringify(tomcatId)}, webapp: 'WebContent', port: ${await freePort()}, notify: false })`)
+    if (!xml?.preset) throw new Error('Could not save the XML failure fixture')
+    await js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([xmlFolder, dbFolder, repo]))});
+      window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
+    const xmlArgs = `${xmlArg}, ${JSON.stringify(xml.preset.id)}`
+    await js(`window.electronAPI.runPresetStart(${xmlArgs})`)
+    const xmlRun = await js(`window.electronAPI.runPresetStart(${xmlArgs}, { confirmCustom: true })`)
+    if (!xmlRun.ok) throw new Error(`Could not run the XML fixture: ${JSON.stringify(xmlRun)}`)
+    const xmlReason = `document.querySelector('[data-run-preset="${xml.preset.id}"] .run-preset-failure-line')`
+    check('a missing external DTD is named on the failed run', await until(`${xmlReason}?.textContent.includes('mybatis-3-config.dtd')`))
+    await js(`${xmlReason}.click()`)
+    const dtdCard = `${diagnosis}?.querySelector('[data-kind="xmlExternalDtd"]')`
+    check('the XML diagnosis identifies and offers the DTD bundled in the deployed MyBatis jar', await until(`
+      ${dtdCard}?.textContent.includes(${JSON.stringify(missingDtd)}) && ${dtdCard}?.textContent.includes(${JSON.stringify(xmlSource)}) &&
+      ${dtdCard}?.textContent.includes(${JSON.stringify(beanSource)}) && ${dtdCard}?.textContent.includes('mybatis-3.2.7.jar') &&
+      ${dtdCard}?.textContent.includes('기존 JAR의 DTD 사용')`))
+    await shot('local-run-preset-xml-dtd-failure')
+    await js(`[...${dtdCard}.querySelectorAll('button')].find(button => button.textContent === 'iBATIS 빈 설정 열기').click()`)
+    const sourcePage = await findPage(target => target.url.includes('remoteFileMode') && target.title.includes('context-sqlMap.xml'), 7000)
+    check('the diagnosis opens the source iBATIS bean XML in the file editor', !!sourcePage)
+    await js(`[...${dtdCard}.querySelectorAll('button')].find(button => button.textContent === '기존 JAR의 DTD 사용').click()`)
+    const restart = await until(`!${diagnosis}`) && await js(`window.electronAPI.runPresetRestart(${xmlArgs})`)
+    check('applying the bundled DTD stores it and shows it in the next restart confirmation', restart?.needsConfirm?.command.includes('MyBatis JAR의 DTD 사용'))
+    const restarted = await js(`window.electronAPI.runPresetRestart(${xmlArgs}, { confirmCustom: true })`)
+    const ready = `(await window.electronAPI.runPresetsList(${xmlArg})).states[${JSON.stringify(xml.preset.id)}]?.status === 'running'`
+    check('the restarted Tomcat receives the DTD overlay while the source and deployment XML keep their values', restarted.ok && await until(`(async () => ${ready})()`, 15000) &&
+      fs.readFileSync(path.join(xmlFolder, 'verified-dtd.xml'), 'utf8').includes('mybatis-3.2.7.jar!/org/apache/ibatis/builder/xml/mybatis-3-config.dtd') &&
+      fs.readFileSync(path.join(xmlFolder, xmlSource), 'utf8') === original && fs.readFileSync(path.join(exploded, 'classes', resource), 'utf8') === original)
+    await js(`window.electronAPI.runPresetStop(${xmlArgs})`)
   } finally { driver.close() }
   finish()
 })().catch(error => { console.error(error); process.exit(1) })

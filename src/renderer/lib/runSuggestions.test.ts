@@ -43,6 +43,9 @@ describe('run suggestions', () => {
     expect(cleanSuggestions([{ id: 'b', kind: 'mavenUserMirror', message: 'm', apply: 'mavenUserSettings' }])[0].apply).toBe('mavenUserSettings')
     expect(cleanSuggestions([{ id: 'c', kind: 'mavenPinnedAvailable', message: 'm', apply: 'mavenPinned' }])[0].apply).toBe('mavenPinned')
     expect(cleanSuggestions([{ id: 'd', kind: 'mavenTls', message: 'm', apply: 'mavenRunner' }])[0].apply).toBe('mavenRunner')
+    const dtd = item({ kind: 'xmlExternalDtd', apply: 'tomcatBundledDtd', xmlDtd: { path: '/legacy/mybatis-3-config.dtd' } })
+    expect(cleanSuggestions([dtd])[0].apply).toBeUndefined()
+    expect(cleanSuggestions([{ ...dtd, xmlDtd: { ...dtd.xmlDtd, bundledJar: 'mybatis-3.2.7.jar' } }])[0].apply).toBe('tomcatBundledDtd')
   })
 
   it('names what -s leaves out before it is approved', () => {

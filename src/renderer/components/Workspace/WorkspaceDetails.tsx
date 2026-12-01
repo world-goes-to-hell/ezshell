@@ -2,7 +2,7 @@
 // the folder tree that expands in place and opens files in the file window, and the diff of one file.
 import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import { RiArrowDownSLine, RiArrowRightSLine, RiFileCopyLine, RiFileLine, RiFileTextLine, RiFolderLine, RiFolderOpenLine, RiGlobalLine, RiLinksLine } from 'react-icons/ri'
-import type { WorkspaceDirectoryEntry, WorkspaceDirectorySearchResult, WorkspaceGitDiff } from '../../types'
+import type { WorkspaceDirectoryEntry, WorkspaceDirectorySearchResult, WorkspaceGitDiff, WorkspaceSearchScope } from '../../types'
 import { toast } from '../../stores/toastStore'
 import { isMediaFile, isWorkspaceWebDocument, joinRelative, diffLineKind, revealStep, splitPath, workspaceAbsolutePath } from '../../lib/workspaceDetails'
 import { copyToClipboard } from '../../lib/terminalClipboard'
@@ -14,7 +14,7 @@ import './WorkspaceDetails.css'
 const fileIcons = { directory: RiFolderLine, file: RiFileLine, link: RiLinksLine }
 
 /** Opens a file of `root` in the file window: text in the editor, images and PDFs in the preview */
-export async function openWorkspaceFile(root: string, relative: string, label: string, options?: { compareHead?: boolean; line?: number }): Promise<void> {
+export async function openWorkspaceFile(root: WorkspaceSearchScope, relative: string, label: string, options?: { compareHead?: boolean; line?: number }): Promise<void> {
   const open = window.electronAPI.localFileOpen
   if (!open) {
     toast.error('파일을 열지 못했습니다', '앱을 다시 시작한 뒤에 사용할 수 있습니다.')

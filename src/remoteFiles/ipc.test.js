@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { EventEmitter } from 'events'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'module'
-import { basename, dirname } from 'node:path'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
@@ -15,7 +18,7 @@ function fakeWindow(id) {
   const sent = []
   let destroyed = false
   Object.assign(win, {
-    webContents: { id, send: (channel) => sent.push(channel) },
+    webContents: { id, mainFrame: {}, send: (channel) => sent.push(channel) },
     sent,
     isDestroyed: () => destroyed,
     isMinimized: () => false,
@@ -32,12 +35,12 @@ function fakeWindow(id) {
   return win
 }
 
-function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, revealLocal } = {}) {
+function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, revealLocal, localFiles } = {}) {
   const handlers = new Map()
   const listeners = new Map()
   const ipcMain = { handle: (channel, fn) => handlers.set(channel, fn), on: (channel, fn) => listeners.set(channel, fn) }
   const sftp = createFakeSftp({ '/etc': { type: 'dir' }, '/etc/a.conf': { type: 'file', data: 'a\n' }, '/etc/b.log': { type: 'file', data: 'b\n' } })
-  const docs = createRemoteDocuments({ openSftp: async () => sftp, serverOf: () => null, backups: { root: 'unused', store: {} } })
+  const docs = createRemoteDocuments({ openSftp: async () => sftp, serverOf: () => null, backups: { root: 'unused', store: {} }, localFiles })
   const windows = []
   let nextId = 100
   const { closeViewWindows } = registerRemoteFileIpc({
@@ -49,7 +52,10 @@ function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, re
       return win
     }
   })
-  const invoke = (channel, senderId, request) => handlers.get(channel)({ sender: { id: senderId } }, request)
+  const invoke = (channel, senderId, request, subframe = false) => {
+    const sender = windows.find(win => win.webContents.id === senderId)?.webContents ?? { id: senderId, mainFrame: {} }
+    return handlers.get(channel)({ sender, senderFrame: subframe ? {} : sender.mainFrame }, request)
+  }
   const send = (channel, senderId, request) => listeners.get(channel)({ sender: { id: senderId } }, request)
   return { invoke, send, windows, docs, closeViewWindows }
 }
@@ -59,6 +65,43 @@ const secondEdit = { ...openRequest, remotePath: '/etc/b.log' }
 const draft = { editor: JSON.stringify({ doc: 'draft\n', selection: { ranges: [{ anchor: 2, head: 2 }], main: 0 } }), top: 0, left: 0, ending: 'lf' }
 
 describe('file window IPC', () => {
+  it('scopes project search and result opening to the active local document of its own frame', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ezshell-editor-project-')))
+    try {
+      const project = join(root, 'service')
+      mkdirSync(project)
+      execFileSync('git', ['init', '-q'], { cwd: project, windowsHide: true })
+      for (const file of ['alpha.yml', 'beta.yml']) writeFileSync(join(project, file), file)
+      writeFileSync(join(root, 'outside.yml'), 'outside the service')
+      let locked = false
+      let hasTerminal = true
+      const roots = createLocalRoots({ knownFolders: () => hasTerminal ? [root] : [], repoFolders: async () => [] })
+      const { invoke, windows, closeViewWindows } = setup({ isLocked: () => locked, fromMainWindow: event => event.sender.id === 1,
+        resolveLocal: roots.resolveInside, localFiles: {} })
+      const open = (owner, scope, relative, line) => invoke('local-file-open', owner, { root: scope, path: relative, mode: 'edit', line })
+      expect(await open(1, root, 'service/alpha.yml')).toEqual({ success: true })
+      const owner = windows[0].webContents.id
+      const { activeId } = await invoke('remote-file-window-state', owner)
+      hasTerminal = false
+      const scope = { docId: activeId }
+      expect(await invoke('remote-file-project-root', owner, activeId)).toEqual({ success: true, root: project })
+      expect(await invoke('remote-file-project-root', owner, activeId, true)).toMatchObject({ success: false })
+      expect(await invoke('remote-file-project-root', 1, activeId)).toMatchObject({ success: false })
+      expect(await open(owner, scope, '../outside.yml')).toMatchObject({ success: false })
+      expect(await open(owner, scope, '.git/config')).toMatchObject({ success: false })
+      expect(await open(owner, scope, 'beta.yml', 42)).toEqual({ success: true })
+      const state = await invoke('remote-file-window-state', owner)
+      expect(state.tabs.find(tab => tab.docId === state.activeId)?.hint.line).toBe(42)
+      expect(await invoke('remote-file-project-root', owner, activeId)).toMatchObject({ success: false })
+      locked = true
+      closeViewWindows()
+      expect(windows[0].sent).toContain('remote-file-project-locked')
+      expect(await invoke('remote-file-project-root', owner, state.activeId)).toMatchObject({ success: false })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('reveals only an existing workspace file from the unlocked main window', async () => {
     const localFile = fileURLToPath(import.meta.url)
     const root = dirname(localFile)

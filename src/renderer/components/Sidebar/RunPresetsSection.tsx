@@ -269,7 +269,7 @@ function StartOrderRecovery({ folder, batch, presets, states }: {
   const affected = batch.status === 'paused' ? presets.filter(preset => batch.ids.includes(preset.id)) : []
   const log = affected.find(preset => states[preset.id]?.shellId)
   const reason = { timeout: '기다리는 시간을 넘겼습니다.', exited: '실행 구성이 비정상 종료됐습니다.',
-    startFailed: '실행하지 못했습니다.', cancelled: '기동 순서가 취소됐습니다.' }[batch.reason]
+    startFailed: '실행하지 못했습니다.', startupFailed: '웹앱 초기화에 실패했습니다.', cancelled: '기동 순서가 취소됐습니다.' }[batch.reason]
   const details = [`${batch.index + 1}단계`, affected.map(preset => preset.name).join(', '), reason].filter(Boolean).join(' · ')
   return <div className="run-start-recovery">
     <div className="run-start-recovery-summary" role="status" title={batch.status === 'paused' ? batch.error : undefined}>
@@ -318,10 +318,11 @@ function RunPresetRow({ folder, preset, state, now, step, batch, pinned, actions
 
   const crashed = state.status === 'crashed'
   const unresponsive = isUnresponsiveRun(state)
-  const failureReason = crashed ? state.failureReason : undefined
+  const startupFailed = state.failedAt === 'startup'
+  const failureReason = crashed || startupFailed ? state.failureReason : undefined
   return (
     <li className="run-preset" data-run-preset={preset.id} data-status={state.status} data-agent-acted={note ? 'true' : undefined}
-      data-unresponsive={unresponsive || undefined} data-pinned={pinned || undefined}
+      data-unresponsive={unresponsive || undefined} data-startup-failed={startupFailed || undefined} data-pinned={pinned || undefined}
       onClick={() => { if (state.shellId) void showLog() }}
       title={state.shellId ? `${preset.name} · 로그 보기` : preset.name} data-reload={state.reload && reload ? state.reload.status : undefined}>
       <div className="run-preset-main">
@@ -363,7 +364,7 @@ function RunPresetRow({ folder, preset, state, now, step, batch, pinned, actions
           : (state.status === 'idle' || state.status === 'stopped') && <span className="run-preset-folder">{runFolderLabel(preset.relative)}</span>}
         {pills.length > 0 && (
           <span className="run-preset-state">
-            {(state.status === 'starting' || state.status === 'preparing') && <span className="run-preset-spin" aria-hidden="true" />}
+            {!startupFailed && (state.status === 'starting' || state.status === 'preparing') && <span className="run-preset-spin" aria-hidden="true" />}
             {pills.map(pill => pill.errors
               ? <button key={pill.text} type="button" className="run-preset-pill is-count" data-kind={pill.kind} aria-label={pill.text}
                   onClick={event => { event.stopPropagation(); void showLog(true) }} title={`${pill.text} · 첫 오류 줄로 가기`}>

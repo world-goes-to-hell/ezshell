@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { antTargets, catalinaOptions, closeTomcatBases, planTomcat, stageTomcat, tomcatLayout, webappCandidates } from './tomcatRun.js'
 import { prepareTomcatReload } from './hotReload.js'
 import { validatePreset, presetApproval } from './runPresetStore.js'
 import { parseXml } from '../sessionImport/filezilla.js'
+import { zipOf } from '../../e2e/support/jdkFixture.js'
 
 const id = '12d8051b-e41a-42f7-98ad-b4673eaa2c1b'
 const original = `<?xml version="1.0" encoding="UTF-8"?>
@@ -64,6 +66,30 @@ describe('Tomcat execution presets', () => {
     expect(presetApproval({ ...approved, vmArgs: '-Xmx1024m' }).hash).not.toBe(presetApproval(approved).hash)
     expect(presetApproval({ ...approved, prepare: { tool: 'maven', goals: 'clean package' } }).hash).not.toBe(presetApproval(approved).hash)
     expect(presetApproval({ ...approved, port: 9090 }).hash).not.toBe(presetApproval(approved).hash)
+  })
+
+  it('mounts the XML with the bundled DTD only while the deployed declaration matches the approved one', async () => {
+    const resource = 'app/sql-map-config.xml'
+    const systemId = '/legacy/webapps/mybatis-3-config.dtd'
+    const declared = `<?xml version="1.0" encoding="UTF-8"?>\r\n<!DOCTYPE configuration PUBLIC "-//mybatis.org//DTD Config 3.0//EN" "${systemId}">\r\n<configuration/>`
+    const xml = path.join(web, 'WEB-INF/classes', resource)
+    const jar = path.join(web, 'WEB-INF/lib/mybatis-3.2.7.jar')
+    const entry = 'org/apache/ibatis/builder/xml/mybatis-3-config.dtd'
+    await Promise.all([fs.mkdir(path.dirname(xml), { recursive: true }), fs.mkdir(path.dirname(jar), { recursive: true })])
+    await Promise.all([fs.writeFile(xml, declared), fs.writeFile(jar, zipOf({ [entry]: '<!ELEMENT configuration EMPTY>' }))])
+    const p = preset({ bundledDtd: { resource, systemId } })
+    const plan = await launch(p)
+    const applied = await stage(plan, p)
+    expect(await fs.readFile(path.join(applied.env.CATALINA_BASE, 'conf/server.xml'), 'utf8')).toContain(`webAppMount="/WEB-INF/classes/${resource}"`)
+    expect(await fs.readFile(path.join(applied.env.CATALINA_BASE, 'mybatis-dtd-config.xml'), 'utf8')).toBe(
+      declared.replace(systemId, `jar:${pathToFileURL(jar).href}!/${entry}`))
+    expect(await fs.readFile(xml, 'utf8')).toBe(declared)
+
+    await fs.unlink(jar)
+    await expect(stage(plan, p)).rejects.toThrow('배포본의 MyBatis JAR')
+    await fs.writeFile(xml, declared.replace(systemId, '/updated/mybatis-3-config.dtd'))
+    const rebuilt = await stage(plan, p)
+    await expect(fs.stat(path.join(rebuilt.env.CATALINA_BASE, 'mybatis-dtd-config.xml'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rechecks Ant targets and builds a command only from registered tool paths and safe goal tokens', async () => {

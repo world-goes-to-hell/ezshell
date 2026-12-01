@@ -9,6 +9,8 @@ import { usePopoutTheme } from '../../hooks/usePopoutTheme'
 import { fileNameOf } from '../../lib/remoteFileText'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
+import { ProjectSearch, ProjectSearchKeys } from '../ProjectSearch/ProjectSearch'
+import { useProjectSearchStore } from '../../stores/projectSearchStore'
 import type { RemoteFileLoaded, RemoteFileTab, RemoteFileWindowState } from '../../types'
 import './RemoteFile.css'
 
@@ -99,6 +101,13 @@ export function RemoteFileWindow() {
   }), [api])
 
   const selected = state?.tabs.find(tab => tab.docId === state.activeId)
+  const localDocId = selected?.projectSearch ? selected.docId : undefined
+  const editorSelection = useCallback(() => localDocId ? editors.current.get(localDocId)?.selectedText() ?? '' : '', [localDocId])
+  useEffect(() => {
+    const search = useProjectSearchStore.getState()
+    if (search.open) search.close()
+  }, [localDocId])
+  useEffect(() => api.onRemoteFileProjectLocked?.(() => useProjectSearchStore.getState().close()), [api])
   useEffect(() => {
     if (selected) document.title = `${fileNameOf(selected.path, selected.local)} - ezShell`
   }, [selected])
@@ -154,6 +163,7 @@ export function RemoteFileWindow() {
           )
         })}
       </div>
+      {localDocId && <><ProjectSearchKeys editorSelection={editorSelection} /><ProjectSearch docId={localDocId} /></>}
     </div>
   )
 }

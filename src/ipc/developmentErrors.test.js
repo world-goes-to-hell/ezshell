@@ -21,7 +21,7 @@ it('reports and remembers marker lines only from the server phase', () => {
 describe('development task output', () => {
   it('recognizes the locale-independent Tomcat startup logger only for a server run', () => {
     const log = createDevelopmentErrors(() => 99, { tomcat: true })
-    const line = '26-Nov-2026 09:21:35.621 정보 [main] org.apache.catalina.startup.Catalina.start\r\n'
+    const line = '26-Nov-2026 09:21:35.621 정보 [main] org.apache.catalina.startup.Catalina.start 서버가 [25] 밀리초 내에 시작되었습니다.\r\n'
     log.feed(line, false)
     log.feed('  Local: http://localhost:8080/\n')
     expect(log.state().readyAt).toBeUndefined()
@@ -31,13 +31,37 @@ describe('development task output', () => {
 
   it('distinguishes startup failures from information in both Tomcat log formats', () => {
     const log = createDevelopmentErrors(() => 88, { tomcat: true })
-    log.feed('26-Nov-2026 09:21:35.621 심각 [main] org.apache.catalina.startup.Catalina.start 서버 시작 실패\r\n')
+    log.feed('26-Nov-2026 09:21:35.621 심각 [main] org.apache.catalina.startup.Catalina.start 서버 시작 실패\r\n', false)
     const header = 'Nov 26, 2026 9:21:37 AM org.apache.catalina.startup.Catalina start\r\n'
-    log.feed(header + 'SEVERE: The required Server component failed to start\r\n')
+    log.feed(header + 'SEVERE: An unrelated warning from the launcher\r\n')
     expect(log.state().readyAt).toBeUndefined()
     log.feed(header)
     log.feed('정보: 서버가 시작되었습니다.\r\n')
     expect(log.state().readyAt).toBe(88)
+  })
+
+  it('keeps a failed webapp unready after Tomcat finishes starting', () => {
+    const log = createDevelopmentErrors(() => 42, { tomcat: true })
+    log.feed('26-Nov-2026 09:21:35.621 INFO [main] org.apache.catalina.startup.Catalina.start\r\n')
+    expect(log.state().readyAt).toBeUndefined()
+    log.feed('11:22:57 ERROR org.springframework.web.context.ContextLoader - Context initialization ')
+    log.feed('failed\r\nINFO Server startup in 900 milliseconds\r\n')
+    expect(log.state()).toMatchObject({ startupFailed: true, readyAt: undefined, errors: 1 })
+  })
+
+  it('keeps build output and errors after successful startup outside the Tomcat startup state', () => {
+    const log = createDevelopmentErrors(() => 42, { tomcat: true })
+    const failure = 'ERROR org.springframework.web.context.ContextLoader - Context initialization failed\n'
+    log.feed(failure, false)
+    log.feed('INFO Server startup in 900 milliseconds\n')
+    log.feed(failure)
+    expect(log.state()).toEqual({ readyAt: 42, address: undefined, errors: 2 })
+  })
+
+  it('keeps handed-over readiness when the retained output only contains later errors', () => {
+    const log = createDevelopmentErrors(() => 99, { tomcat: true, readyAt: 42 })
+    log.feed('ERROR org.springframework.web.context.ContextLoader - Context initialization failed\n')
+    expect(log.state()).toEqual({ readyAt: 42, address: undefined, errors: 1 })
   })
 
   it.each([

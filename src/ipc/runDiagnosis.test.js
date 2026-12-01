@@ -96,6 +96,23 @@ describe('one-line run failure reasons', () => {
 })
 
 describe('local run diagnosis', () => {
+  it('identifies a missing external DTD once and preserves its config resource and parser', () => {
+    const dtd = String.raw`\Svc\webroot\kbr\webapps\mybatis-3-config.dtd`
+    const resource = 'com/kbr/www/sqlmap/sql-map-config.xml'
+    const cause = `Caused by: java.io.FileNotFoundException: ${dtd} (cannot find the file)`
+    const lines = [
+      'ERROR org.springframework.web.context.ContextLoader - Context initialization failed',
+      `org.springframework.core.NestedIOException: Failed to parse config resource: class path resource [${resource}]; nested exception is com.ibatis.common.xml.NodeletException: ${cause}`,
+      '    at org.springframework.orm.ibatis.SqlMapClientFactoryBean.buildSqlMapClient(SqlMapClientFactoryBean.java:343)',
+      cause,
+      'INFO Server startup in 250 milliseconds'
+    ]
+    expect(diagnoseRun({ lines, groups: [{ lines }] })).toMatchObject([{ kind: 'xmlExternalDtd', xmlDtd: { path: dtd, resource, ibatisMismatch: true } }])
+    expect(describeRunFailure({ lines, tomcatStartup: true })).toBe('웹앱 초기화 실패 · mybatis-3-config.dtd 읽기 실패')
+    expect(diagnoseRun({ lines: [cause.replace('.dtd', '.properties')] })).toEqual([])
+    expect(diagnoseRun({ lines: [`INFO example: ${cause}`] })).toEqual([])
+  })
+
   it('reads error groups and recent lines, normalizes classes, and deduplicates a repeated cause', () => {
     const errors = createDevelopmentErrors()
     errors.addError('java.lang.ClassNotFoundException: org.example.JdbcDriver')

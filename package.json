@@ -11,17 +11,18 @@
     "build:legacy": "electron-builder --win portable",
     "build:install": "electron-builder --win nsis",
     "build:copy-extra": "node -e \"const fs=require('fs');fs.mkdirSync('out/main/src',{recursive:true});for(const f of ['crypto.js','commandHistory.js'])fs.copyFileSync('src/'+f,'out/main/src/'+f)\"",
-    "build:publish": "electron-vite build && npm run build:copy-extra && electron-builder --win nsis --publish always",
-    "build:nsis": "electron-vite build && npm run build:copy-extra && electron-builder --win nsis",
-    "build:portable": "electron-vite build && npm run build:copy-extra && electron-builder --win portable",
-    "build:all": "electron-vite build && npm run build:copy-extra && electron-builder --win nsis --win portable",
+    "build:publish": "npm run build:indexer && electron-vite build && npm run build:copy-extra && electron-builder --win nsis --publish always",
+    "build:nsis": "npm run build:indexer && electron-vite build && npm run build:copy-extra && electron-builder --win nsis",
+    "build:portable": "npm run build:indexer && electron-vite build && npm run build:copy-extra && electron-builder --win portable",
+    "build:all": "npm run build:indexer && electron-vite build && npm run build:copy-extra && electron-builder --win nsis --win portable",
     "build:mac": "electron-vite build && npm run build:copy-extra && electron-builder --mac",
     "typecheck": "tsc --noEmit",
     "build:icon": "electron scripts/build-icon.cjs",
     "test": "vitest run",
     "e2e": "node e2e/run.js",
     "check:agent-cli": "node scripts/agent-cli-check.cjs",
-    "mockup:kit": "node scripts/mockup-kit.cjs"
+    "mockup:kit": "node scripts/mockup-kit.cjs",
+    "build:indexer": "node scripts/build-indexer.cjs"
   },
   "author": "SungKwan",
   "license": "PolyForm-Noncommercial-1.0.0",
@@ -141,7 +142,13 @@
         }
       ],
       "icon": "assets/icon.ico",
-      "signAndEditExecutable": true
+      "signAndEditExecutable": true,
+      "extraResources": [
+        {
+          "from": "native/indexer/target/release/ezshell-indexer.exe",
+          "to": "ezshell-indexer.exe"
+        }
+      ]
     },
     "mac": {
       "target": [

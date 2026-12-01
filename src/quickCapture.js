@@ -180,7 +180,7 @@ function resolveShots(list, earlierCount, imageSize) {
 }
 
 function createQuickCapture({
-  desktopCapturer, clipboard, ClipboardItem, BrowserWindow, getDisplay, isAvailable, nativeImage = null,
+  desktopCapturer, clipboard, ClipboardItem, BrowserWindow, getDisplay, getDisplays = () => [getDisplay()], isAvailable, nativeImage = null,
   listAgents = () => [], repoFolders = async () => [], paneMap = async () => null, storeAttachment, sendCapture, sendNewCapture, focusWindow = () => {},
   onSent = () => {}, onError = () => {}, pausePointerEffects = () => null, appWindowRects = () => [], targets: captureTargets = null,
   delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -212,6 +212,9 @@ function createQuickCapture({
     if (active === task) active = null
     task.abort()
     if (task.window && !task.window.isDestroyed()) task.window.destroy()
+    // The overlays of the other displays, while no drag has chosen one yet
+    for (const other of task.others ?? []) if (!other.isDestroyed()) other.destroy()
+    task.others = []
     task.resumePointerEffects?.()
     task.resumePointerEffects = null
   }
@@ -267,8 +270,10 @@ function createQuickCapture({
   }
 
   /**
-   * Freeze the display under the pointer and let the user choose and mark a region. With earlier captures of
-   * the run, they come back into the overlay; `review` opens them without choosing a new region.
+   * Freeze every display and let the user choose and mark a region on any of them (2026-12-01 user request: only
+   * the display under the pointer could be captured). Each display gets an overlay of its own frozen screen; the
+   * one where a drag starts stays and the others close. With earlier captures of the run, they come back into the
+   * overlay; `review` opens them, without choosing a new region, on the display under the pointer only.
    * True when the captures were copied or sent.
    */
   async function start({ review = false, released } = {}) {
@@ -292,20 +297,20 @@ function createQuickCapture({
         await wait(delay(CHIP_HIDE_MS))
         if (!available()) return false
       }
-      const display = getDisplay()
-      run.display = display
-      const { bounds, scaleFactor } = display
+      // The display under the pointer first: its overlay takes the focus, and it alone opens a review
+      const pointerDisplay = getDisplay()
+      const displays = review ? [pointerDisplay] : [pointerDisplay, ...(getDisplays() ?? [])
+        .filter(item => item?.bounds && item.id !== pointerDisplay.id)]
       // ezShell's own windows on screen now (DIP), before the overlay opens: a capture that overlaps one is about
       // ezShell, and its request carries the app's state (docs/plan/2026-11-28-diagnostics.md)
       let appRects = []
       try { appRects = appWindowRects() } catch { appRects = [] }
-      const regionAboutApp = region => appRects.some(rect => {
-        const left = bounds.x + region.x / scaleFactor
-        const top = bounds.y + region.y / scaleFactor
-        return left < rect.x + rect.width && rect.x < left + region.width / scaleFactor &&
-          top < rect.y + rect.height && rect.y < top + region.height / scaleFactor
-      })
-      const sources = await wait(
+      // Each display's screen at its own size (one size for all would scale the smaller ones)
+      const screenOf = display => desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: { width: Math.round(display.bounds.width * display.scaleFactor), height: Math.round(display.bounds.height * display.scaleFactor) }
+      }).then(sources => sources.find(source => source.display_id === String(display.id))?.thumbnail, () => null)
+      const images = await wait(
         (async () => {
           if (pointerEffects?.ready) {
             await pointerEffects.ready
@@ -313,56 +318,98 @@ function createQuickCapture({
             await delay(POINTER_HIDE_MS)
           }
           if (!available()) return []
-          return desktopCapturer.getSources({
-            types: ['screen'],
-            thumbnailSize: { width: Math.round(bounds.width * scaleFactor), height: Math.round(bounds.height * scaleFactor) }
-          })
+          return Promise.all(displays.map(screenOf))
         })(),
         new Promise(resolve => { timer = setTimeout(resolve, 4000, []); timer.unref?.() })
       )
       if (!available()) return false
-      const image = sources.find(source => source.display_id === String(display.id))?.thumbnail
-      if (!image || image.isEmpty()) throw new Error('해당 모니터의 화면을 읽지 못했습니다.')
+      const pointerImage = images?.[0]
+      if (!pointerImage || pointerImage.isEmpty()) throw new Error('해당 모니터의 화면을 읽지 못했습니다.')
+      // A display whose screen could not be read is left out; the one under the pointer is required
+      const entries = displays.map((display, index) => ({ display, image: images[index], win: null, next: null, dropped: false }))
+        .filter(entry => entry.image && !entry.image.isEmpty())
       if (released && (!await wait(released) || !available())) return false
 
-      const win = new BrowserWindow({
-        ...bounds, show: false, frame: false, movable: false, skipTaskbar: true,
-        hasShadow: false, backgroundColor: '#131820',
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
-      })
-      task.window = win
-      // The page closes itself on Esc or 취소: that throws the captures away
-      win.on('close', () => {
-        task.userClosed = true
-        win.hide()
-      })
-      win.once('closed', () => {
-        task.window = null
-        if (active === task) endTask(task)
-      })
-      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-      win.webContents.on('will-navigate', event => event.preventDefault())
-      win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy() })
-      win.setAlwaysOnTop(true, 'screen-saver')
-      await wait(win.loadURL(overlayUrl))
-      if (!available()) return false
-      win.webContents.setZoomFactor(1)
-      await wait(win.webContents.executeJavaScript(`window.setCaptureImage(${JSON.stringify(image.toDataURL())})`))
-      if (!available()) return false
-      const action = code => wait(win.webContents.executeJavaScript(code))
+      task.others = []
+      for (const entry of entries) {
+        const win = new BrowserWindow({
+          ...entry.display.bounds, show: false, frame: false, movable: false, skipTaskbar: true,
+          hasShadow: false, backgroundColor: '#131820',
+          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+        })
+        entry.win = win
+        if (entry === entries[0]) task.window = win
+        else task.others.push(win)
+        // The page closes itself on Esc or 취소: that throws the captures away. An overlay closed because another
+        // display was chosen is not the user closing the capture.
+        win.on('close', () => {
+          if (entry.dropped) return
+          task.userClosed = true
+          win.hide()
+        })
+        win.once('closed', () => {
+          if (entry.dropped) return
+          if (task.window === win) task.window = null
+          if (active === task) endTask(task)
+        })
+        win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+        win.webContents.on('will-navigate', event => event.preventDefault())
+        win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy() })
+        win.setAlwaysOnTop(true, 'screen-saver')
+        await wait(win.loadURL(overlayUrl))
+        if (!available()) return false
+        win.webContents.setZoomFactor(1)
+        await wait(win.webContents.executeJavaScript(`window.setCaptureImage(${JSON.stringify(entry.image.toDataURL())})`))
+        if (!available()) return false
+      }
+      const script = (target, code) => wait(target.webContents.executeJavaScript(code))
       const earlier = run.captures
       const state = {
         captures: earlier.map(capture => ({ image: capture.crop.toDataURL(), marks: capture.marks })),
         comment: run.comment,
         review: review && earlier.length > 0
       }
-      let next = action(`window.pickCaptureRegion(${JSON.stringify(state)})`)
+      for (const entry of entries) entry.next = script(entry.win, `window.pickCaptureRegion(${JSON.stringify(state)})`)
       // A normal Windows window stops at the taskbar; the selection must cover the whole display.
-      win.setFullScreen(true)
-      win.show()
-      win.moveTop()
-      win.focus()
-      focusWindow(win)
+      for (const entry of entries.slice(1)) {
+        entry.win.setFullScreen(true)
+        entry.win.show()
+      }
+      const primary = entries[0]
+      primary.win.setFullScreen(true)
+      primary.win.show()
+      primary.win.moveTop()
+      primary.win.focus()
+      focusWindow(primary.win)
+      // Several displays: the overlay where a drag starts (or that answers first, as Esc does) is this capture's
+      let chosen = primary
+      if (entries.length > 1) {
+        const settled = entry => promise => promise.then(() => entry, () => entry)
+        chosen = await wait(Promise.race(entries.flatMap(entry => [
+          settled(entry)(script(entry.win, 'window.waitRegionStart()')),
+          settled(entry)(entry.next)
+        ])))
+        if (!chosen || !available()) return false
+        for (const entry of entries) {
+          if (entry === chosen) continue
+          entry.dropped = true
+          if (!entry.win.isDestroyed()) entry.win.destroy()
+        }
+        task.window = chosen.win
+        task.others = []
+        if (!available()) return false
+      }
+      const { display, image, win } = chosen
+      run.display = display
+      const { bounds, scaleFactor } = display
+      const regionAboutApp = region => appRects.some(rect => {
+        const left = bounds.x + region.x / scaleFactor
+        const top = bounds.y + region.y / scaleFactor
+        return left < rect.x + rect.width && rect.x < left + region.width / scaleFactor &&
+          top < rect.y + rect.height && rect.y < top + region.height / scaleFactor
+      })
+      const action = code => wait(win.webContents.executeJavaScript(code))
+      let next = chosen.next
       let projects = []
       let recent = null
       let targets = new Map()

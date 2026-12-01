@@ -213,12 +213,14 @@ function createRunHealthMonitor({ onChange, now = Date.now, probe = probeRunHeal
  * Start stages in parallel groups, guarding earlier services until the last group has launched.
  * The controller owns the cursor across pauses and can rewind it for retry.
  */
-async function runStartStages(batch, { start, active, failed, meets, publish, signal, check = () => {}, now = Date.now, probe = healthy, pollMs = 160 }) {
+async function runStartStages(batch, { start, active, failed, startupFailed = () => false, meets, publish, signal,
+  check = () => {}, now = Date.now, probe = healthy, pollMs = 160 }) {
   const { stages, ignored, startedIds } = batch
+  const failedStage = (index, ids) => ({ reason: ids.some(startupFailed) ? 'startupFailed' : 'exited', index, ids })
   const deadBefore = index => {
     for (let prior = 0; prior < index; prior++) {
       const ids = stages[prior].ids.filter(id => !ignored.has(id) && failed(id))
-      if (ids.length) return { reason: 'exited', index: prior, ids }
+      if (ids.length) return failedStage(prior, ids)
     }
     return null
   }
@@ -243,7 +245,7 @@ async function runStartStages(batch, { start, active, failed, meets, publish, si
     const earlier = deadBefore(index)
     if (earlier) return earlier
     const exited = ids.filter(failed)
-    if (exited.length) return { reason: 'exited', index, ids: exited }
+    if (exited.length) return failedStage(index, exited)
     if (ids.some(active) && index + 1 < stages.length && gate.kind !== 'none' && !batch.skippedGates.has(index)) {
       const started = now()
       const deadline = started + batch.timeoutSeconds * 1000
@@ -255,7 +257,7 @@ async function runStartStages(batch, { start, active, failed, meets, publish, si
         const earlier = deadBefore(index)
         if (earlier) return earlier
         const exited = ids.filter(failed)
-        if (exited.length) return { reason: 'exited', index, ids: exited }
+        if (exited.length) return failedStage(index, exited)
         const running = ids.filter(active)
         if (!running.length) break
         const pending = gate.kind === 'url'

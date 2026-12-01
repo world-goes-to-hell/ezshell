@@ -116,10 +116,13 @@ async function allowedJar({ projectRoot, reference, home = os.homedir() }) {
 
 async function jarHasClass(jar, className, signal = AbortSignal.timeout(LIMITS.timeoutMs)) {
   if (!jarClassName(className)) return false
-  const classEntry = className.replaceAll('.', '/') + '.class'
-  const result = await inspectJar(jar.path, jar.stat, new Set([classEntry]), true, LIMITS.maxJarBytes, signal).catch(() => null)
+  return jarHasEntry(jar, className.replaceAll('.', '/') + '.class', signal)
+}
+
+async function jarHasEntry(jar, entry, signal = AbortSignal.timeout(LIMITS.timeoutMs)) {
+  const result = await inspectJar(jar.path, jar.stat, new Set([entry]), true, LIMITS.maxJarBytes, signal).catch(() => null)
   signal.throwIfAborted()
-  return result?.found.has(classEntry) ?? false
+  return result?.found.has(entry) ?? false
 }
 
 async function copyCheckedJar(jar, destination, signal) {
@@ -402,4 +405,4 @@ async function searchMavenJarFiles(filenames, home = os.homedir()) {
   return matches
 }
 
-module.exports = { searchJars, searchJarClasses, searchMavenJarFiles, allowedJar, jarHasClass, jarClassName, normalizeJarReferences, copyCheckedJar }
+module.exports = { searchJars, searchJarClasses, searchMavenJarFiles, allowedJar, jarHasClass, jarHasEntry, jarClassName, normalizeJarReferences, copyCheckedJar }

@@ -27,7 +27,8 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(repo, 'README.md'), 'demo\n')
   git(repo, 'add', '.')
   git(repo, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'commit', '-m', 'init')
-  git(repo, 'worktree', 'add', '-b', 'feature', feature)
+  git(repo, 'remote', 'add', 'origin', path.join(profile, 'origin'))
+  git(repo, 'update-ref', 'refs/remotes/origin/dev', 'HEAD')
 
   await unlock(driver)
   check('without folders or local terminals only the local work actions are shown', await js(`
@@ -38,10 +39,39 @@ const { check, finish } = createChecks()
 
   // Registered the way the 로컬 작업 dialog does it
   await registerProjects(repo)
+  const branchBadge = q('.local-project-heading .local-branch-switch')
+  const branchDialog = q('.nested-branch-dialog')
+  const chooseBranch = async name => {
+    const choice = `${branchDialog}?.querySelector(${JSON.stringify(`[data-branch="${name}"]`)})`
+    if (!await until(`!!${choice}`, 10000)) throw new Error(`Branch ${name} is missing from the dialog`)
+    await js(`${choice}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+    if (!await until(`!${branchDialog}`, 10000)) throw new Error(await js(`${branchDialog}.textContent`))
+  }
+  if (!await until(`${branchBadge}?.textContent === 'main'`, 15000)) throw new Error('Project branch is missing')
+  await js(`${branchBadge}.click()`)
+  check('a project branch opens its choices without folding the project', await until(`!!${branchDialog} && ${q('.local-project-row')}.getAttribute('aria-expanded') === 'true'`))
+  await chooseBranch('dev')
+  check('switching to a remote-only branch creates its tracking branch and updates the project label',
+    await until(`${branchBadge}?.textContent === 'dev'`) && git(repo, 'rev-parse', '--abbrev-ref', '@{upstream}').toString().trim() === 'origin/dev')
+  await js(`${q('.local-project-head')}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+  await driver.pick('브랜치 변경…')
+  await chooseBranch('main')
+  check('the project menu can switch back to main', await until(`${branchBadge}?.textContent === 'main'`))
+
+  git(repo, 'worktree', 'add', '-b', 'feature', feature)
+  await registerProjects(repo)
   const worktreeRow = (dir) => `[...document.querySelectorAll('.local-worktree')].find(el => el.dataset.worktreePath.toLowerCase() === ${JSON.stringify(dir.toLowerCase())})`
   check('the registered folder shows up with its two worktrees', await until(`${q('.local-project-name')}?.textContent === 'work app' && document.querySelectorAll('.local-worktree').length === 2`, 15000),
     await js(`${q('.local-terms')}?.textContent`))
   check('the main checkout is tagged and each shows its branch', await js(`${worktreeRow(repo)}.textContent.includes('기본') && ${worktreeRow(repo)}.textContent.includes('main') && ${worktreeRow(feature)}.textContent.includes('feature') && !${worktreeRow(feature)}.textContent.includes('기본')`))
+  const featureBadge = `${worktreeRow(feature)}.querySelector('.local-branch-switch')`
+  await js(`${featureBadge}.click()`)
+  await chooseBranch('dev')
+  check('switching the linked worktree updates only its own branch',
+    await until(`${featureBadge}?.textContent === 'dev'`) && git(repo, 'branch', '--show-current').toString().trim() === 'main')
+  await js(`${featureBadge}.click()`)
+  await chooseBranch('feature')
+  check('the linked worktree branch updates again without opening a terminal', await until(`${featureBadge}?.textContent === 'feature' && !document.querySelector('.terminal-tab')`))
   check('no worktree has an open terminal yet', await js(`!document.querySelector('.local-worktree-dot.is-on')`))
 
   check('no past agent sessions are listed in the tree', await js(`!document.querySelector('.local-history, .local-history-row')`))

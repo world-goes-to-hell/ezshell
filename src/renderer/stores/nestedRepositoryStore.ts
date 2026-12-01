@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { pathKey } from '../lib/localWorkspaceTree'
-import { readLocalProjects } from '../lib/localProjectList'
+import { LOCAL_PROJECTS_EVENT, readLocalProjects } from '../lib/localProjectList'
 import type { NestedCheckoutMode, NestedCheckoutResult, NestedRepositoryBranch, NestedRepositoryGroup, NestedRepositoryPullResult, NestedRepositoryStatus } from '../types'
 import { toast } from './toastStore'
 
@@ -233,21 +233,26 @@ function updatedRepositories(state: State, id: string, updates: NestedRepository
 }
 
 /**
- * Switch a nested repository's branch. Without `mode`, Git may refuse over local edits: the result then
+ * Switch a repository's branch. Without `mode`, Git may refuse over local edits: the result then
  * lists those files and nothing changed. `mode` switches with the edits (smart) or past them (force).
  */
-export async function switchNestedRepositoryBranch(root: string, folder: string, branch: NestedRepositoryBranch,
+export async function switchRepositoryBranch(projectFolder: string, root: string, folder: string, branch: NestedRepositoryBranch,
   mode?: NestedCheckoutMode): Promise<{ localChanges: string[] } | { checkout?: NestedCheckoutResult }> {
   const id = pathKey(root)
   const group = useNestedRepositories.getState().groups[id]
-  if (!group) throw new Error('등록된 로컬 작업을 찾을 수 없습니다.')
-  const project = pathKey(group.project)
-  revisions.set(project, ++sequence)
+  const project = pathKey(projectFolder)
+  const isWorktree = folder === '.'
+  if (!isWorktree && (!group || pathKey(group.project) !== project)) throw new Error('등록된 로컬 작업을 찾을 수 없습니다.')
+  if (!isWorktree) revisions.set(project, ++sequence)
   const result = await window.electronAPI.localNestedRepositorySwitchBranch?.({
-    project: group.project, root, folder, branch: { name: branch.name, remote: branch.remote }, ...(mode && { mode })
+    project: projectFolder, root, folder, branch: { name: branch.name, remote: branch.remote }, ...(mode && { mode })
   })
   if (!result?.success) throw new Error(result?.error ?? '브랜치를 바꾸지 못했습니다.')
   if ('localChanges' in result) return { localChanges: result.localChanges }
+  if (isWorktree) {
+    window.dispatchEvent(new Event(LOCAL_PROJECTS_EVENT))
+    return { checkout: result.checkout }
+  }
   revisions.set(project, ++sequence)
   useNestedRepositories.setState(state => {
     const progress = state.progress[id] ?? {}

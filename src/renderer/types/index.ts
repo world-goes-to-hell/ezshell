@@ -143,6 +143,7 @@ export interface RemoteFileTab {
   docId: string
   path: string
   local: boolean
+  projectSearch?: boolean
   dirty: boolean
   hint?: RemoteFileOpenHint
 }
@@ -1028,6 +1029,17 @@ export interface WorkspaceDirectoryEntry {
 
 export type WorkspaceSearchRange = [start: number, end: number]
 
+/** A workspace root from the main window, or the current local document in a file window. */
+export type WorkspaceSearchScope = string | { docId: string }
+
+/** "이 PC 전체" search (src/diskIndex): off = not installed, stopped = installed but not running, refused = the pipe
+ * is not served by the service, lost = the service went away, missing = the indexer is not bundled */
+export type DiskIndexState = 'unsupported' | 'missing' | 'off' | 'stopped' | 'refused' | 'lost' | 'indexing' | 'ready'
+export interface DiskIndexVolume { root: string; entries: number; ready: boolean; error?: string }
+export interface DiskIndexStatus { state: DiskIndexState; update?: boolean; volumes?: DiskIndexVolume[] }
+export interface DiskIndexHit { path: string; folder: boolean }
+export interface DiskIndexSearchResult { results: DiskIndexHit[]; total: number; truncated: boolean; ms: number }
+
 export interface WorkspaceDirectorySearchResult {
   entries: (WorkspaceDirectoryEntry & { path: string; ranges?: WorkspaceSearchRange[] })[]
   truncated: boolean
@@ -1162,6 +1174,8 @@ export interface RunPreset {
   contextXml?: string
   /** Tomcat: jars added to /WEB-INF/lib (approved from a missing-class diagnosis) */
   extraLibs?: string[]
+  /** Tomcat: use the deployed MyBatis jar's DTD in an XML copy for this execution */
+  bundledDtd?: { resource: string; systemId: string }
   /** How the server's output is read (every kind); missing: auto */
   logEncoding?: LogEncoding
 }
@@ -1273,9 +1287,9 @@ export interface RunState {
   reload?: RunReload
   /** Pending proposals for this run, newest first */
   proposals?: RunProposal[]
-  /** crashed: the build before the server failed (the server was not started) */
-  failedAt?: 'prepare'
-  /** Redacted explanation of the last unexpected exit, cleared on the next start. */
+  /** The preparation build failed, or the Tomcat webapp failed to initialize. */
+  failedAt?: 'prepare' | 'startup'
+  /** Redacted explanation of a startup failure or unexpected exit. */
   failureReason?: string
 }
 
@@ -1293,11 +1307,11 @@ export interface RunErrorGroup {
 export interface RunSuggestion {
   id: string
   kind: 'missingClass' | 'jdkVersion' | 'jndi' | 'sourceEncoding' | 'portInUse' | 'mavenHttpBlocked'
-    | 'databaseConnection' | 'databaseAuth' | 'databaseMissing'
+    | 'databaseConnection' | 'databaseAuth' | 'databaseMissing' | 'xmlExternalDtd'
     | 'mavenRepositoryUnavailable' | 'mavenUnauthorized' | 'mavenTls' | 'mavenArtifactMissing' | 'mavenPluginJdk' | 'mavenUserMirror'
     | 'mavenPinnedAvailable' | 'mavenObsoleteJvmOption' | 'mavenSystemJarMissing'
   message: string
-  apply?: 'mavenMirror' | 'mavenUserSettings' | 'tomcatJar' | 'mavenPinned' | 'mavenRunner'
+  apply?: 'mavenMirror' | 'mavenUserSettings' | 'tomcatJar' | 'mavenPinned' | 'mavenRunner' | 'tomcatBundledDtd'
   /** tomcatJar: the jars found with the missing class */
   jars?: JarCandidate[]
   /** tomcatJar: some places could not be searched to the end (limits) */
@@ -1307,6 +1321,7 @@ export interface RunSuggestion {
   reason?: 'notFound' | 'unknownHost' | 'refused' | 'timeout'
   artifact?: string
   systemJar?: { filename: string; path: string; downloadUrl?: string; cachedPaths?: string[] }
+  xmlDtd?: { path: string; resource?: string; source?: string; ibatisMismatch?: true; beanResource?: string; beanSource?: string; bundledJar?: string; applied?: true }
   className?: string
   requiredFeature?: number | null
   classMajor?: number
@@ -1342,7 +1357,7 @@ export interface RunStartOrder {
 export type RunStartProgress = { index: number; total: number; stages: string[][] } & (
   | { status: 'starting' }
   | { status: 'waiting'; gate: RunStageGate; since: number; ids: string[] }
-  | { status: 'paused'; reason: 'timeout' | 'exited' | 'startFailed'; ids: string[]; error?: string }
+  | { status: 'paused'; reason: 'timeout' | 'exited' | 'startFailed' | 'startupFailed'; ids: string[]; error?: string }
   | { status: 'cancelled'; reason: 'cancelled' }
 )
 
@@ -1594,9 +1609,14 @@ declare global {
         Promise<{ success: true } | { success: false; error: string }>
       onLocalShellDevelopmentState?: (callback: (event: { id: string; development: LocalDevelopmentRun | null }) => void) => () => void
       workspaceDirectoryList: (folder: string, relative?: string) => Promise<{ success: true; entries: WorkspaceDirectoryEntry[]; total: number } | { success: false; error: string }>
-      workspaceDirectoryPrepare?: (root: string, refresh?: boolean, includeAll?: boolean) => Promise<{ success: true } | { success: false; error: string }>
-      workspaceDirectorySearch?: (root: string, query: string, includeAll?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceDirectorySearchResult) | { success: false; error: string }>
-      workspaceContentSearch?: (root: string, query: string, caseSensitive?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceContentSearchResult) | { success: false; error: string }>
+      workspaceDirectoryPrepare?: (root: WorkspaceSearchScope, refresh?: boolean, includeAll?: boolean) => Promise<{ success: true } | { success: false; error: string }>
+      workspaceDirectorySearch?: (root: WorkspaceSearchScope, query: string, includeAll?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceDirectorySearchResult) | { success: false; error: string }>
+      workspaceContentSearch?: (root: WorkspaceSearchScope, query: string, caseSensitive?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceContentSearchResult) | { success: false; error: string }>
+      diskIndexStatus?: () => Promise<{ success: true } & DiskIndexStatus | { success: false; error: string; state?: string }>
+      diskIndexSearch?: (query: string, folders?: boolean) => Promise<({ success: true } & DiskIndexSearchResult) | { success: false; error: string; state?: string }>
+      diskIndexEnable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
+      diskIndexDisable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
+      diskIndexReveal?: (path: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitStatus?: (root: string) => Promise<{ success: true; repo: WorkspaceGitStatus | null } | { success: false; error: string }>
       workspaceGitCommitFiles?: (root: string, hash: string) => Promise<{ success: true; files: WorkspaceGitFile[] } | { success: false; error: string }>
       workspaceGitDiff?: (root: string, file: string, hash?: string) => Promise<({ success: true } & WorkspaceGitDiff) | { success: false; error: string }>
@@ -1617,7 +1637,7 @@ declare global {
       /** The owners of a repository changed (at most every 0.5s): read them again. Returns the cleanup. */
       onWorkspaceFileOwnersChanged?: (callback: (event: { root: string }) => void) => () => void
       /** A file on this PC in the file window; `relative` is relative to `root` */
-      localFileOpen?: (root: string, relative: string, mode: 'edit' | 'preview', label?: string, options?: { compareHead?: boolean; line?: number }) => Promise<{ success: true } | { success: false; error: string }>
+      localFileOpen?: (root: WorkspaceSearchScope, relative: string, mode: 'edit' | 'preview', label?: string, options?: { compareHead?: boolean; line?: number }) => Promise<{ success: true } | { success: false; error: string }>
       localFileReveal?: (root: string, relative: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo' } | { success: false; error: string }>
       workspaceGitUpstream: (root: string) => Promise<{ success: true; comparison: WorkspaceGitUpstreamComparison | null } | { success: false; error: string }>
@@ -1802,6 +1822,7 @@ declare global {
       runPresetBundleDelete?: (projectFolder: string, id: string) => Promise<RunPresetResult & { bundles?: RunBundle[] }>
       runPresetErrors?: (projectFolder: string, id: string) => Promise<RunPresetResult & { groups: RunErrorGroup[] }>
       runPresetDiagnosis?: (worktreeFolder: string, id: string) => Promise<RunPresetResult & { suggestions?: RunSuggestion[] }>
+      runPresetOpenDiagnosticSource?: (worktreeFolder: string, id: string, suggestionId: string, kind: 'bean' | 'config') => Promise<RunPresetResult>
       runPresetMavenPinStatus?: (worktreeFolder: string, id: string) => Promise<RunPresetResult & { pinned?: boolean }>
       runPresetExportMavenPin?: (worktreeFolder: string, id: string, options?: RunPresetOptions) => Promise<RunPresetResult>
       runPresetDeleteMavenPin?: (worktreeFolder: string, id: string, options?: RunPresetOptions) => Promise<RunPresetResult>
@@ -1861,6 +1882,8 @@ declare global {
       // Server file window (edit / preview); absent until the app restarts after an update
       openRemoteFile?: (sessionId: string, sessionName: string, remotePath: string, mode: RemoteFileMode) => Promise<RemoteFileResult<{ existing: boolean }>>
       remoteFileLoad?: (docId: string) => Promise<RemoteFileResult<RemoteFileLoaded>>
+      remoteFileProjectRoot?: (docId: string) => Promise<RemoteFileResult<{ root: string }>>
+      onRemoteFileProjectLocked?: (callback: () => void) => () => void
       remoteFileFindDefinitions?: (docId: string, name: string) => Promise<RemoteFileResult<{ results: ConfigDefinition[]; scanned: number; truncated: boolean }>>
       remoteFileOpenDefinition?: (docId: string, key: string) => Promise<RemoteFileResult<object>>
       remoteFileWindowState?: () => Promise<RemoteFileResult<RemoteFileWindowState>>

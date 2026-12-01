@@ -269,7 +269,7 @@ function RunTable({ runs, name, roots, branch, target }: {
                   onDiagnose: () => setDialog({ kind: 'diagnose', preset }),
                   onSend: () => setDialog({ kind: 'send', preset })
                 }).filter(item => item.id !== 'panel')
-                const primary = actions.find(item => item.enabled && (kind === 'unresponsive' ? item.id === 'restart' : ['start', 'stop', 'restart'].includes(item.id)))
+                const primary = actions.find(item => item.enabled && (kind === 'unresponsive' || kind === 'startupFailed' ? item.id === 'restart' : ['start', 'stop', 'restart'].includes(item.id)))
                 const open = actions.find(item => item.id === 'open' && item.enabled)
                 const waiting = batch?.status === 'waiting' && batch.ids.includes(id)
                 const queued = batch && batch.status !== 'cancelled' && batch.stages.slice(batch.index + 1).some(stage => stage.includes(id))
@@ -352,7 +352,7 @@ function RunProgress({ batch, actions }: {
 }) {
   const step = `${batch.index + 1}/${batch.total}단계`
   const paused = batch.status === 'paused' ? batch : null
-  const detail = paused && { timeout: '대기 시간 초과', exited: '비정상 종료', startFailed: '시작 실패' }[paused.reason]
+  const detail = paused && { timeout: '대기 시간 초과', exited: '비정상 종료', startFailed: '시작 실패', startupFailed: '웹앱 초기화 실패' }[paused.reason]
   return <div className="workspace-runs-progress" data-paused={Boolean(paused) || undefined}>
     <span role="status" title={paused?.error}>{step}{detail ? ` · ${detail}` : ''}</span>
     <progress aria-label="기동 순서 진행" max={batch.total} value={batch.index + 1} />

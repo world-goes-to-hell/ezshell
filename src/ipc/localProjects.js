@@ -293,22 +293,24 @@ function requireSearchQuery(value) {
  */
 function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = null, git: localGit = null, gitCommit = null, fileOwners = null,
   openDevelopmentTask, changeDevelopmentTask, openFolder = null, confirmNestedGit, nestedRepositoryTrustFile, confirmNestedRepositoryTrust,
-  onSlow = null, now = Date.now }) {
+  editorProjects, onSlow = null, now = Date.now }) {
   registerNestedRepositoryIpc({ ipcMain, fromMainWindow, isLocked, discover: root => nestedRepositoriesOf(root, true),
     worktrees: listWorktrees, confirmSettings: confirmNestedGit, trustFile: nestedRepositoryTrustFile,
     confirmTrust: confirmNestedRepositoryTrust })
   const directorySearch = createDirectorySearch()
   let searchGeneration = 0
   let preparation = 0
+  const pendingSearches = new Map()
   const checkSearch = (generation) => {
     if (isLocked() || generation !== searchGeneration) throw new Error('잠금 해제 후 이용할 수 있습니다.')
   }
-  const handle = (channel, fallback, run) => {
+  const handle = (channel, fallback, run, allowed = fromMainWindow) => {
     ipcMain.handle(channel, async (event, input) => {
-      if (!fromMainWindow(event) || isLocked()) return { success: false, error: '잠금 해제 후 본창에서 이용할 수 있습니다.' }
+      if (isLocked() || !allowed(event, input)) return { success: false, error: allowed === fromMainWindow
+        ? '잠금 해제 후 본창에서 이용할 수 있습니다.' : '잠금 해제 후 본창이나 로컬 파일 편집기에서 이용할 수 있습니다.' }
       const started = now()
       try {
-        return { success: true, ...await run(input) }
+        return { success: true, ...await run(input, event) }
       } catch (error) {
         const detail = error.stderr?.trim() || (error.code ? '' : error.message)
         return { success: false, error: detail ? detail.slice(0, 500) : fallback }
@@ -322,25 +324,33 @@ function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = nu
       }
     })
   }
-  const handleSearch = (channel, fallback, run) => {
-    let pending
-    handle(channel, fallback, async ({ root, query, worktreeOnly, includeAll, regex } = {}) => {
-      const term = regex === true && channel === 'workspace-directory-search' ? checkContentQuery(query) : requireSearchQuery(query)
+  const canSearchProject = (event, request) => typeof request?.root === 'object' && request.root !== null
+    ? editorProjects?.allows(event, request.root.docId) : fromMainWindow(event)
+  const resolveSearchRoot = (event, root) => typeof root === 'object' && root !== null
+    ? editorProjects.rootOf(event, root.docId) : roots.resolveRoot(root)
+  const handleSearch = (channel, fallback, run, { projectFiles = false, queryOf = requireSearchQuery } = {}) => {
+    const allowed = projectFiles ? canSearchProject : fromMainWindow
+    handle(channel, fallback, async (request = {}, event) => {
+      const { root, query, regex } = request
+      const term = queryOf(query, regex === true)
       const generation = searchGeneration
-      pending?.abort()
+      const key = `${channel}:${event.sender.id}`
+      pendingSearches.get(key)?.abort()
       const controller = new AbortController()
-      pending = controller
+      pendingSearches.set(key, controller)
       try {
-        const folder = await roots.resolveRoot(root)
+        const folder = await (projectFiles ? resolveSearchRoot(event, root) : roots.resolveRoot(root))
         controller.signal.throwIfAborted()
         checkSearch(generation)
-        const result = await run(folder, term, controller.signal, worktreeOnly === true, includeAll === true, regex === true)
+        const result = await run(folder, term, controller.signal, request)
+        controller.signal.throwIfAborted()
         checkSearch(generation)
+        if (!allowed(event, request)) throw new Error('검색할 파일이 바뀌었습니다. 다시 검색해 주세요.')
         return result
       } finally {
-        if (pending === controller) pending = null
+        if (pendingSearches.get(key) === controller) pendingSearches.delete(key)
       }
-    })
+    }, allowed)
   }
   handle('local-project-inspect', '폴더의 Git 정보를 읽지 못했습니다.', inspectLocalProject)
   // 파일 탐색기로 열기 (the sidebar's project and worktree menu). openFolder (shell.openPath) runs a file, so
@@ -465,36 +475,28 @@ function registerLocalProjectIpc({ ipcMain, fromMainWindow, isLocked, roots = nu
       if (!isLocalFilePath(directory)) throw new Error('이 PC의 Git 저장소만 비교할 수 있습니다.')
       return readWorkspaceUpstream(directory)
     })
-    handle('workspace-directory-prepare', '폴더를 검색하지 못했습니다.', async ({ root, refresh, includeAll } = {}) => {
+    handle('workspace-directory-prepare', '폴더를 검색하지 못했습니다.', async ({ root, refresh, includeAll } = {}, event) => {
       const generation = searchGeneration
       const request = ++preparation
-      const folder = await roots.resolveRoot(root)
+      const folder = await resolveSearchRoot(event, root)
       checkSearch(generation)
       if (request === preparation) directorySearch.prepare(folder, refresh === true, includeAll === true)
       return {}
-    })
-    handleSearch('workspace-directory-search', '폴더를 검색하지 못했습니다.', directorySearch.search)
-    // 프로젝트 검색's content search: a new one ends the one before (its git grep is stopped)
-    let contentSearch = null
-    handle('workspace-content-search', '파일 내용을 검색하지 못했습니다.', async ({ root, query, caseSensitive, regex } = {}) => {
-      checkContentQuery(query)
-      contentSearch?.abort()
-      const controller = new AbortController()
-      contentSearch = controller
-      try {
-        const folder = await roots.resolveRoot(root)
-        const result = await searchContent(folder, query, { caseSensitive: caseSensitive === true, regex: regex === true, signal: controller.signal })
-        if (isLocked()) throw new Error('잠금 해제 후 이용할 수 있습니다.')
-        return result
-      } finally {
-        if (contentSearch === controller) contentSearch = null
-      }
-    })
-    handleSearch('workspace-git-search', 'Git 기록을 검색하지 못했습니다.', searchWorkspaceGit)
+    }, canSearchProject)
+    handleSearch('workspace-directory-search', '폴더를 검색하지 못했습니다.',
+      (folder, term, signal, { includeAll, regex }) => directorySearch.search(folder, term, signal, false, includeAll === true, regex === true),
+      { projectFiles: true, queryOf: (query, regex) => regex ? checkContentQuery(query) : requireSearchQuery(query) })
+    handleSearch('workspace-content-search', '파일 내용을 검색하지 못했습니다.',
+      (folder, term, signal, { caseSensitive, regex }) => searchContent(folder, term, { caseSensitive: caseSensitive === true, regex: regex === true, signal }),
+      { projectFiles: true, queryOf: checkContentQuery })
+    handleSearch('workspace-git-search', 'Git 기록을 검색하지 못했습니다.',
+      (folder, term, signal, { worktreeOnly }) => searchWorkspaceGit(folder, term, signal, worktreeOnly === true))
   }
   return {
     clearSearches() {
       searchGeneration++
+      for (const pending of pendingSearches.values()) pending.abort()
+      pendingSearches.clear()
       directorySearch.clear()
       repositoryScans.clear()
       clearReadRepoCache()

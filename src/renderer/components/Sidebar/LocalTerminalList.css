@@ -222,7 +222,8 @@
   color: var(--text-primary);
 }
 
-.local-project-row {
+.local-project-row,
+.local-project-heading {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -241,9 +242,16 @@
   cursor: pointer;
 }
 
-.local-project-row:hover,
+.local-project-heading:hover,
+.local-project-head > .local-project-row:hover,
 .local-project-row:focus-visible {
   background: color-mix(in srgb, var(--local-project-color) 12%, var(--bg-hover));
+}
+
+.local-project-heading > .local-project-row {
+  flex: 0 1 auto;
+  width: auto;
+  padding: 0;
 }
 
 .local-project-row:focus-visible {
@@ -432,6 +440,24 @@
   cursor: pointer;
 }
 
+.local-worktree-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.local-worktree-heading > .local-worktree-open {
+  width: 100%;
+}
+
+.local-worktree-heading.has-branch-switch {
+  padding-block-end: 4px;
+}
+
+.has-branch-switch > .local-worktree-open {
+  min-height: 0;
+  padding-block-end: 2px;
+}
+
 .local-worktree-open:hover,
 .local-worktree-open:focus-visible,
 .local-section-toggle:hover,
@@ -489,6 +515,33 @@
 
 .local-worktree-branch svg {
   flex: none;
+}
+
+.local-branch-switch {
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+
+.local-branch-switch:hover {
+  color: var(--text-primary);
+  background: var(--bg-modifier-hover);
+}
+
+.local-branch-switch:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.local-project-extras > .local-branch-switch {
+  padding: 2px;
+}
+
+.local-worktree-heading > .local-branch-switch {
+  max-width: calc(100% - 26px);
+  margin-inline-start: 26px;
+  padding: 0 2px;
 }
 
 .local-worktree-branch-name {

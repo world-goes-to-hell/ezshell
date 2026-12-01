@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiGitBranchLine } from 'react-icons/ri'
 import type { NestedCheckoutMode, NestedCheckoutResult, NestedRepositoryBranch } from '../../types'
-import { switchNestedRepositoryBranch } from '../../stores/nestedRepositoryStore'
+import { switchRepositoryBranch } from '../../stores/nestedRepositoryStore'
 import { NestedCheckoutNotice, NestedCheckoutProblem } from './NestedCheckoutProblem'
 
 const branchKey = ({ name, remote }: NestedRepositoryBranch) => `${remote ?? ''}:\0${name}`
 
-export function NestedRepositoryBranchDialog({ project, root, folder, onClose }: {
+export function RepositoryBranchDialog({ project, root, folder, onClose }: {
   project: string
   root: string
   folder: string
@@ -49,7 +49,7 @@ export function NestedRepositoryBranchDialog({ project, root, folder, onClose }:
     setSaving(true)
     setError('')
     try {
-      const outcome = await switchNestedRepositoryBranch(root, folder, branch, mode)
+      const outcome = await switchRepositoryBranch(project, root, folder, branch, mode)
       if ('localChanges' in outcome) {
         setProblem({ branch, files: outcome.localChanges })
         return
@@ -85,7 +85,7 @@ export function NestedRepositoryBranchDialog({ project, root, folder, onClose }:
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content className="modal-content nested-branch-dialog">
           <Dialog.Title className="modal-title"><RiGitBranchLine size={18} aria-hidden="true" /> {problem ? '체크아웃 문제' : '브랜치 변경'}</Dialog.Title>
-          <Dialog.Description className="nested-branch-folder">{folder}</Dialog.Description>
+          <Dialog.Description className="nested-branch-folder">{folder === '.' ? root : folder}</Dialog.Description>
           {notice && <NestedCheckoutNotice branch={notice.branch} result={notice.result} onClose={onClose} />}
           {problem && !notice && <>
             <NestedCheckoutProblem branch={problem.branch.name} files={problem.files} busy={saving}

@@ -585,6 +585,26 @@ const remoteFileIpc = registerRemoteFileIpc({
   }
 });
 
+// ==================== Disk index ("이 PC 전체" file name search) ====================
+// docs/plan/2026-12-01-disk-index-service.md: names from the ezshell-indexer service, through its bridge
+{
+  const { createDiskIndexClient } = require('./src/diskIndex/client.js');
+  const { createDiskIndexSetup, indexerPath } = require('./src/diskIndex/setup.js');
+  const { registerDiskIndexIpc } = require('./src/diskIndex/ipc.js');
+  // Unpackaged, this bundle runs from out/main: the cargo output is under the repository two folders up
+  const exePath = indexerPath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, appPath: path.join(__dirname, '..', '..') });
+  const diskIndexClient = createDiskIndexClient({ exePath });
+  registerDiskIndexIpc({
+    ipcMain,
+    fromMainWindow: (event) => fromMainWindow(event),
+    isLocked: () => isAppLocked,
+    client: diskIndexClient,
+    setup: createDiskIndexSetup({ exePath }),
+    reveal: (file) => shell.showItemInFolder(file)
+  });
+  app.on('will-quit', () => diskIndexClient.close());
+}
+
 const pendingExplorerFiles = new Set(explorerFile ? [explorerFile] : []);
 let openingExplorerFiles = false;
 
@@ -707,6 +727,8 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
     const { screen } = require('electron');
     return screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   },
+  // Every display gets an overlay; the region is chosen on any of them (2026-12-01 user request)
+  getDisplays: () => require('electron').screen.getAllDisplays(),
   isAvailable: () => process.platform === 'win32' && !isAppLocked && mainWindow && !mainWindow.isDestroyed()
     && !(mainWindow.isFocused() && shortcutRecorder === mainWindow.webContents),
   pausePointerEffects: () => globalPointerEffects.pauseForCapture(BrowserWindow.getAllWindows()
@@ -1541,6 +1563,7 @@ const runPresets = createRunPresets({
 });
 const runPresetIpc = registerRunPresetIpc({
   ipcMain, controller: runPresets, fromMainWindow, isLocked: () => isAppLocked,
+  openDiagnosticFile: remoteFileIpc.openLocalEditor,
   chooseWorkspaceFolder: async defaultPath => {
     const result = await dialog.showOpenDialog(mainWindow, { title: '이클립스 워크스페이스 선택', defaultPath, properties: ['openDirectory'] });
     return result.canceled ? null : result.filePaths[0];
@@ -1566,6 +1589,7 @@ app.on('will-quit', () => {
 });
 const localProjectIpc = require('./src/ipc/localProjects.js').registerLocalProjectIpc({
   ipcMain, fromMainWindow, isLocked: () => isAppLocked, roots: localRoots, git: localGit,
+  editorProjects: remoteFileIpc.editorProjects,
   onSlow: (channel, took) => errorLog.record('slow', `${channel} 응답에 ${took}ms`),
   gitCommit: require('./src/localFiles/gitCommit.js'), fileOwners: agentFileOwners,
   openDevelopmentTask: (task, size, allowed) => getLocalShells().openDevelopmentTask(task, size, allowed),

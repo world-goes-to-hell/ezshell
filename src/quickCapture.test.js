@@ -37,6 +37,8 @@ function setup(result = { action: 'copy', region: selection, comment: '' }, opti
         executeJavaScript: vi.fn(async code => {
           scripts.push(code)
           if (code.includes('waitChip')) return new Promise(resolve => { this.choose = resolve })
+          // Several displays: the page answers when the user starts a drag on it
+          if (code.includes('waitRegionStart')) return new Promise(resolve => { this.startRegion = resolve })
           if (!/pickCaptureRegion|chooseCaptureTarget|waitCaptureTarget|captureNotice/.test(code)) return undefined
           const next = actions.shift()
           // 'hold': the overlay is still open and the user has not chosen anything yet
@@ -78,6 +80,65 @@ function setup(result = { action: 'copy', region: selection, comment: '' }, opti
 }
 
 describe('the quick screen capture', () => {
+  // 2026-12-01 user request: the region could be chosen only on the display under the pointer
+  describe('on several displays', () => {
+    const second = { id: 8, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 }, workArea: { x: 0, y: 0, width: 1920, height: 1040 } }
+    const secondImage = () => ({
+      toDataURL: () => 'data:image/png;base64,second', isEmpty: () => false, getSize: () => ({ width: 1920, height: 1080 }),
+      crop: vi.fn(region => ({ toPNG: () => Buffer.from('second png'), getSize: () => region, toDataURL: () => 'data:,', toBitmap: () => Buffer.alloc(4) }))
+    })
+    const twoDisplays = (result, image2 = secondImage()) => {
+      const env = setup(result, { getDisplays: () => [second, env0display] })
+      const env0display = env.display
+      env.desktopCapturer.getSources.mockImplementation(async () => [{ display_id: '8', thumbnail: image2 }, { display_id: '5', thumbnail: env.image }])
+      return { ...env, image2 }
+    }
+
+    it('opens an overlay on every display, the one under the pointer focused, and keeps the one where a drag starts', async () => {
+      const { capture, windows, desktopCapturer, display, focusWindow } = twoDisplays(['hold', 'hold'])
+      const started = capture.start()
+      await vi.waitFor(() => expect(windows[1]?.startRegion).toBeTypeOf('function'))
+      expect(windows.map(win => win.options.x)).toEqual([display.bounds.x, second.bounds.x])
+      expect(desktopCapturer.getSources).toHaveBeenCalledWith({ types: ['screen'], thumbnailSize: { width: 1920, height: 1080 } })
+      expect(windows[0].focus).toHaveBeenCalledOnce()
+      expect(windows[1].focus).not.toHaveBeenCalled()
+      windows[1].startRegion(true)
+      await vi.waitFor(() => expect(windows[0].destroyed).toBe(true))
+      expect(windows[1].destroyed).not.toBe(true)
+      capture.cancel()
+      expect(await started).toBe(false)
+      expect(windows[1].destroyed).toBe(true)
+    })
+
+    it('copies from the screen of the display it was chosen on', async () => {
+      const copy = { action: 'copy', region: selection, comment: '' }
+      const { capture, windows, image, image2, clipboard, onError } = twoDisplays(['hold', copy])
+      expect(await capture.start()).toBe(true)
+      expect(image2.crop).toHaveBeenCalledWith({ x: 480, y: 540, width: 960, height: 270 })
+      expect(image.crop).not.toHaveBeenCalled()
+      expect(clipboard.write).toHaveBeenCalledOnce()
+      expect(windows.every(win => win.destroyed)).toBe(true)
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('closes every overlay when one is closed with Esc before any drag', async () => {
+      const { capture, windows, clipboard, onError } = twoDisplays([{ action: 'close' }, 'hold'])
+      expect(await capture.start()).toBe(false)
+      expect(windows).toHaveLength(2)
+      expect(windows.every(win => win.destroyed)).toBe(true)
+      expect(clipboard.write).not.toHaveBeenCalled()
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it('leaves out a display whose screen could not be read', async () => {
+      const copy = { action: 'copy', region: selection, comment: '' }
+      const { capture, windows, desktopCapturer, image } = twoDisplays([copy])
+      desktopCapturer.getSources.mockImplementation(async () => [{ display_id: '5', thumbnail: image }])
+      expect(await capture.start()).toBe(true)
+      expect(windows).toHaveLength(1)
+    })
+  })
+
   it('applies the validated palette before showing each newly opened overlay', async () => {
     const copy = { action: 'copy', region: selection, comment: '' }
     const { capture, windows } = setup([copy, copy])

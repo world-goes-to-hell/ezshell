@@ -45,6 +45,20 @@ async function realDirectory(value) {
   }
 }
 
+/** Resolve a relative path inside an already authorized, canonical root. */
+async function resolveInsideRoot(base, relative) {
+  if (typeof relative !== 'string' || CONTROL.test(relative) || path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) {
+    throw new LocalPathError(MESSAGES.path)
+  }
+  const joined = path.join(base, relative)
+  const real = await fs.promises.realpath(joined).catch(() => null)
+  if (!real) throw new LocalPathError(MESSAGES.path)
+  if (!sameOrInside(key(base), key(real))) throw new LocalPathError(MESSAGES.outside)
+  // A link, `.git.` or a short name (GIT~1) can resolve to `.git`.
+  if (inGitFolder(relative) || inGitFolder(real)) throw new LocalPathError(MESSAGES.path)
+  return { root: base, path: real, relative: path.relative(base, real) }
+}
+
 /**
  * `knownFolders()` gives (or resolves with) the folders main knows: the open local shells' start and
  * current folders.
@@ -101,21 +115,7 @@ function createLocalRoots({ knownFolders, repoFolders, now = Date.now }) {
    * and the real path must still be inside the root.
    */
   async function resolveInside(root, relative) {
-    const base = await resolveRoot(root)
-    if (typeof relative !== 'string' || CONTROL.test(relative) || path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) {
-      throw new LocalPathError(MESSAGES.path)
-    }
-    const joined = path.join(base, relative)
-    let real
-    try {
-      real = await fs.promises.realpath(joined)
-    } catch {
-      throw new LocalPathError(MESSAGES.path)
-    }
-    if (!sameOrInside(key(base), key(real))) throw new LocalPathError(MESSAGES.outside)
-    // Checked on the real path too: a link, `.git.` or a short name (GIT~1) resolves to `.git`
-    if (inGitFolder(relative) || inGitFolder(real)) throw new LocalPathError(MESSAGES.path)
-    return { root: base, path: real, relative: path.relative(base, real) }
+    return resolveInsideRoot(await resolveRoot(root), relative)
   }
 
   /**
@@ -133,4 +133,4 @@ function createLocalRoots({ knownFolders, repoFolders, now = Date.now }) {
   return { resolveRoot, resolveInside, resolveRepoRoot }
 }
 
-module.exports = { createLocalRoots, LocalPathError, MESSAGES, sameOrInside }
+module.exports = { createLocalRoots, LocalPathError, MESSAGES, sameOrInside, realDirectory, resolveInsideRoot }

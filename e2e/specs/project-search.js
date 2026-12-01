@@ -35,19 +35,19 @@ async function findPage(match, timeout) {
 
   const driver = await connect()
   const { js, until, send, type } = driver
-  const key = async (type, keyName, code, vk, modifiers = 0) => send('Input.dispatchKeyEvent', { type, key: keyName, code, windowsVirtualKeyCode: vk, modifiers })
-  const shiftTap = async () => {
-    await key('rawKeyDown', 'Shift', 'ShiftLeft', 16, 8)
-    await key('keyUp', 'Shift', 'ShiftLeft', 16, 0)
+  const key = (type, keyName, code, vk, modifiers = 0, page = driver) => page.send('Input.dispatchKeyEvent', { type, key: keyName, code, windowsVirtualKeyCode: vk, modifiers })
+  const shiftTap = async page => {
+    await key('rawKeyDown', 'Shift', 'ShiftLeft', 16, 8, page)
+    await key('keyUp', 'Shift', 'ShiftLeft', 16, 0, page)
     await sleep(80)
   }
-  const ctrlShiftF = async () => {
-    await key('rawKeyDown', 'F', 'KeyF', 70, 2 | 8)
-    await key('keyUp', 'F', 'KeyF', 70, 0)
+  const ctrlShiftF = async page => {
+    await key('rawKeyDown', 'F', 'KeyF', 70, 2 | 8, page)
+    await key('keyUp', 'F', 'KeyF', 70, 0, page)
   }
   const dialog = `document.querySelector('.project-search')`
   const selectedMode = `${dialog}?.querySelector('.project-search-mode[aria-selected="true"]')?.textContent ?? ''`
-  const setQuery = query => js(`(${SET})(document.querySelector('.project-search-input > input'), ${JSON.stringify(query)})`)
+  const setQuery = (query, page = driver) => page.js(`(${SET})(document.querySelector('.project-search-input > input'), ${JSON.stringify(query)})`)
   const focusTerminal = async () => {
     await js(`document.querySelector('.local-terminal-pane textarea.xterm-helper-textarea')?.focus()`)
     return until(`document.activeElement?.classList.contains('xterm-helper-textarea')`, 5000)
@@ -133,7 +133,42 @@ async function findPage(match, timeout) {
     check('a content result opens the file at its line', !!lineFile &&
       await lineFile.page.until(`(document.querySelector('.cm-activeLine')?.textContent || '').includes('needle-in-project')`, 15000),
       lineFile ? await lineFile.page.js(`document.querySelector('.cm-activeLine')?.textContent ?? 'no active line'`) : 'no window')
-    if (lineFile) await closeFile(lineFile)
+    if (lineFile) {
+      const editor = lineFile.page
+      const activeEditor = `document.querySelector('.remote-file-pane:not([hidden]) .cm-content')`
+      const focusEditor = () => editor.js(`${activeEditor}?.focus()`)
+      await focusEditor()
+      await shiftTap(editor)
+      await shiftTap(editor)
+      check('Shift twice in the file editor opens name search for the open file’s project', await editor.until(`
+        (${selectedMode}).includes('파일') && ${dialog}?.querySelector('.project-search-project')?.textContent.includes('search project')`))
+      await setQuery('README.md', editor)
+      const readme = `[...document.querySelectorAll('.project-search-row.is-file')].find(row => row.textContent.includes('README.md'))`
+      if (!await editor.until(`!!${readme}`)) throw new Error('Project file not found from the editor')
+      await key('rawKeyDown', 'Enter', 'Enter', 13, 0, editor)
+      check('the filename result opens in another tab of the same editor', await editor.until(`
+        !${dialog} && ${activeEditor}?.textContent.includes('# search project') && document.querySelectorAll('.remote-file-pane').length === 2`))
+      await focusEditor()
+      await key('rawKeyDown', 'a', 'KeyA', 65, 2, editor)
+      await key('keyUp', 'a', 'KeyA', 65, 0, editor)
+      await ctrlShiftF(editor)
+      check('Ctrl+Shift+F in the editor searches project contents with the selected text', await editor.until(`
+        (${selectedMode}).includes('내용') && ${box}?.value === '# search project'`))
+      await setQuery('needle-in-project', editor)
+      if (!await editor.until(`!!document.querySelector('.project-search-row.is-line') && (${results}).includes('250')`)) {
+        throw new Error('Project content not found from the editor')
+      }
+      await editor.shot('project-search-editor')
+      await key('rawKeyDown', 'Enter', 'Enter', 13, 0, editor)
+      check('the content result activates the open editor tab at its matching line', await editor.until(`
+        !${dialog} && document.querySelector('.remote-file-pane:not([hidden]) .cm-activeLine')?.textContent.includes('needle-in-project')`))
+      await focusEditor()
+      await ctrlShiftF(editor)
+      if (!await editor.until(`!!${dialog}`)) throw new Error('Editor search did not reopen')
+      await key('rawKeyDown', 'Escape', 'Escape', 27, 0, editor)
+      check('Escape returns keyboard focus to the editor', await editor.until(`!${dialog} && document.activeElement === ${activeEditor}`))
+      await closeFile(lineFile)
+    }
 
     await js('window.focus()')
     await focusTerminal()

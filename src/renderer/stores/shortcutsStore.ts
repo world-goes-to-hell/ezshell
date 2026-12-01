@@ -181,7 +181,7 @@ const defaultShortcuts: Shortcut[] = [
     category: 'navigation',
     action: 'openProjectFileSearch',
     fixed: true,
-    note: 'Shift 를 빠르게 두 번 · 터미널에서도 동작'
+    note: 'Shift 를 빠르게 두 번 · 터미널과 로컬 파일 편집기에서도 동작'
   },
   {
     id: 'project-content-search',
@@ -189,7 +189,7 @@ const defaultShortcuts: Shortcut[] = [
     description: '프로젝트 내용 검색',
     category: 'navigation',
     action: 'openProjectContentSearch',
-    note: '터미널에서도 동작'
+    note: '터미널과 로컬 파일 편집기에서도 동작'
   },
   {
     id: 'next-tab',

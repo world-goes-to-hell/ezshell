@@ -1,12 +1,13 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { pathToFileURL } = require('node:url')
 const { parseXml } = require('../sessionImport/filezilla.js')
 const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 const { sameOrInside } = require('../localFiles/roots.js')
 const { eclipseTestSource } = require('./eclipseProject.js')
 const { javaCharset, javaLogOptions, windowsConsoleEncoding } = require('./developmentEncoding.js')
 const { mavenVersionFromHome } = require('../runtimes/apacheToolHome.js')
-const { allowedJar, jarHasClass, jarClassName, copyCheckedJar } = require('../runtimes/jarSearch.js')
+const { allowedJar, jarHasClass, jarHasEntry, jarClassName, copyCheckedJar } = require('../runtimes/jarSearch.js')
 const { ownerExited } = require('./runScratch.js')
 
 const XML_LIMIT = 256 * 1024
@@ -17,6 +18,9 @@ const activeBases = new Set()
 const MODELS = ['maven', 'ant', 'eclipse']
 const BAD_ARGUMENTS = 'Tomcat VM 인자를 한 줄에 입력하고 공백이 있는 인자는 따옴표로 묶어 주세요.'
 const BAD_WEBAPP = '워크트리 안에서 WEB-INF가 있는 웹 폴더를 선택해 주세요.'
+const MYBATIS_DTD_ENTRY = 'org/apache/ibatis/builder/xml/mybatis-3-config.dtd'
+const MYBATIS_DOCTYPE = /^(\uFEFF?(?:<\?xml\s+[^?]*\?>)?(?:\s|<!--[\s\S]*?-->)*<!DOCTYPE\s+configuration\s+PUBLIC\s+(?:"-\/\/mybatis\.org\/\/DTD Config 3\.0\/\/EN"|'-\/\/mybatis\.org\/\/DTD Config 3\.0\/\/EN')\s*)(["'])([^"'\r\n]+)\2(\s*>)/
+const DTD_FILE_PATH = /^(?:file:\/+|[A-Za-z]:[\\/]|[\\/])(?![\\/])(?:[^\r\n"'<>]{0,490}[\\/])?mybatis-3-config\.dtd$/i
 
 function vmOptionTokens(raw, invalid = BAD_ARGUMENTS, combineModuleOptions = false) {
   if (typeof raw !== 'string' || raw.length > 4096 || /[\x00-\x08\x0a-\x1f\x7f\u2028\u2029]/u.test(raw)) throw new Error(invalid)
@@ -176,6 +180,72 @@ function xmlEscape(value) {
   return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char])
 }
 
+const dtdOrigin = value => typeof value === 'string' && DTD_FILE_PATH.test(value) && !/[\p{Cc}\p{Cf}]/u.test(value)
+const xmlResource = value => typeof value === 'string' && value.length <= 384 && /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.xml$/i.test(value)
+  && value.split('/').every(part => !['.', '..', '.git'].includes(part.toLowerCase()))
+
+function normalizeTomcatDtd(value) {
+  if (value === undefined) return undefined
+  if (!value || !xmlResource(value.resource) || !dtdOrigin(value.systemId)) throw new Error('Tomcat에 사용할 DTD 설정을 확인해 주세요.')
+  return { resource: value.resource, systemId: value.systemId }
+}
+
+async function mybatisDtdXml(webapp, resource) {
+  if (!xmlResource(resource)) return null
+  const file = await local(path.join(webapp, 'WEB-INF', 'classes', resource))
+  if (!file?.stat.isFile() || file.stat.size > XML_LIMIT || !sameOrInside(webapp, file.path)) return null
+  let xml
+  try {
+    const handle = await fs.open(file.path, 'r')
+    try {
+      const buffer = Buffer.alloc(XML_LIMIT + 1)
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+      const data = buffer.subarray(0, bytesRead)
+      if (bytesRead > XML_LIMIT || data.includes(0)) return null
+      xml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
+    } finally { await handle.close() }
+  } catch { return null }
+  const encoding = /^\uFEFF?<\?xml\s+[^?]*\bencoding\s*=\s*["']([^"']+)/i.exec(xml)?.[1]
+  if (encoding && encoding.toLowerCase() !== 'utf-8') return null
+  const declaration = MYBATIS_DOCTYPE.exec(xml)
+  return declaration && dtdOrigin(declaration[3]) ? { xml, declaration, resource, systemId: declaration[3] } : null
+}
+
+async function mybatisDtdJar(webapp, signal) {
+  const files = (await tomcatJars(webapp, 'WEB-INF/lib')).filter(file => /^mybatis-\d[\w.-]*\.jar$/i.test(path.basename(file)))
+  if (files.length > 16) return null
+  const jars = await Promise.all(files.map(async file => {
+    const jar = await allowedJar({ projectRoot: webapp, reference: file })
+    return jar && await jarHasEntry(jar, MYBATIS_DTD_ENTRY, signal) ? jar : null
+  }))
+  const matching = jars.filter(Boolean)
+  return matching.length === 1 ? matching[0] : null
+}
+
+async function bundledTomcatDtd(worktree, preset, finding, major) {
+  if (preset.kind !== 'tomcat' || !(major >= 8) || preset.prepare?.tool === 'eclipse' || !finding?.ibatisMismatch) return null
+  const webapp = await webDirectory(worktree, preset.webapp).catch(() => null)
+  const source = webapp && await mybatisDtdXml(webapp, finding.resource)
+  const normalized = value => value.replace(/\\/g, '/').replace(/^file:\/*(?=[A-Za-z]:)/i, '').replace(/^file:\/+/i, '/')
+  if (!source || normalized(source.systemId) !== normalized(finding.path)) return null
+  const jar = await mybatisDtdJar(webapp)
+  return jar && { setting: { resource: source.resource, systemId: source.systemId }, jar: path.basename(jar.path) }
+}
+
+async function stageBundledDtd(directory, webapp, setting, signal) {
+  const source = await mybatisDtdXml(webapp, setting.resource)
+  // A build that already replaced the old declaration should run with the new project XML.
+  if (!source || source.systemId !== setting.systemId) return null
+  const jar = await mybatisDtdJar(webapp, signal)
+  if (!jar) throw new Error('실행 구성의 DTD를 읽지 못했습니다. 배포본의 MyBatis JAR를 확인하거나 고급 설정에서 DTD 적용을 해제하세요.')
+  const { xml, declaration, resource } = source
+  const [original, prefix, quote, , suffix] = declaration
+  const uri = 'jar:' + pathToFileURL(jar.path).href.replace(/!/g, '%21') + '!/' + MYBATIS_DTD_ENTRY
+  const staged = path.join(directory, 'mybatis-dtd-config.xml')
+  await fs.writeFile(staged, prefix + quote + uri + quote + suffix + xml.slice(original.length), { mode: 0o600 })
+  return { staged, resource }
+}
+
 const node = (name, attrs) => ({ name, attrs, children: [], text: '' })
 const child = (parent, name) => parent?.children.find(item => item.name === name)
 
@@ -208,7 +278,7 @@ function webappResources(major, eclipseBuild, approved) {
   return resources
 }
 
-function tomcatConfiguration(server, preset, webapp, eclipseBuild, contextEntries = [], approved) {
+function tomcatConfiguration(server, preset, webapp, eclipseBuild, contextEntries = [], approved, dtdXml) {
   const service = child(server, 'Service')
   const engine = child(service, 'Engine')
   const host = engine?.children.find(item => item.name === 'Host' && item.attrs.name === 'localhost') ?? child(engine, 'Host')
@@ -230,7 +300,12 @@ function tomcatConfiguration(server, preset, webapp, eclipseBuild, contextEntrie
   host.children = host.children.filter(item => item.name !== 'Context')
   const context = node('Context', { docBase: webapp })
   context.children.push(...contextEntries)
-  const component = (eclipseBuild || approved) && webappResources(approved?.major ?? eclipseBuild.major, eclipseBuild, approved)
+  let component = (eclipseBuild || approved) && webappResources(approved?.major ?? eclipseBuild.major, eclipseBuild, approved)
+  if (dtdXml) {
+    component ||= node('Resources', {})
+    component.children.unshift(node('PreResources', { className: 'org.apache.catalina.webresources.FileResourceSet',
+      base: dtdXml.staged, webAppMount: '/WEB-INF/classes/' + dtdXml.resource }))
+  }
   if (component) context.children.push(component)
   // With both Host deployment scanners off, start just this explicit context at boot.
   host.children.push({ ...context, attrs: { ...context.attrs, path: preset.contextPath === '/' ? '' : preset.contextPath } })
@@ -429,7 +504,9 @@ async function stageTomcat(plan, { preset, task, worktree, userData, prepareRelo
   let approved
   const base = await makeBase(userData, preset.id, conf, async directory => {
     approved = await stageLibraries(directory, plan.major, extraLibraries, common, webapp, eclipseBuild, signal)
-    return tomcatConfiguration(server, preset, webapp, eclipseBuild, contextEntries, approved)
+    const dtdXml = preset.bundledDtd && plan.major >= 8 && !eclipseBuild
+      ? await stageBundledDtd(directory, webapp, preset.bundledDtd, signal) : null
+    return tomcatConfiguration(server, preset, webapp, eclipseBuild, contextEntries, approved, dtdXml)
   }, plan.effectiveEncoding ?? 'auto')
   try {
     let reload = {}
@@ -449,4 +526,4 @@ async function stageTomcat(plan, { preset, task, worktree, userData, prepareRelo
   } catch (error) { await base.cleanup(); throw error }
 }
 
-module.exports = { validateTomcat, validContextPath, vmOptionTokens, workspaceVmArguments, antTargets, webDirectory, webappCandidates, planTomcat, stageTomcat, tomcatLayout, tomcatJars, tomcatConfiguration, catalinaOptions, closeTomcatBases }
+module.exports = { validateTomcat, validContextPath, vmOptionTokens, workspaceVmArguments, antTargets, webDirectory, webappCandidates, planTomcat, stageTomcat, tomcatLayout, tomcatJars, tomcatConfiguration, catalinaOptions, closeTomcatBases, bundledTomcatDtd, normalizeTomcatDtd }

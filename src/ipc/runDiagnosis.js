@@ -8,6 +8,7 @@ const MESSAGES = {
   missingClass: '이 클래스가 들어 있는 JAR를 찾아 클래스패스에 추가할 수 있습니다.',
   jdkVersion: '클래스 파일을 실행할 수 있는 JDK를 선택하세요.',
   jndi: '실행 구성의 JNDI 데이터소스 이름과 서버의 등록 내용을 확인하세요.',
+  xmlExternalDtd: '설정 XML의 DOCTYPE에 지정된 경로를 확인하세요. 프로젝트에서 함께 배포하는 DTD 또는 XML 파서가 지원하는 DTD를 사용하세요.',
   sourceEncoding: '소스 파일과 컴파일 설정의 인코딩이 일치하는지 확인하세요.',
   portInUse: '실행 포트를 사용 중인 프로세스를 확인하세요.',
   databaseConnection: 'DB가 실행 중이고 설정한 호스트와 포트에서 접속할 수 있는지 확인하세요.',
@@ -183,8 +184,14 @@ function inspectMaven(line, nearby, transferContext, add) {
  * Accepts createDevelopmentErrors().groups() and/or its recent lines(). Pass the approved mirrors
  * used for the invocation to diagnose Maven's debug messages about effective mirror selection.
  */
+const EXTERNAL_DTD = /\bFileNotFoundException:\s*["']?((?:file:\/+|[A-Za-z]:[\\/]|[\\/])[^\r\n"']{0,480}?\.dtd)(?=[\s"'),;]|$)/i
+const CONFIG_RESOURCE = /\b(?:class path|classpath) resource \[([A-Za-z0-9_/.-]{1,384}\.xml)\]/i
+const BEAN_RESOURCE = /\bbean with name ['"][^'"]+['"] defined in (?:file \[[^\]]*[\\/]WEB-INF[\\/]classes[\\/]|class path resource \[)([A-Za-z0-9_./\\-]{1,384}\.xml)\]/i
+const LEGACY_IBATIS = /\b(?:com\.ibatis\.(?:common\.xml|sqlmap)|org\.springframework\.orm\.ibatis)\./
+
 function diagnoseRun({ groups = [], lines = [], mirrors = [], maven = true } = {}) {
   const suggestions = new Map()
+  const missingDtds = new Map()
   const add = (kind, fields = {}) => {
     const key = JSON.stringify([kind, fields])
     const message = kind === 'mavenObsoleteJvmOption'
@@ -221,6 +228,15 @@ function diagnoseRun({ groups = [], lines = [], mirrors = [], maven = true } = {
       if (errorLine) {
         const name = missingClass(line)
         if (name) add('missingClass', { className: name })
+        const dtd = EXTERNAL_DTD.exec(line)?.[1]
+        if (dtd) {
+          const context = rows.slice(Math.max(0, index - 24), index + 9)
+          const previous = missingDtds.get(dtd)
+          const resource = CONFIG_RESOURCE.exec(line)?.[1] ?? previous?.resource ?? context.map(row => CONFIG_RESOURCE.exec(row)?.[1]).find(Boolean)
+          const ibatisMismatch = /[\\/]mybatis-3-config\.dtd$/i.test(dtd) && (previous?.ibatisMismatch || context.some(row => LEGACY_IBATIS.test(row)))
+          const beanResource = ibatisMismatch && (previous?.beanResource ?? context.map(row => BEAN_RESOURCE.exec(row)?.[1]).find(Boolean)?.replace(/\\/g, '/'))
+          missingDtds.set(dtd, { path: dtd, ...(resource && { resource }), ...(ibatisMismatch && { ibatisMismatch: true }), ...(beanResource && { beanResource }) })
+        }
       }
       const version = classVersion(line)
       if (/\bUnsupportedClassVersionError\b/.test(line)) {
@@ -243,6 +259,7 @@ function diagnoseRun({ groups = [], lines = [], mirrors = [], maven = true } = {
       if (expectedMirrors.size) inspectMirrorSelection(line, expectedMirrors, add)
     }
   }
+  for (const xmlDtd of missingDtds.values()) add('xmlExternalDtd', { xmlDtd })
   const results = [...suggestions.values()]
   const withoutRepository = ({ repositoryId: _repositoryId, ...item }) => JSON.stringify(item)
   const detailed = new Set(results.filter(item => item.repositoryId).map(withoutRepository))
@@ -309,11 +326,13 @@ function failureSummary(text) {
   return summary.length > FAILURE_SUMMARY_LIMIT ? `${summary.slice(0, FAILURE_SUMMARY_LIMIT - 1)}…` : summary
 }
 
-function describeRunFailure({ lines = [], exitCode, maven = false } = {}) {
+function describeRunFailure({ groups = [], lines = [], exitCode, maven = false, tomcatStartup = false } = {}) {
   const rows = lines.slice(-MAX_LOG_LINES).map(cleanLogLine)
-  const findings = diagnoseRun({ lines: rows, maven })
+  const findings = diagnoseRun({ groups, lines: rows, maven })
   const missingJars = new Set(findings.filter(item => item.kind === 'mavenSystemJarMissing').map(item => item.systemJar.path))
   if (missingJars.size) return `Maven 빌드 실패 · 지정 경로에 로컬 JAR ${missingJars.size}개 없음`
+  const dtd = findings.findLast(item => item.kind === 'xmlExternalDtd')?.xmlDtd
+  if (dtd) return failureSummary(`웹앱 초기화 실패 · ${dtd.path.split(/[\\/]/).at(-1)} 읽기 실패`)
   const last = findings.findLast(item => FAILURE_REASONS[item.kind])
   if (last) {
     const specific = ['portInUse', 'databaseConnection'].includes(last.kind) && !last.port
@@ -325,6 +344,7 @@ function describeRunFailure({ lines = [], exitCode, maven = false } = {}) {
     return detail.explicit && detail.level !== 'error' ? undefined : otherFailureReason(line)
   }).findLast(Boolean)
   if (other) return failureSummary(other)
+  if (tomcatStartup) return '웹앱 초기화 실패 · 실행 진단 또는 로그를 확인하세요.'
 
   const description = rows.findLastIndex(line => /^\s*(?:Description|\* What went wrong):\s*$/.test(line))
   if (description >= 0 && rows.slice(0, description).some(line => /APPLICATION FAILED TO START|FAILURE:\s+Build failed/i.test(line))) {

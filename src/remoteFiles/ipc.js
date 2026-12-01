@@ -2,7 +2,10 @@
 // only for the window that document was opened in (documents.js checks the sender's id).
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS and free of Electron imports.
 const { stat } = require('node:fs/promises')
+const path = require('node:path')
 const { userMessage, DocumentError } = require('./documents.js')
+const { repoTop } = require('../localFiles/git.js')
+const { realDirectory, resolveInsideRoot, sameOrInside } = require('../localFiles/roots.js')
 
 const LOCKED_MESSAGE = '앱이 잠겨 있습니다.'
 
@@ -15,6 +18,7 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
   const fileWindows = new Map()
   const dirty = new Set()
   const moving = new Set()
+  const projectRoots = new WeakMap()
   let workspace = null
   let hintSequence = 0
 
@@ -43,7 +47,8 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
       activeId: state.activeId,
       tabs: state.ids.map(docId => {
         const doc = docs.find(docId)
-        return { docId, path: doc.requestedPath, local: Boolean(doc.local), dirty: dirty.has(docId), hint: state.hints.get(docId) }
+        return { docId, path: doc.requestedPath, local: Boolean(doc.local), projectSearch: Boolean(doc.local && doc.mode === 'edit'),
+          dirty: dirty.has(docId), hint: state.hints.get(docId) }
       })
     }
   }
@@ -100,6 +105,45 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     }
     return state
   }
+
+  function activeLocalFile(event, docId) {
+    const state = fileWindows.get(event.sender.id)
+    if (isLocked() || !state || state.win.webContents !== event.sender || !event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+      typeof docId !== 'string' || state.activeId !== docId || moving.has(docId)) return null
+    const doc = docs.find(docId)
+    return doc?.ownerId === state.ownerId && doc.mode === 'edit' ? doc.local ?? null : null
+  }
+
+  async function localProjectOf(event, docId, refresh = false) {
+    refuseWhileLocked()
+    const local = activeLocalFile(event, docId)
+    if (!local) throw new DocumentError('이 창에서 편집 중인 로컬 파일을 확인해 주세요.')
+    // Narrow a parent workspace to this file's worktree. A document never grants access above its original root.
+    const base = await realDirectory(local.root)
+    if (path.relative(local.root, base)) throw new DocumentError('프로젝트 폴더가 바뀌었습니다. 파일을 다시 열어 주세요.')
+    if (refresh || !projectRoots.has(local)) {
+      const detect = async () => {
+        const parent = path.dirname(local.path)
+        const directory = await realDirectory(parent).catch(() => null)
+        if (!directory || path.relative(parent, directory) || !sameOrInside(base, directory)) return base
+        const repo = await repoTop(directory)
+        const canonical = repo && await realDirectory(repo).catch(() => null)
+        return canonical && sameOrInside(base, canonical) && sameOrInside(canonical, directory) ? canonical : base
+      }
+      projectRoots.set(local, detect())
+    }
+    const root = await projectRoots.get(local)
+    const currentRoot = await realDirectory(root)
+    if (path.relative(root, currentRoot) || activeLocalFile(event, docId) !== local) {
+      throw new DocumentError('프로젝트 폴더가 바뀌었습니다. 파일을 다시 열어 주세요.')
+    }
+    return root
+  }
+
+  ipcMain.handle('remote-file-project-root', async (event, docId) => {
+    try { return { success: true, root: await localProjectOf(event, docId, true) } }
+    catch (err) { return { success: false, error: userMessage(err) } }
+  })
 
   const windowOf = docId => fileWindows.get(docs.find(docId)?.ownerId)
 
@@ -205,7 +249,11 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
   ipcMain.handle('local-file-open', async (event, request) => {
     try {
       const { root, path: relative, mode, label, compareHead, line } = request || {}
-      const found = await resolveWorkspaceFile(event, root, relative)
+      const docId = root && typeof root === 'object' ? root.docId : undefined
+      const found = docId === undefined
+        ? await resolveWorkspaceFile(event, root, relative)
+        : await resolveInsideRoot(await localProjectOf(event, docId), relative)
+      if (docId !== undefined && !activeLocalFile(event, docId)) throw new DocumentError('이 창에서 편집 중인 로컬 파일을 확인해 주세요.')
       // 프로젝트 검색's content results open at their line (docs/plan/2026-11-26-project-search.md)
       const revealLine = Number.isSafeInteger(line) && line > 0 && compareHead !== true ? line : null
       const registered = docs.registerLocal({ root: found.root, path: found.path, label, mode, compareHead: compareHead === true, ...(revealLine ? { revealLine } : {}) })
@@ -308,7 +356,9 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
    */
   function closeViewWindows() {
     for (const { ids, win } of fileWindows.values()) {
-      if (!win.isDestroyed() && ids.some(docId => docs.find(docId)?.mode !== 'edit')) win.close()
+      if (win.isDestroyed()) continue
+      if (ids.some(docId => docs.find(docId)?.mode !== 'edit')) win.close()
+      else win.webContents.send('remote-file-project-locked')
     }
   }
 
@@ -324,7 +374,7 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     try {
       refuseWhileLocked()
       const revealLine = Number.isInteger(line) && line > 0 ? line : null
-      const registered = docs.registerLocal({ root: require('path').dirname(realPath), path: realPath, label, mode: 'preview', revealLine, previewText })
+      const registered = docs.registerLocal({ root: path.dirname(realPath), path: realPath, label, mode: 'preview', revealLine, previewText })
       openWindowFor(registered, revealLine ? { line: revealLine } : undefined)
       return { ok: true }
     } catch (err) {
@@ -332,7 +382,12 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     }
   }
 
-  return { closeViewWindows, unsavedEditCount, openLocalFile }
+  function openLocalEditor(source) {
+    refuseWhileLocked()
+    openWindowFor(docs.registerLocal({ root: source.root, path: source.path, label: path.basename(source.relative), mode: 'edit' }))
+  }
+
+  return { closeViewWindows, unsavedEditCount, openLocalFile, openLocalEditor, editorProjects: { allows: activeLocalFile, rootOf: localProjectOf } }
 }
 
 function validDraft(draft) {

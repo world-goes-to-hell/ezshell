@@ -21,6 +21,7 @@ import { useNestedRepositories, useNestedRepositoryProjects } from '../../stores
 import { assignProjectColors, projectColor } from '../../lib/localProjectColors'
 import { useProjectColors } from '../../hooks/useProjectColors'
 import { ProjectColorDialog } from './ProjectColorDialog'
+import { RepositoryBranchDialog } from './RepositoryBranchDialog'
 
 const TASK_ICONS: Record<string, IconType> = { 'Spring Boot': SiSpringboot, Vue: SiVuedotjs, Node: SiNodedotjs }
 const taskIcon = (task: LocalDevelopmentTask) => TASK_ICONS[task.name] ?? RiPlayLine
@@ -141,6 +142,26 @@ function GitMark({ branch = null, nested }: { branch?: string | null; nested?: n
   )
 }
 
+function BranchButton({ name, branch, projectHeading, onClick }: {
+  name: string
+  branch: string | null
+  projectHeading?: boolean
+  onClick: () => void
+}) {
+  const Icon = projectHeading ? SiGit : RiGitBranchLine
+  const label = branch ?? '분리된 HEAD'
+  return (
+    <button type="button" className={`local-branch-switch ${projectHeading ? 'local-project-branch local-project-git' : 'local-worktree-branch'}`}
+      aria-label={`${name} 브랜치 변경`} title={`${label} · 브랜치 변경`} onClick={event => {
+        event.stopPropagation()
+        onClick()
+      }}>
+      <Icon size={11} aria-hidden="true" />
+      <span className="local-worktree-branch-name">{label}</span>
+    </button>
+  )
+}
+
 /** A nested repository as a work of its own: its terminal opens in its folder under its own name */
 const nestedWorkOf = (repo: NestedRepositoryStatus): ProjectNode => ({
   folder: repo.path,
@@ -167,6 +188,9 @@ export function LocalProjectsTree({
   const [hiddenRepositories, setHiddenRepositories] = useState(readHiddenNestedRepositories)
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null)
+  const [branchTarget, setBranchTarget] = useState<{ project: string; root: string } | null>(null)
+  const canSwitchBranch = typeof window.electronAPI.localNestedRepositoryBranches === 'function' &&
+    typeof window.electronAPI.localNestedRepositorySwitchBranch === 'function'
   // The project row's menu works before its Git and nested repository information is loaded.
   const [folderMenu, setFolderMenu] = useState<{ position: { x: number; y: number }; folder: string; name: string } | null>(null)
   // Card colours: picked per project, the rest shared out by count and order (lib/localProjectColors.ts)
@@ -194,6 +218,10 @@ export function LocalProjectsTree({
   }
   const folderItem = (folder: string): TerminalMenuItem[] => canOpenFolder
     ? [{ label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void openInExplorer(folder) }] : []
+  const branchItem = (project: ProjectNode, worktree?: WorktreeNode): TerminalMenuItem[] =>
+    canSwitchBranch && !project.isFolder && !project.note && worktree
+      ? [{ label: '브랜치 변경…', icon: RiGitBranchLine, onSelect: () => setBranchTarget({ project: project.folder, root: worktree.path }) }]
+      : []
   const toggleRepositoryVisibility = (key: string) => {
     const next = new Set(hiddenRepositories)
     if (!next.delete(key)) next.add(key)
@@ -217,11 +245,13 @@ export function LocalProjectsTree({
     }
     // The project heading represents the registered folder, which may be a linked checkout or subfolder.
     const folderKey = pathKey(folder)
-    const target = project.worktrees.find(tree => pathKey(tree.path) === folderKey) ?? { path: folder, branch: null, isMain: false }
+    const registered = project.worktrees.find(tree => pathKey(tree.path) === folderKey)
+    const target = registered ?? { path: folder, branch: null, isMain: false }
     const add: TerminalMenuItem[] = project.isFolder && nestedSummaries[folderKey]?.count
       ? [{ label: '실행 구성 추가…', icon: RiAddLine, onSelect: () => requestAddRunPreset(folder) }] : []
     return menuSections<TerminalMenuItem>(
       [{ label: '터미널 실행', icon: RiTerminalBoxLine, onSelect: () => (onOpenTerminal ?? onOpenWorktree)(project, target) }],
+      branchItem(project, registered ?? project.worktrees.find(tree => tree.isMain)),
       folderItem(folder),
       [...add, { label: '색상…', icon: RiPaletteLine, onSelect: () => setColorTarget(project) }]
     )
@@ -284,7 +314,7 @@ export function LocalProjectsTree({
     })) : [{ icon: RiPlayLine, disabled: true, onSelect: () => {},
       label: !result ? '기동 명령 찾는 중…' : result.success ? '찾은 기동 명령이 없습니다' : result.error }]
     // Many start commands go into one submenu per kind, so the menu stays on screen.
-    return menuSections<TerminalMenuEntry>(terminal, folderItem(worktree.path), add, [
+    return menuSections<TerminalMenuEntry>(terminal, project ? branchItem(project, worktree) : [], folderItem(worktree.path), add, [
       ...direct,
       ...found.groups.map(group => ({
         label: `${group.kind} 기동 · ${group.tasks.length}개`,
@@ -399,26 +429,30 @@ export function LocalProjectsTree({
           <li key={projectKey} className={`local-project${dropTarget === projectKey ? ' is-drop-target' : ''}`} data-project-folder={project.folder}
             style={{ '--local-project-hue': color.hue, '--local-project-color': color.css } as CSSProperties} {...dropProps(project, projectKey)}>
             <div className="local-project-head" onContextMenu={event => openFolderMenu(event, project.folder, project.name)}>
-              <button
-                type="button"
-                className="local-project-row"
-                data-agent-work={projectWorking ? 'working' : undefined}
-                aria-expanded={isProjectOpen}
-                aria-description={projectWorking ? '작업 중인 에이전트 있음' : undefined}
-                onClick={() => onToggleFold(projectKey)}
-                title={project.folder}
-              >
-                <Chevron size={14} className="local-project-chevron" />
-                <RiFolder3Line size={14} className="local-project-icon" />
-                <span className="local-project-name">{project.name}</span>
+              <div className="local-project-heading" onClick={() => onToggleFold(projectKey)}>
+                <button
+                  type="button"
+                  className="local-project-row"
+                  data-agent-work={projectWorking ? 'working' : undefined}
+                  aria-expanded={isProjectOpen}
+                  aria-description={projectWorking ? '작업 중인 에이전트 있음' : undefined}
+                  title={project.folder}
+                >
+                  <Chevron size={14} className="local-project-chevron" />
+                  <RiFolder3Line size={14} className="local-project-icon" />
+                  <span className="local-project-name">{project.name}</span>
+                </button>
                 {/* Each detail shows whole or not at all: a cut "ma…" said nothing (2026-11-30 user report) */}
                 <span className="local-project-extras">
-                  {isRepo && <GitMark branch={lone?.branch} />}
+                  {isRepo && (lone && canSwitchBranch
+                    ? <BranchButton name={project.name} branch={lone.branch} projectHeading
+                      onClick={() => setBranchTarget({ project: project.folder, root: lone.path })} />
+                    : <GitMark branch={lone?.branch} />)}
                   {plainNested && <GitMark nested={nestedCount} />}
                   <NestedRepositorySummary project={project.folder} showCount={isRepo} />
                   {project.note && <span className="local-project-note">{project.note}</span>}
                 </span>
-              </button>
+              </div>
               {plainNested && isProjectOpen && <RunPresetAddButton folder={project.folder} />}
               {onRemoveProject && (
                 <button type="button" className="local-project-remove" onClick={() => onRemoveProject(project)}
@@ -445,6 +479,7 @@ export function LocalProjectsTree({
                   const isCurrent = singleTab?.id === currentTabId
                   const name = folderLabel(worktree.path)
                   const merged = lone === worktree
+                  const canSwitchWorktree = isRepo && canSwitchBranch && !merged
                   const rowName = merged ? (singleTab && !singleTab.name.startsWith(project.name) ? singleTab.name : '로컬 터미널') : name
                   const shownNames = [name, project.name, worktree.branch && `${project.name} · ${worktree.branch}`]
                   const runKey = `r:${pathKey(worktree.path)}`
@@ -468,26 +503,30 @@ export function LocalProjectsTree({
                       data-worktree-path={worktree.path} data-local-session-id={singleTab?.id}
                       data-agent-work={worktreeWorking ? 'working' : undefined}>
                       <div className="local-worktree-row" onContextMenu={onStartDevelopmentTask ? event => void openTasks(event, worktree) : undefined}>
-                        <button
-                          type="button"
-                          className="local-worktree-open"
-                          aria-current={isCurrent || undefined}
-                          onClick={() => onOpenWorktree(project, worktree)}
-                          title={`${worktree.path}\n${singleTab ? `${singleTab.name} 탭으로 이동` : hasChildren ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}
-                        >
-                          <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
-                          <span className="local-worktree-label">
-                            <span className="local-worktree-name">{rowName}</span>
-                            {worktree.isMain && project.worktrees.length > 1 && <span className="local-worktree-tag">기본</span>}
-                            {singleTab?.kind === 'local' && !singleTab.connected && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
-                          </span>
-                          {worktree.branch && !merged && (
-                            <span className="local-worktree-branch" title={worktree.branch}>
-                              <RiGitBranchLine size={11} aria-hidden="true" />
-                              <span className="local-worktree-branch-name">{worktree.branch}</span>
+                        <div className={`local-worktree-heading${canSwitchWorktree ? ' has-branch-switch' : ''}`}>
+                          <button
+                            type="button"
+                            className="local-worktree-open"
+                            aria-current={isCurrent || undefined}
+                            onClick={() => onOpenWorktree(project, worktree)}
+                            title={`${worktree.path}\n${singleTab ? `${singleTab.name} 탭으로 이동` : hasChildren ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}
+                          >
+                            <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
+                            <span className="local-worktree-label">
+                              <span className="local-worktree-name">{rowName}</span>
+                              {worktree.isMain && project.worktrees.length > 1 && <span className="local-worktree-tag">기본</span>}
+                              {singleTab?.kind === 'local' && !singleTab.connected && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
                             </span>
-                          )}
-                        </button>
+                            {worktree.branch && !merged && !canSwitchWorktree && (
+                              <span className="local-worktree-branch" title={worktree.branch}>
+                                <RiGitBranchLine size={11} aria-hidden="true" />
+                                <span className="local-worktree-branch-name">{worktree.branch}</span>
+                              </span>
+                            )}
+                          </button>
+                          {canSwitchWorktree && <BranchButton name={name} branch={worktree.branch}
+                            onClick={() => setBranchTarget({ project: project.folder, root: worktree.path })} />}
+                        </div>
                         <RunPresetAddButton folder={worktree.path} />
                         {singleTab && renderTabActions(singleTab.id, singleTab.name)}
                         {hasChildren && (
@@ -535,6 +574,8 @@ export function LocalProjectsTree({
       {folderMenu && <TerminalContextMenu key={`${folderMenu.folder}:${folderMenu.position.x}:${folderMenu.position.y}`}
         position={folderMenu.position} top={[]} onClose={() => setFolderMenu(null)}
         target={{ name: folderMenu.name, hint: '프로젝트', items: projectItems(folderMenu.folder) }} />}
+      {branchTarget && <RepositoryBranchDialog project={branchTarget.project} root={branchTarget.root} folder="."
+        onClose={() => setBranchTarget(null)} />}
       {colorTarget && <ProjectColorDialog projectKey={projectKeyOf(colorTarget)} folder={colorTarget.folder}
         name={colorTarget.name} source={treeRef}
         color={projectColors[projectKeyOf(colorTarget)] ?? nestedColors[projectKeyOf(colorTarget)] ?? projectColor(colorSettings.baseColor ?? colorSettings.baseHue)}

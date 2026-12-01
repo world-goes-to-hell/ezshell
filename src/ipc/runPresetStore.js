@@ -4,7 +4,7 @@ const { createHash, randomUUID } = require('node:crypto')
 const { isLocalFilePath } = require('../localKeyPath.js')
 const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 const { sameOrInside } = require('../localFiles/roots.js')
-const { validateTomcat, vmOptionTokens } = require('./tomcatRun.js')
+const { validateTomcat, vmOptionTokens, normalizeTomcatDtd } = require('./tomcatRun.js')
 const { usesMaven, mavenApproval, mavenFields } = require('./runSuggestions.js')
 const { normalizeContextReference } = require('./workspaceServers.js')
 const { validateLogEncoding } = require('./developmentEncoding.js')
@@ -117,12 +117,13 @@ function presetApproval(preset) {
     const springSignature = port !== undefined || vmArgs ? [port ?? null, vmArgs ?? null] : []
     return approval([`기동 후보\n${preset.taskId}`, ...springParts, ...mavenParts], [preset.taskId, ...mavenSignature, ...springSignature])
   }
-  const { tomcat, webapp, contextPath, port, prepare, contextXml, extraLibs, vmArgs } = preset
+  const { tomcat, webapp, contextPath, port, prepare, contextXml, extraLibs, vmArgs, bundledDtd } = preset
   const build = prepare?.tool === 'eclipse' ? '이클립스식 빌드 (.classpath의 Java 소스와 리소스)' : prepare && `${prepare.tool} ${prepare.target ?? prepare.goals}`
   return approval([`Tomcat 실행 대상\n${tomcat}\n웹 폴더 ${webapp}\nhttp://127.0.0.1:${port}${contextPath}`,
     build && `기동 전 빌드\n${build}`, vmArgs.trim() && `Tomcat VM 인자\n${vmArgs}`, ...mavenParts,
-    contextXml && `Tomcat 컨텍스트 설정 파일\n${contextXml}`, extraLibs?.length && `Tomcat에 연결할 JAR\n${extraLibs.join('\n')}`],
-  [tomcat, webapp, contextPath, port, vmArgs, prepare, contextXml, extraLibs, ...mavenSignature])
+    contextXml && `Tomcat 컨텍스트 설정 파일\n${contextXml}`, extraLibs?.length && `Tomcat에 연결할 JAR\n${extraLibs.join('\n')}`,
+    bundledDtd && `Tomcat 실행용 XML에 MyBatis JAR의 DTD 사용\n${bundledDtd.resource}`],
+  [tomcat, webapp, contextPath, port, vmArgs, prepare, contextXml, extraLibs, ...mavenSignature, ...(bundledDtd ? [bundledDtd] : [])])
 }
 
 function validatePreset(input, id) {
@@ -153,8 +154,10 @@ function validatePreset(input, id) {
     const tomcat = validateTomcat(input, presetRelative)
     const contextXml = normalizeContextReference(input.contextXml, presetRelative)
     const extraLibs = normalizeJarReferences(input.extraLibs)
+    const bundledDtd = normalizeTomcatDtd(input.bundledDtd)
     const preset = { ...input, ...tomcat }
-    return { ...base, ...tomcat, ...(contextXml && { contextXml }), ...(extraLibs.length && { extraLibs }), ...mavenFields(preset), ...mavenExecutionFields(preset) }
+    return { ...base, ...tomcat, ...(contextXml && { contextXml }), ...(extraLibs.length && { extraLibs }), ...(bundledDtd && { bundledDtd }),
+      ...mavenFields(preset), ...mavenExecutionFields(preset) }
   }
   if (input.kind === 'task' && typeof input.taskId === 'string' && input.taskId.length <= 300 && /^(?:.+):(gradle|maven|node)$/.test(input.taskId) && ONE_LINE.test(input.taskId)) {
     return { ...base, kind: 'task', taskId: input.taskId, ...(springTask && springBootFields(input, hotReload)), ...mavenFields(input), ...mavenExecutionFields(input) }

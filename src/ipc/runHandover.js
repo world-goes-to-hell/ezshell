@@ -24,6 +24,7 @@ function describeHandover(run, task, pid = process.pid) {
     // Its scratch (Tomcat base, Maven settings, eclipse classes) is named after the app that started it
     scratchOwner: task.scratchOwner ?? pid,
     tomcat: task.tomcat === true,
+    ...(task.tomcat === true && run.state.failedAt === 'startup' && { startupFailed: true }),
     hotReload: keepsReload ? { port: Number.isInteger(reload.port) ? reload.port : null, devtools: reload.devtools === true } : null,
     hotReloadDropped: Boolean(reload?.layout)
   }
@@ -48,6 +49,7 @@ function handedRun(development) {
     startedAt: time(run.startedAt), readyAt: time(run.readyAt), address: loopback(run.address), expectedUrl: loopback(run.expectedUrl),
     scratchOwner: Number.isSafeInteger(run.scratchOwner) && run.scratchOwner > 0 ? run.scratchOwner : 0,
     tomcat: run.tomcat === true,
+    ...(run.tomcat === true && run.startupFailed === true && { startupFailed: true }),
     // Hot reload goes on only on the JDWP port it was given (or with devtools, which has none)
     hotReload: reload && (reload.port || reload.devtools) ? reload : null,
     hotReloadDropped: run.hotReloadDropped === true

@@ -107,7 +107,7 @@
   overflow: hidden;
 }
 .run-preset[data-status="running"] { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); }
-.run-preset[data-status="crashed"] { border-color: var(--error); background: color-mix(in srgb, var(--error) 7%, var(--bg-primary)); }
+.run-preset:is([data-status="crashed"], [data-startup-failed]) { border-color: var(--error); background: color-mix(in srgb, var(--error) 7%, var(--bg-primary)); }
 .run-preset[data-unresponsive] { border-color: color-mix(in srgb, var(--warning) 65%, var(--border)); }
 .run-preset-star { flex: none; color: var(--warning); }
 .run-preset-failure-line {

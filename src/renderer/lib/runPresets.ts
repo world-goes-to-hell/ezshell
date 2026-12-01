@@ -33,7 +33,9 @@ export function runPort(address?: string): string {
 /** The pills of a row: starting N초 / :port / 멈춤·종료 N / 오류 N */
 export function runPills(state: RunState, now: number): RunPill[] {
   const pills: RunPill[] = []
-  if (state.status === 'starting' || state.status === 'preparing') {
+  if (state.failedAt === 'startup') {
+    pills.push({ kind: 'err', text: state.status === 'crashed' && state.exitCode != null ? `기동 실패 · 종료 ${state.exitCode}` : '기동 실패' })
+  } else if (state.status === 'starting' || state.status === 'preparing') {
     const seconds = state.startedAt ? Math.max(0, Math.floor((now - state.startedAt) / 1000)) : 0
     pills.push({ kind: 'wait', text: `${state.status === 'preparing' ? '준비 중' : '시작 중'} ${seconds}초` })
   } else if (state.status === 'running') {
@@ -52,6 +54,7 @@ export function runPills(state: RunState, now: number): RunPill[] {
 
 /** The buttons of a row, in order (scenes 3·4·5) */
 export function runButtons(state: RunState): RunButton[] {
+  if (state.failedAt === 'startup' && isRunActive(state)) return ['log', 'restart', 'stop']
   switch (state.status) {
     case 'preparing':
     case 'starting': return ['log', 'stop']
@@ -152,11 +155,11 @@ export function firstErrorRow(rows: ReadonlyArray<{ text: string; wrapped: boole
 const TOOL_TOKEN = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,127}$/
 const CONTEXT_PATH = /^\/[\p{L}\p{N}_-][\p{L}\p{N}._-]{0,63}$/u
 
-type TomcatFields = Pick<RunPreset, 'tomcat' | 'webapp' | 'contextPath' | 'port' | 'vmArgs' | 'prepare' | 'contextXml' | 'extraLibs'>
+type TomcatFields = Pick<RunPreset, 'tomcat' | 'webapp' | 'contextPath' | 'port' | 'vmArgs' | 'prepare' | 'contextXml' | 'extraLibs' | 'bundledDtd'>
 
 /** The Tomcat fields to save, or the first problem (the same rules main checks; the VM arguments' quoting is main's) */
 export function tomcatFromDraft(draft: Pick<PresetDraft, 'tomcat' | 'webapp' | 'contextPath' | 'portText' | 'vmArgs' | 'prepareTool' | 'antTarget' | 'mavenGoals'>
-  & Partial<Pick<PresetDraft, 'contextXml' | 'extraLibs'>>): TomcatFields | { error: string } {
+  & Partial<Pick<PresetDraft, 'contextXml' | 'extraLibs' | 'bundledDtd'>>): TomcatFields | { error: string } {
   if (!draft.tomcat) return { error: 'Tomcat 을 골라 주세요.' }
   const webapp = draft.webapp.trim().replace(/\\/g, '/').replace(/^\.\/?/, '').replace(/\/+$/, '')
   if (!webapp) return { error: '웹 폴더(WEB-INF 가 든 폴더)를 골라 주세요.' }
@@ -181,7 +184,8 @@ export function tomcatFromDraft(draft: Pick<PresetDraft, 'tomcat' | 'webapp' | '
     tomcat: draft.tomcat, webapp, contextPath, port, vmArgs, ...(prepare ? { prepare } : {}),
     // Only when set: a preset without them stays as it was saved
     ...(draft.contextXml ? { contextXml: draft.contextXml } : {}),
-    ...(draft.extraLibs?.length ? { extraLibs: draft.extraLibs } : {})
+    ...(draft.extraLibs?.length ? { extraLibs: draft.extraLibs } : {}),
+    ...(draft.bundledDtd ? { bundledDtd: draft.bundledDtd } : {})
   }
 }
 
@@ -221,6 +225,7 @@ export interface PresetDraft {
   contextXmlLabel?: string
   /** Approved jars; the dialog only takes them away */
   extraLibs: string[]
+  bundledDtd?: RunPreset['bundledDtd']
   /** Every kind */
   logEncoding: LogEncoding
   // Maven runs (a Spring Boot Maven task, a Tomcat's Maven build)
@@ -262,7 +267,7 @@ export function draftOf(preset: RunPreset): PresetDraft {
       portText: String(preset.port ?? 8080), vmArgs: preset.vmArgs ?? '', prepareTool: preset.prepare?.tool ?? 'none',
       antTarget: preset.prepare?.tool === 'ant' ? preset.prepare.target : '',
       mavenGoals: preset.prepare?.tool === 'maven' ? preset.prepare.goals : '',
-      contextXml: preset.contextXml ?? '', extraLibs: Array.isArray(preset.extraLibs) ? [...preset.extraLibs] : []
+      contextXml: preset.contextXml ?? '', extraLibs: Array.isArray(preset.extraLibs) ? [...preset.extraLibs] : [], bundledDtd: preset.bundledDtd
     } : {})
   }
 }
@@ -437,7 +442,7 @@ export function usesMaven(draft: Pick<PresetDraft, 'kind' | 'taskId' | 'prepareT
 export function hasAdvancedValues(draft: PresetDraft): boolean {
   return !!draft.envText.trim() || draft.logEncoding !== 'auto' || draft.hotReload !== 'off' || !draft.inAll || draft.waitReady
     || (usesMaven(draft) && (!!draft.mavenRunner || draft.mavenSplit !== 'auto' || draft.mavenPin || draft.mavenSource === 'pinned'))
-    || (draft.kind === 'tomcat' && (!!draft.vmArgs.trim() || !!draft.contextXml || draft.extraLibs.length > 0))
+    || (draft.kind === 'tomcat' && (!!draft.vmArgs.trim() || !!draft.contextXml || draft.extraLibs.length > 0 || !!draft.bundledDtd))
     || (draft.kind === 'custom' && draft.jdk !== 'system')
 }
 
@@ -446,7 +451,7 @@ export function hasRunContent(draft: PresetDraft): boolean {
   if (draft.kind === 'custom') return !!draft.command.trim()
   if (isSpringBootTask(draft.kind, draft.taskId) && (draft.springPortText.trim() || draft.springVmArgs.trim())) return true
   if (usesMaven(draft) && (!!draft.mavenRunner || draft.mavenSplit !== 'auto' || draft.mavenPin || draft.mavenSource === 'pinned')) return true
-  return draft.kind === 'tomcat' && (!!draft.vmArgs.trim() || draft.prepareTool !== 'none' || !!draft.contextXml || draft.extraLibs.length > 0)
+  return draft.kind === 'tomcat' && (!!draft.vmArgs.trim() || draft.prepareTool !== 'none' || !!draft.contextXml || draft.extraLibs.length > 0 || !!draft.bundledDtd)
 }
 
 // --- Eclipse workspace servers, context.xml, log encoding (stage 2, third batch) ---

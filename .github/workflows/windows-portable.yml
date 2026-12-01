@@ -41,6 +41,11 @@ jobs:
       - name: Download the Electron binary
         run: npx install-electron --no
 
+      # build:portable first builds the disk indexer (native/indexer) with cargo: windows-latest has Rust
+      # (rustup, stable MSVC). It is packaged as resources/ezshell-indexer.exe (build.win.extraResources).
+      - name: Show the Rust toolchain
+        run: cargo --version
+
       - name: Build portable exe
         run: npm run build:portable -- --publish never
 

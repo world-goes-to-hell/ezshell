@@ -732,6 +732,68 @@ describe('saved project runs', () => {
     expect(await f.invoke('run-preset-start', saved.id)).toMatchObject({ needsConfirm: { command: expect.stringContaining('ant compile') } })
   })
 
+  it('pauses dependent starts when the Tomcat webapp fails and can open the diagnosed source before retrying', async () => {
+    let home
+    const f = await fixture({ toolHomeOf: () => home, toolVersionOf: () => '8.5.100' })
+    home = f.outside
+    const resource = 'app/sql-map-config.xml'
+    const source = `src/main/resources/${resource}`
+    const beanSource = 'src/main/resources/app/context-sqlMap.xml'
+    const systemId = '/Svc/webroot/mybatis-3-config.dtd'
+    const deployment = path.join(f.folder, 'WebContent/WEB-INF')
+    await Promise.all([mkdir(path.join(home, 'bin')), mkdir(path.join(home, 'conf')),
+      mkdir(path.join(deployment, 'classes/app'), { recursive: true }), mkdir(path.join(deployment, 'lib'), { recursive: true }),
+      mkdir(path.join(f.folder, 'src/main/resources/app'), { recursive: true })])
+    await Promise.all([
+      writeFile(path.join(home, 'bin', process.platform === 'win32' ? 'catalina.bat' : 'catalina.sh'), 'fixture'),
+      writeFile(path.join(home, 'conf', 'server.xml'), '<Server><Service><Connector/><Engine><Host/></Engine></Service></Server>'),
+      writeFile(path.join(f.folder, source), '<configuration/>'),
+      writeFile(path.join(f.folder, beanSource), '<beans/>'),
+      writeFile(path.join(deployment, 'classes', resource), `<!DOCTYPE configuration PUBLIC "-//mybatis.org//DTD Config 3.0//EN" "${systemId}"><configuration/>`),
+      writeFile(path.join(deployment, 'lib', 'mybatis-3.2.7.jar'), zipOf({ 'org/apache/ibatis/builder/xml/mybatis-3-config.dtd': '<!ELEMENT configuration EMPTY>' }))
+    ])
+    const tomcat = await f.save('Tomcat', { kind: 'tomcat', tomcat: 'fixture', webapp: 'WebContent' })
+    const dependent = await f.save('Dependent')
+    await f.invoke('run-start-order-save', { ...f.list().startOrder, stages: [
+      { ids: [tomcat.id], gate: { kind: 'ready' } }, { ids: [dependent.id], gate: { kind: 'none' } }
+    ] })
+    const batch = f.controller.startAll(f.project, f.allowed, () => true)
+    await vi.waitFor(() => expect(f.list().batch?.status).toBe('waiting'))
+    const { shellId } = f.list().states[tomcat.id]
+    const waiting = f.agent('wait', 'Tomcat')
+    const dtd = String.raw`\Svc\webroot\mybatis-3-config.dtd`
+    f.emit(shellId, { type: 'data', phase: 'server', data: 'ERROR org.springframework.web.context.ContextLoader - Context initialization failed\n' })
+    f.emit(shellId, { type: 'data', phase: 'server', data: `org.springframework.beans.factory.BeanCreationException: Error creating bean with name 'sqlMapClient' defined in file [${path.join(f.folder, 'WebContent/WEB-INF/classes/app/context-sqlMap.xml')}]:\nCaused by: com.ibatis.common.xml.NodeletException: Failed to parse config resource: class path resource [${resource}]; java.io.FileNotFoundException: ${dtd} (missing)\nINFO Server startup in 50 milliseconds\n` })
+    expect(await waiting).toMatchObject({ result: 'startup-failed' })
+    expect(await batch).toMatchObject({ paused: true, reason: 'startupFailed' })
+    expect(f.list().states[tomcat.id]).toMatchObject({ status: 'starting', failedAt: 'startup', readyAt: undefined, address: undefined,
+      failureReason: '웹앱 초기화 실패 · mybatis-3-config.dtd 읽기 실패' })
+    expect(f.operations).toEqual([['start', 'Tomcat', shellId]])
+    const diagnosis = await f.invoke('run-preset-diagnosis', tomcat.id)
+    expect(diagnosis).toMatchObject({ suggestions: [{ kind: 'xmlExternalDtd', apply: 'tomcatBundledDtd',
+      xmlDtd: { path: dtd, source, beanSource, ibatisMismatch: true, bundledJar: 'mybatis-3.2.7.jar' } }] })
+    const openFile = vi.fn()
+    await expect(f.controller.openDiagnosticSource(f.project, tomcat.id, diagnosis.suggestions[0].id, 'bean', f.allowed, openFile)).resolves.toEqual({ ok: true })
+    expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path: path.join(f.folder, beanSource) }))
+    await expect(f.controller.openDiagnosticSource(f.project, tomcat.id, dtd, 'config', f.allowed, openFile)).rejects.toThrow('설정 XML을 찾을 수 없습니다')
+    expect(openFile).toHaveBeenCalledTimes(1)
+
+    const setting = { resource, systemId }
+    expect(await f.invoke('run-presets-save', { ...tomcat, bundledDtd: setting })).toMatchObject({ ok: false })
+    expect(await f.invoke('run-preset-apply-suggestion', tomcat.id, { id: diagnosis.suggestions[0].id }))
+      .toMatchObject({ ok: true, preset: { bundledDtd: setting } })
+    expect(f.makeController().list(f.project).presets.find(preset => preset.id === tomcat.id).bundledDtd).toEqual(setting)
+    expect(await f.invoke('run-start-order-resume', 'retry')).toMatchObject({ needsConfirm: { command: expect.stringContaining('MyBatis JAR의 DTD 사용') } })
+    const retry = f.invoke('run-start-order-resume', 'retry', { confirmCustom: true })
+    await vi.waitFor(() => expect(f.operations.at(-1)).toEqual(['restart', 'Tomcat', shellId]))
+    await vi.waitFor(() => expect(f.list().batch?.status).toBe('waiting'))
+    expect(f.list().states[tomcat.id].failedAt).toBeUndefined()
+    f.emit(shellId, { type: 'data', phase: 'server', data: 'INFO Server startup in 12 milliseconds\n' })
+    expect(await retry).toEqual({ ok: true })
+    expect(f.operations.at(-1)?.slice(0, 2)).toEqual(['start', 'Dependent'])
+    await f.invoke('run-preset-stop', tomcat.id)
+  })
+
   it('runs an imported Maven WAR build before deploying its assembled webapp', async () => {
     let home
     const f = await fixture({ toolHomeOf: () => home, toolVersionOf: () => '8.5.100' })

@@ -490,6 +490,16 @@ const page = `<!doctype html>
     snapshot.src = image
     await snapshot.decode()
   }
+  // Every display gets an overlay (2026-12-01): main keeps the one where a drag starts and closes the others
+  let regionStarted = false
+  let regionStartWaiters = []
+  window.waitRegionStart = () => regionStarted ? Promise.resolve(true) : new Promise(resolve => { regionStartWaiters.push(resolve) })
+  const announceRegionStart = () => {
+    if (regionStarted) return
+    regionStarted = true
+    for (const resolve of regionStartWaiters) resolve(true)
+    regionStartWaiters = []
+  }
   window.pickCaptureRegion = async (state = null) => {
     const editor = window.captureEditor
     const hint = document.querySelector('#hint')
@@ -1031,6 +1041,7 @@ const page = `<!doctype html>
       if (event.button !== 0 || start || !review.hidden) return
       drags += 1
       start = point(event)
+      announceRegionStart()
       pointer = event.pointerId
       document.body.setPointerCapture(pointer)
       document.body.dataset.selecting = ''

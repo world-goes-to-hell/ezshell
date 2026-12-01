@@ -116,6 +116,43 @@ async function metadataPath(root, directory) {
   return commonDir ? null : marker
 }
 
+async function checkoutMetadata(directory) {
+  const marker = path.join(directory, '.git')
+  const info = await plainPath(directory, marker)
+  if (info?.isDirectory()) {
+    const common = await fs.promises.lstat(path.join(marker, 'commondir')).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    return common ? null : { metadata: marker, common: marker }
+  }
+  if (!info?.isFile() || info.size > 4096) return null
+  const pointer = /^gitdir: (.+)\r?\n?$/.exec(await fs.promises.readFile(marker, 'utf8'))?.[1]
+  if (!pointer || /^[\\/]{2}|^[a-z]+:\/\//i.test(pointer)) return null
+  const metadata = path.resolve(directory, pointer)
+  const worktrees = path.dirname(metadata)
+  const common = path.dirname(worktrees)
+  if (!isLocalFilePath(metadata) || !(await plainPath(path.parse(metadata).root, metadata))?.isDirectory()) return null
+  if (key(path.basename(worktrees)) !== 'worktrees' || key(path.basename(common)) !== '.git') {
+    // A submodule can also be registered directly as a local work folder.
+    const parts = metadata.split(path.sep)
+    const modules = parts.findIndex((part, index) => key(part) === '.git' && key(parts[index + 1] ?? '') === 'modules')
+    if (modules < 0) return null
+    const container = path.dirname(parts.slice(0, modules + 1).join(path.sep))
+    const submodule = await metadataPath(container, directory)
+    return submodule && samePath(metadata, submodule) ? { metadata, common: metadata } : null
+  }
+  // The linked checkout and its local worktree record must point to one another.
+  const readPointer = async name => {
+    const file = path.join(metadata, name)
+    const stat = await plainPath(metadata, file)
+    return stat?.isFile() && stat.size <= 4096 ? trimLine(await fs.promises.readFile(file, 'utf8')) : ''
+  }
+  const [commonPointer, backlink] = await Promise.all([readPointer('commondir'), readPointer('gitdir')])
+  return commonPointer && backlink && samePath(path.resolve(metadata, commonPointer), common) &&
+    samePath(path.resolve(metadata, backlink), marker) ? { metadata, common } : null
+}
+
 function createRepositoryQueue() {
   const pending = []
   const active = new Set()
@@ -190,6 +227,13 @@ function createNestedRepositories({ discover, runGit = git, now = Date.now, conf
 
   async function settingsOf(root, directory, check) {
     check()
+    if (samePath(root, directory)) {
+      const checkout = await checkoutMetadata(directory)
+      if (!checkout) return null
+      const { metadata, common } = checkout
+      const settings = await inspectLocalSettings(directory, metadata, runGit, common)
+      return { metadata, common, ...settings, fingerprint: JSON.stringify([metadata, common, settings.fingerprint]) }
+    }
     const metadata = await metadataPath(root, directory)
     return metadata && { metadata, ...await inspectLocalSettings(directory, metadata, runGit) }
   }
@@ -313,9 +357,9 @@ function createNestedRepositories({ discover, runGit = git, now = Date.now, conf
   }
 
   async function branches(root, folder, check) {
-    const directory = await discoveredRepository(root, folder, check)
+    const directory = folder === '.' ? root : await discoveredRepository(root, folder, check)
     return queue(directory, async () => {
-      if (!await settingsOf(root, directory, check)) throw new Error('하위 Git 저장소 경로를 확인할 수 없습니다.')
+      if (!await settingsOf(root, directory, check)) throw new Error('Git 저장소 경로를 확인할 수 없습니다.')
       await verify(directory, check)
       return readBranches(directory, runGit)
     })
@@ -328,10 +372,16 @@ function createNestedRepositories({ discover, runGit = git, now = Date.now, conf
       throw new Error('목록에서 바꿀 브랜치를 선택해 주세요.')
     }
     if (mode !== undefined && !CHECKOUT_MODES.has(mode)) throw new Error('체크아웃 방식을 확인할 수 없습니다.')
-    const directory = await discoveredRepository(root, folder, check)
-    return queue(directory, async () => {
+    const directory = folder === '.' ? root : await discoveredRepository(root, folder, check)
+    check()
+    const checkoutRoot = folder === '.' ? await checkoutMetadata(directory) : null
+    if (folder === '.' && !checkoutRoot) throw new Error('Git 저장소 경로를 확인할 수 없습니다.')
+    return queue(checkoutRoot?.common ?? directory, async () => {
       const settings = await settingsOf(root, directory, check)
-      if (!settings) throw new Error('하위 Git 저장소 경로를 확인할 수 없습니다.')
+      if (!settings) throw new Error('Git 저장소 경로를 확인할 수 없습니다.')
+      if (checkoutRoot && (!samePath(checkoutRoot.metadata, settings.metadata) || !samePath(checkoutRoot.common, settings.common))) {
+        throw new Error('Git 작업 폴더가 바뀌었습니다. 브랜치 목록을 다시 열어 주세요.')
+      }
       if (await isOperationInProgress(settings.metadata)) {
         throw new Error('병합, 리베이스 또는 체리픽이 진행 중입니다. 진행 중인 Git 작업을 끝낸 뒤 다시 시도해 주세요.')
       }

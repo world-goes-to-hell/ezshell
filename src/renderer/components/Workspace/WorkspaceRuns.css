@@ -128,7 +128,7 @@
 .workspace-runs-row:hover td,
 .workspace-runs-row[data-selected] td { background: var(--accent-alpha); }
 .workspace-runs-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
-.workspace-runs-row[data-run-status='crashed'] { --run-row-color: var(--run-crash); }
+.workspace-runs-row:is([data-run-status='crashed'], [data-run-status='startupFailed']) { --run-row-color: var(--run-crash); }
 .workspace-runs-row[data-run-status='unresponsive'] { --run-row-color: var(--run-warning); }
 .workspace-runs-row[data-run-status='running'] { --run-row-color: var(--run-ok); }
 .workspace-runs-row[data-run-status='starting'],

@@ -105,10 +105,9 @@ function configEntries(output) {
   })
 }
 
-async function inspectLocalSettings(directory, metadata, runGit) {
+async function inspectLocalSettings(directory, metadata, runGit, commonMetadata = metadata) {
   const contents = []
-  for (const filename of ['config', 'config.worktree']) {
-    const file = path.join(metadata, filename)
+  for (const file of [path.join(commonMetadata, 'config'), path.join(metadata, 'config.worktree')]) {
     const stat = await fs.lstat(file).catch(error => {
       if (error.code !== 'ENOENT') throw error
       return null
@@ -116,15 +115,15 @@ async function inspectLocalSettings(directory, metadata, runGit) {
     if (!stat) continue
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Git 설정 파일의 실제 경로를 확인할 수 없습니다.')
     // Opening the identified file explicitly lets Git parse keys without reading repository includes.
-    contents.push(await runGit(path.dirname(directory), ['config', '--file', file, '--no-includes', '--null', '--list']))
+    contents.push([file, await runGit(path.dirname(directory), ['config', '--file', file, '--no-includes', '--null', '--list'])])
   }
-  const entries = contents.flatMap(configEntries)
+  const entries = contents.flatMap(([file, output]) => configEntries(output).map(entry => [...entry, path.dirname(file)]))
   if (entries.some(([name]) => INCLUDE.test(name))) {
     throw new Error('이 저장소의 Git 설정이 다른 설정 파일을 불러옵니다. 참조를 확인해 주세요.')
   }
-  for (const [name, value] of entries) {
+  for (const [name, value, configDirectory] of entries) {
     if (/^core\.worktree$/i.test(name) && (/^[\\/]{2}/.test(value) ||
-      path.relative(directory, path.resolve(metadata, value)) !== '')) {
+      path.relative(directory, path.resolve(configDirectory, value)) !== '')) {
       throw new Error('Git 작업 폴더가 찾은 저장소 경로와 다릅니다.')
     }
   }

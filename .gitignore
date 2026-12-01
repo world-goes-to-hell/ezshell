@@ -58,3 +58,6 @@ e2e/.out/
 
 # Mockup starter kit, made by npm run mockup:kit (docs/mockups.md)
 mockups/_kit/
+
+# Rust disk indexer build output
+native/indexer/target/

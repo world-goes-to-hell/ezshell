@@ -8,7 +8,7 @@ import { changedRepository, checkNestedRepositoryRemote, pullNestedRepositories,
   setNestedRepositoryAutoFetch, setNestedRepositoryTrust, useNestedRepositories } from '../../stores/nestedRepositoryStore'
 import { toast } from '../../stores/toastStore'
 import { menuSections, TerminalContextMenu, type TerminalMenuEntry } from '../Terminal/TerminalContextMenu'
-import { NestedRepositoryBranchDialog } from './NestedRepositoryBranchDialog'
+import { RepositoryBranchDialog } from './RepositoryBranchDialog'
 import { NestedRepositoryRemoteDialog } from './NestedRepositoryRemoteDialog'
 import { GitLoginButton } from './GitLoginButton'
 import { needsGitLogin } from '../../lib/gitLogin'
@@ -248,7 +248,7 @@ export function NestedRepositoryList({ root, onAddPreset }: {
             { label: '따로 로컬 작업으로 올리기', icon: RiFolderOpenLine, onSelect: () => promote(menu.repository) }
           ]
         )} />}
-      {branchFolder && <NestedRepositoryBranchDialog project={group.project} root={root} folder={branchFolder}
+      {branchFolder && <RepositoryBranchDialog project={group.project} root={root} folder={branchFolder}
         onClose={() => setBranchFolder(null)} />}
       {remoteFolder && <NestedRepositoryRemoteDialog project={group.project} root={root} folder={remoteFolder}
         directory={repositories.find(repo => repo.folder === remoteFolder)?.path}

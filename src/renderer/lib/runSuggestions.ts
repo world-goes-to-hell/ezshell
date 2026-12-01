@@ -15,6 +15,7 @@ export function suggestionTitle(item: RunSuggestion): string {
     case 'missingClass': return item.className ? `클래스를 찾지 못함: ${item.className}` : '클래스를 찾지 못함'
     case 'jdkVersion': return item.requiredFeature ? `JDK ${item.requiredFeature} 이상이 필요함` : 'JDK 버전이 맞지 않음'
     case 'jndi': return item.name ? `JNDI 이름을 찾지 못함: ${item.name}` : 'JNDI 이름을 찾지 못함'
+    case 'xmlExternalDtd': return '외부 XML DTD를 읽을 수 없음'
     case 'sourceEncoding': return `소스 인코딩이 맞지 않음${item.encoding ? ` (${item.encoding})` : ''}`
     case 'portInUse': return item.port ? `포트 ${item.port} 사용 중` : '포트 사용 중'
     case 'databaseConnection': return `DB 점검 필요 · ${item.port ? `${item.port} 포트 ` : ''}연결 ${item.reason === 'timeout' ? '시간 초과' : '실패'}`
@@ -69,7 +70,7 @@ export function replacementUrl(text: string): { url: string } | { error: string 
   return { url: value }
 }
 
-const APPLIES = new Set(['mavenMirror', 'mavenUserSettings', 'tomcatJar', 'mavenPinned', 'mavenRunner'])
+const APPLIES = new Set(['mavenMirror', 'mavenUserSettings', 'tomcatJar', 'mavenPinned', 'mavenRunner', 'tomcatBundledDtd'])
 
 /** Only well-formed suggestions from main (it is the app's own answer, but shown as text only) */
 export function cleanSuggestions(value: unknown): RunSuggestion[] {
@@ -81,8 +82,9 @@ export function cleanSuggestions(value: unknown): RunSuggestion[] {
       const jars = Array.isArray(item.jars)
         ? item.jars.filter(jar => jar && typeof jar.id === 'string' && jar.id && typeof jar.path === 'string' && jar.path)
         : []
-      // A jar suggestion without a jar has nothing to approve
-      const apply = item.apply && APPLIES.has(item.apply) && (item.apply !== 'tomcatJar' || jars.length) ? item.apply : undefined
+      const apply = item.apply && APPLIES.has(item.apply)
+        && (item.apply !== 'tomcatJar' || jars.length)
+        && (item.apply !== 'tomcatBundledDtd' || Boolean(item.xmlDtd?.bundledJar)) ? item.apply : undefined
       return { ...item, apply, ...(Array.isArray(item.jars) ? { jars } : {}) }
     })
 }

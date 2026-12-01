@@ -11,6 +11,7 @@ Electron 기반 SSH 클라이언트 데스크톱 앱. 한국어 UI.
 npm run dev             # 개발 모드 (electron-vite dev)
 npm run build           # 번들 빌드 (electron-vite build → out/)
 npm run typecheck       # TypeScript 타입 체크 (tsc --noEmit)
+npm run build:indexer   # native/indexer (Rust, cargo) → 이 PC 전체 검색 서비스 실행 파일. 설치형·포터블·배포 빌드가 먼저 실행한다
 npm run build:icon      # assets/icon.svg → assets/icon.ico(16~256px), icon.png (Electron 으로 렌더링)
 npm run build:nsis      # 설치형 exe
 npm run build:portable  # 포터블 exe (배포 때는 GitHub Actions 가 만든다)
@@ -172,6 +173,7 @@ src/renderer/
 - Work Overview Shortcut From Any Program (다른 프로그램에서도 단축키로 작업 개요) — 전역 키로 작업 개요 열기와 모니터 배치 · `src/globalDoubleTab.js`, `src/ipc/workOverview.js`, `Sidebar/WorkOverview.tsx` · [docs/architecture/global-shortcuts.md](docs/architecture/global-shortcuts.md)
 - Quick Capture (영역 캡처·표시·바로작업) — 영역 캡처·편집과 에이전트 바로작업 · `src/quickCapture.js`, `src/quickCaptureOverlay.js`, `src/quickCaptureEditor.js`, `src/globalDoubleTab.js` · [docs/architecture/quick-capture.md](docs/architecture/quick-capture.md)
 - Byte Daemon (상태 줄에 숨긴 미니 게임) — 상태 줄 게임과 상태 저장 · `ByteDaemon/ByteDaemonStatus.tsx`, `lib/byteDaemonGames.ts`, `stores/byteDaemonStore.ts` · [docs/architecture/byte-daemon.md](docs/architecture/byte-daemon.md)
+- Disk Index Service (이 PC 전체 파일 이름 검색) — Rust 서비스의 MFT 색인, 파이프·bridge, 다른 계정 이름 거르기, UAC 켜기·끄기 · `native/indexer/src/privacy.rs`, `native/indexer/src/pipe.rs`, `src/diskIndex/ipc.js`, `ProjectSearch/useDiskSearch.ts` · [docs/architecture/disk-index.md](docs/architecture/disk-index.md)
 - Keyboard Shortcuts (단축키와 사용자 지정) — 사용자 지정 앱 단축키와 키 매칭 · `stores/shortcutsStore.ts`, `hooks/useKeyboardShortcuts.ts`, `lib/shortcutCapture.ts` · [docs/architecture/global-shortcuts.md](docs/architecture/global-shortcuts.md)
 - LockScreen Safe API Pattern — 잠금 화면에서 preload API 유무 확인 · `LockScreen/LockScreen.tsx`, `src/preload.js` · [docs/architecture/lock-screen.md](docs/architecture/lock-screen.md)
 

@@ -371,6 +371,14 @@ export function RunPresetTomcatAdvanced({ folder, draft, set }: {
           <small className="run-preset-hint">더하는 것은 실행 진단에서만 합니다.</small>
         </div>
       )}
+      {draft.bundledDtd && <div className="form-group">
+        <span className="run-preset-field-label">MyBatis JAR의 DTD 사용</span>
+        <div className="run-preset-context-xml">
+          <RiFileCodeLine size={13} aria-hidden="true" />
+          <code className="run-preset-context-xml-path" title={draft.bundledDtd.resource}>{draft.bundledDtd.resource}</code>
+          <button type="button" className="run-preset-link" onClick={() => set({ bundledDtd: undefined })}>해제</button>
+        </div>
+      </div>}
     </div>
   )
 }
