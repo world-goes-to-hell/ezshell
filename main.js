@@ -1449,6 +1449,11 @@ const sealer = {
 const rocketChat = require('./src/ipc/rocketChat.js').registerRocketChatIpc({
   ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow,
   isLocked: () => isAppLocked, sealer, fetchImpl: (...args) => electron.net.fetch(...args),
+  canSendToAgent: agentMessages.canReceiveUserMessage,
+  sendToAgent: async ({ to, text, folder, files }, allowed) => {
+    await agentMessages.sendAsUserWithAttachments({ to, text, files }, allowed);
+    if (typeof folder === 'string') captureTargets.remember(folder, to);
+  },
   notify: (channel, payload) => {
     if (!isAppLocked && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
   }
@@ -1467,7 +1472,7 @@ ipcMain.handle('agent-message-send-copied-text', (event, to, text, folder) => {
   }
 });
 // 복사한 내용 보내기 picks its recipient like the capture's 바로작업 (2026-11-30 user request): the active agents
-// grouped by project the same way (src/agentProjects.js), with that picker's favorites and last place
+// grouped by project (src/agentProjects.js), sharing favorites, the last place and the terminal layout
 // The folders last listed: a star is taken only for one of them, as the capture picker does
 let shownSendFolders = new Set();
 ipcMain.handle('agent-send-targets', async event => {
@@ -1475,13 +1480,18 @@ ipcMain.handle('agent-send-targets', async event => {
   try {
     const agents = agentMessages.snapshot().agents
       .filter(agent => agent.active && typeof agent.cwd === 'string' && agent.cwd)
-      .map(({ id, kind, cwd, role, status }) => ({ id, kind, cwd, role, status }));
-    const { projects, recent } = captureTargets.annotate(await require('./src/quickCapture.js').captureProjects(agents, localGit.repoFolders));
+      .map(({ id, shellId, kind, cwd, role, status }) => ({ id, shellId, kind, cwd, role, status }));
+    const { captureProjects, cleanPaneMap, pickerProjects } = require('./src/quickCapture.js');
+    const [grouped, tabs] = await Promise.all([captureProjects(agents, localGit.repoFolders), localPaneMap()]);
+    if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
+    const { projects, recent } = captureTargets.annotate(grouped);
     shownSendFolders = new Set(projects.map(project => project.folder));
     return {
       success: true,
       recent,
-      projects: projects.map(project => ({ folder: project.folder, name: project.name, favorite: project.favorite, agents: project.agents.map(agent => agent.id) }))
+      view: captureTargets.view(),
+      projects: pickerProjects(projects, cleanPaneMap(tabs)).map(({ folder, name, favorite, agents, terminals }) =>
+        ({ folder, name, favorite, agents: agents.map(agent => agent.id), terminals }))
     };
   } catch {
     return { success: false, error: '에이전트 목록을 읽지 못했습니다.' };
@@ -1490,6 +1500,11 @@ ipcMain.handle('agent-send-targets', async event => {
 ipcMain.handle('agent-send-target-favorite', (event, folder, on) => {
   if (!copiedTextAllowed(event) || typeof folder !== 'string' || typeof on !== 'boolean' || !shownSendFolders.has(folder)) return { success: false };
   captureTargets.favorite(folder, on);
+  return { success: true };
+});
+ipcMain.handle('agent-send-target-view', (event, view) => {
+  if (!copiedTextAllowed(event) || (view !== 'list' && view !== 'layout')) return { success: false };
+  captureTargets.setView(view);
   return { success: true };
 });
 ipcMain.handle('agent-hooks-configure', (event, config) => {

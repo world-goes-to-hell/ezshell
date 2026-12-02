@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowUpSLine, RiChat3Line, RiCheckboxMultipleLine, RiCloseLine,
+import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowUpSLine, RiChat3Line, RiCloseLine,
   RiFileLine, RiPaletteLine, RiSendPlaneLine } from 'react-icons/ri'
 import { chatAppearance, FOLLOW_APP_CHAT_THEME } from '../../themes/chatThemes'
-import type { RocketChatMessage, RocketChatRoom } from '../../types'
+import type { RocketChatAgentDraft, RocketChatMessage, RocketChatRoom } from '../../types'
 import { SelectMenu } from '../ui/SelectMenu'
 import { RocketChatMessageMenu } from './RocketChatMessageMenu'
 import { REACTION_CHOICES, quickReactions, readReactionUsage, recordReactionUse } from './rocketChatReactions'
@@ -39,7 +39,7 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
   composing: boolean
   canReact: boolean
   onToggle: (message: RocketChatMessage, shift: boolean) => void
-  onMenu?: (menu: MessageMenu) => void
+  onMenu: (menu: MessageMenu) => void
   onReact: (message: RocketChatMessage, emoji: string) => void
 }) {
   const Row = selecting ? 'label' : 'div'
@@ -58,25 +58,25 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
         return (
           <li key={message.id}>
             {startsDay && <div className="rocketchat-day"><span>{day}</span></div>}
-            <Row className="rocketchat-message" data-group-start={startsGroup || undefined}
+            <Row className="rocketchat-message" data-message-id={message.id} data-group-start={startsGroup || undefined}
               data-selecting={selecting || undefined} data-selected={selecting && selected.has(message.id) || undefined}
-              tabIndex={selecting || !onMenu ? undefined : 0}
-              aria-keyshortcuts={selecting || !onMenu ? undefined : 'Shift+F10'}
+              tabIndex={selecting ? undefined : 0}
+              aria-keyshortcuts={selecting ? undefined : 'Shift+F10'}
               onContextMenu={event => {
-                if (selecting || !onMenu) return
                 event.preventDefault()
-                event.currentTarget.focus({ preventScroll: true })
-                onMenu({ id: message.id, row: event.currentTarget, x: event.clientX, y: event.clientY })
+                const row = event.currentTarget
+                ;(row.querySelector('input') ?? row).focus({ preventScroll: true })
+                onMenu({ id: message.id, row, x: event.clientX, y: event.clientY })
               }}
               onKeyDown={event => {
-                if (selecting || !onMenu || event.target !== event.currentTarget ||
-                  (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
+                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                if (event.target !== event.currentTarget && !(event.target instanceof HTMLInputElement)) return
                 event.preventDefault()
                 const { left, bottom } = event.currentTarget.getBoundingClientRect()
                 onMenu({ id: message.id, row: event.currentTarget, x: left, y: bottom })
               }}>
               {selecting && <input type="checkbox" checked={selected.has(message.id)} readOnly disabled={composing}
-                onClick={event => onToggle(message, event.shiftKey)} aria-label={`${name} ${time} 메시지`} />}
+                onClick={event => onToggle(message, event.shiftKey)} aria-keyshortcuts="Shift+F10" aria-label={`${name} ${time} 메시지`} />}
               {startsGroup && <span className="rocketchat-avatar" aria-hidden="true">{[...name.trim()][0] || '?'}</span>}
               <span className="rocketchat-message-content">
                 {startsGroup && <strong className="rocketchat-author">{name}</strong>}
@@ -115,7 +115,7 @@ function ReactionChip({ reaction, onClick, disabled }: { reaction: Reaction; onC
 
 function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   room: RocketChatRoom
-  onCompose: (text: string) => void
+  onCompose: (draft: RocketChatAgentDraft) => void
   menuContainer: HTMLElement | null
   theme: string
   onTheme: (theme: string) => void
@@ -142,6 +142,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   const [error, setError] = useState('')
   const view = useRef<{ id: string; started: boolean } | null>(null)
   const last = useRef<string | null>(null)
+  const selectionFocus = useRef<string | null>(null)
   const list = useRef<HTMLUListElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const keepBottom = useRef(false)
@@ -211,6 +212,15 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     keepBottom.current = false
   }, [replyTo, selecting])
 
+  useLayoutEffect(() => {
+    const id = selectionFocus.current
+    if (!id) return
+    selectionFocus.current = null
+    const row = list.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+    const target = selecting ? row?.querySelector('input') : row
+    ;(target ?? list.current)?.focus({ preventScroll: true })
+  }, [selecting])
+
   function select(ids: string[], include: boolean) {
     const next = new Set(selected)
     let capped = false
@@ -239,15 +249,25 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   }
 
   function clearSelection() {
+    selectionFocus.current = last.current
+    changeSelectionMode(false)
     last.current = null
     setSelectedSender(null)
     select([...selected], false)
   }
 
-  function toggleSelectionMode() {
+  function changeSelectionMode(next: boolean) {
     const transcript = list.current
     keepBottom.current = Boolean(transcript && transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 3)
-    setSelecting(value => !value)
+    setSelecting(next)
+  }
+
+  function selectFromMenu(message: RocketChatMessage) {
+    if (!selecting) {
+      selectionFocus.current = message.id
+      changeSelectionMode(true)
+    }
+    toggle(message, false)
   }
 
   function showLatest() {
@@ -335,7 +355,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     try {
       const result = await window.electronAPI.rocketChatCompose({ roomId: room.id, viewId: opened.id, messageIds: [...selected] })
       if (opened !== view.current) return
-      if (result.success) onCompose(result.text)
+      if (result.success) onCompose(result)
       else setError(result.error)
     } catch {
       if (opened === view.current) setError('보낼 내용을 만들지 못했습니다.')
@@ -350,11 +370,6 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
         <RiChat3Line size={19} aria-hidden="true" />
         <span title={rocketRoomName(room)}>{rocketRoomName(room)}</span>
       </Dialog.Title>
-      <button type="button" className="btn-secondary rocketchat-select-mode" aria-pressed={selecting}
-        disabled={posting || composing || total === 0} onClick={toggleSelectionMode}>
-        <RiCheckboxMultipleLine size={16} aria-hidden="true" />메시지 선택
-        {!selecting && selected.size > 0 && <span className="rocketchat-count">{selected.size}</span>}
-      </button>
       <SelectMenu ariaLabel="채팅 테마" value={theme} options={THEME_OPTIONS} onChange={onTheme}
         icon={<RiPaletteLine size={16} aria-hidden="true" />} iconOnly size="compact" portalContainer={menuContainer} />
       <Dialog.Close className="modal-close-btn" aria-label="대화 닫기" title="닫기"><RiCloseLine size={18} aria-hidden="true" /></Dialog.Close>
@@ -382,12 +397,19 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     </div>}
     {visible.length ? <MessageTranscript messages={visible} list={list} selecting={selecting} selected={selected}
       composing={composing} onToggle={toggle} canReact={!postBlocked && !reacting} onReact={(message, emoji) => void react(message, emoji)}
-      onMenu={postBlocked ? undefined : setMenu} />
+      onMenu={setMenu} />
       : <p className="rocketchat-empty">{loading || loadError ? '' : '표시할 메시지가 없습니다.'}</p>}
-    {menu && menuTarget && !selecting && !postBlocked && <RocketChatMessageMenu
+    {menu && menuTarget && <RocketChatMessageMenu
       key={`${menu.id}:${menu.x}:${menu.y}`} position={menu} portalContainer={menuContainer}
-      message={menuTarget} quick={quickReactions(reactionUsage)} reacting={reacting} replyingDisabled={posting}
-      onClose={() => { setMenu(null); menu.row?.focus({ preventScroll: true }) }}
+      message={menuTarget} quick={quickReactions(reactionUsage)}
+      reacting={reacting || selecting || Boolean(postBlocked)} replyingDisabled={posting || selecting || Boolean(postBlocked)}
+      selected={selected.has(menuTarget.id)} selectionDisabled={posting || composing}
+      onSelectMessage={() => selectFromMenu(menuTarget)}
+      onClose={() => {
+        setMenu(null)
+        const target = menu.row.querySelector('input') ?? menu.row
+        target.focus({ preventScroll: true })
+      }}
       onReply={() => changeReply(menuTarget)} onReact={emoji => void react(menuTarget, emoji)} />}
     {reactionError && <div className="rocketchat-picker-tools rocketchat-history-error">
       <span className="rocketchat-error" role="alert">{reactionError}</span>
@@ -424,8 +446,8 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     {selecting && <footer className="rocketchat-selection-bar">
       <div className="rocketchat-picker-tools">
         <span className="rocketchat-selection-count" aria-live="polite">{selected.size}개 선택</span>
-        {selected.size > 0 && <button type="button" className="btn-secondary" disabled={composing}
-          onClick={clearSelection}>선택 해제</button>}
+        <button type="button" className="btn-secondary" disabled={composing}
+          onClick={clearSelection}>{selected.size ? '선택 해제' : '선택 종료'}</button>
         {selectedSender && <button type="button" className="rocketchat-select-person btn-secondary" disabled={composing}
           onClick={() => select(pages.flatMap(page => page.filter(item => item.user === selectedSender.user).reverse().map(item => item.id)), true)}>
           {author(selectedSender)}의 글 모두 선택
@@ -442,7 +464,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 export function RocketChatPicker({ room, onClose, onCompose }: {
   room: RocketChatRoom
   onClose: () => void
-  onCompose: (text: string) => void
+  onCompose: (draft: RocketChatAgentDraft) => void
 }) {
   const [theme, setTheme] = useState(() => {
     const saved = localStorage.getItem(CHAT_THEME_KEY)

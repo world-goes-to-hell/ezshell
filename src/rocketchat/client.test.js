@@ -51,6 +51,39 @@ function historyServer(seen = []) {
 
 const credentials = { userId: 'uid1', token: 'tok-secret-1' }
 
+it('authenticates workspace file downloads and bounds streamed data without following redirects', async () => {
+  const paths = []
+  const bytes = Buffer.from([0xff, 0x00, 0x8d])
+  const { url } = await listen((req, res) => {
+    paths.push(req.url)
+    expect(req.headers['x-auth-token']).toBe(credentials.token)
+    expect(req.headers['x-user-id']).toBe(credentials.userId)
+    if (req.url.endsWith('/redirect.bin')) {
+      res.writeHead(302, { Location: '/chat/file-upload/upload1/redirect-target.bin' })
+      return res.end()
+    }
+    res.writeHead(200)
+    res.write(bytes.subarray(0, 2))
+    res.end(bytes.subarray(2))
+  })
+  const client = createRocketChatClient({ baseUrl: url + '/chat', ...credentials })
+  await expect(client.downloadAttachment('/file-upload/upload1/상태 표.bin?auth=embedded', bytes.length)).resolves.toEqual(bytes)
+  await expect(client.downloadAttachment('/file-upload/upload1/report.bin', 2)).rejects.toThrow('크기 한도')
+  for (const link of [
+    'https://example.com/chat/file-upload/upload1/report.bin',
+    '/file-upload/upload1/report%2fsecret.bin',
+    '/api/v1/me',
+    '/file-upload/upload1/redirect.bin'
+  ]) {
+    await expect(client.downloadAttachment(link)).rejects.toThrow(RocketChatError)
+  }
+  expect(paths).toEqual([
+    '/chat/file-upload/upload1/%EC%83%81%ED%83%9C%20%ED%91%9C.bin',
+    '/chat/file-upload/upload1/report.bin',
+    '/chat/file-upload/upload1/redirect.bin'
+  ])
+})
+
 describe('normalizeBaseUrl', () => {
   it('accepts https and a loopback http, strips the trailing slash', () => {
     expect(normalizeBaseUrl('https://chat.example.com/')).toBe('https://chat.example.com')

@@ -46,6 +46,11 @@ function cleanRecord(raw) {
   if (text(raw.fromRole, 40)) record.fromRole = raw.fromRole
   if (text(raw.toRole, 40)) record.toRole = raw.toRole
   if (text(raw.runId, 64)) record.runId = raw.runId
+  if (Array.isArray(raw.attachments)) {
+    const attachments = raw.attachments.slice(0, 10).flatMap(file =>
+      text(file?.name, 4096) && Number.isSafeInteger(file.size) && file.size >= 0 ? [{ name: file.name, size: file.size }] : [])
+    if (attachments.length) record.attachments = attachments
+  }
   if (text(raw.project?.key, 4096) && text(raw.project?.name, 300)) record.project = { key: raw.project.key, name: raw.project.name }
   // The day file it belongs to, fixed when first written: a change of time zone must not put it in two files
   if (DAY.test(raw.day ?? '')) record.day = raw.day

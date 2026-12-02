@@ -14,6 +14,8 @@ const MAX_LIVE_MESSAGES = 100000
 // The messages panel gets the newest ones with each change and asks for older pages (messagesBefore)
 const SNAPSHOT_MESSAGES = 200
 const MAX_TEXT = 8000
+const MAX_ATTACHMENT_STORAGE = 256 * 1024 * 1024
+const ATTACHMENT_FILE = /^[0-9a-f-]{36}(?:\.[A-Za-z0-9]{1,16})?$/
 const INBOX_WAIT_MS = 30000
 const RECONNECT_LIFETIME_MS = 24 * 60 * 60 * 1000
 const RECONNECT_AFTER_CLOSE_MS = 5 * 60 * 1000
@@ -148,6 +150,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   let runtime
   let server
   let directory
+  let pendingAttachmentBytes = 0
   let pipe
   let antigravityStatusForward
   let antigravityReportSequence = 0
@@ -214,7 +217,53 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     return { success, codexMode: runtimeCodexMode() }
   }
 
-  const publicMessage = ({ requestId, ...message }) => message
+  const publicMessage = ({ requestId, attachments, ...message }) => ({
+    ...message,
+    ...(attachments?.length && { attachments: attachments.map(({ name, size }) => ({ name, size })) })
+  })
+  const attachmentPath = (root, file) => root && typeof file === 'string' && ATTACHMENT_FILE.test(file)
+    ? path.join(root, 'attachments', file) : undefined
+
+  function removeAttachments(root, attachments) {
+    for (const { file } of attachments ?? []) {
+      const target = attachmentPath(root, file)
+      if (target) try { fs.unlinkSync(target) } catch {}
+    }
+  }
+
+  async function sendAsUserWithAttachments({ to, text, files }, allowed) {
+    const root = directory
+    if (!root || isLocked() || !allowed() || to === USER || !isConnected(to)) {
+      throw new Error('메시지를 받을 실행 중인 에이전트를 찾을 수 없습니다.')
+    }
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) {
+      throw new Error('메시지를 1~8000자로 입력해 주세요.')
+    }
+    if (!files.length) return deliver(USER, { to, text })
+    const total = files.reduce((bytes, { data }) => bytes + data.length, 0)
+    const used = messages.reduce((bytes, message) =>
+      bytes + (message.attachments ?? []).reduce((sum, file) => sum + file.size, 0), pendingAttachmentBytes)
+    if (used + total > MAX_ATTACHMENT_STORAGE) throw new Error('이번 실행의 첨부파일 보관 한도에 도달했습니다.')
+    pendingAttachmentBytes += total
+    const attachments = []
+    try {
+      await fs.promises.mkdir(path.join(root, 'attachments'), { recursive: true, mode: 0o700 })
+      for (const { name, data } of files) {
+        if (directory !== root || isLocked() || !allowed()) throw new Error('전송이 취소되었습니다.')
+        const extension = /\.[A-Za-z0-9]{1,16}$/.exec(name)?.[0] ?? ''
+        const file = randomUUID() + extension
+        attachments.push({ file, name, size: data.length })
+        await fs.promises.writeFile(attachmentPath(root, file), data, { flag: 'wx', mode: 0o600 })
+      }
+      if (directory !== root || isLocked() || !allowed()) throw new Error('전송이 취소되었습니다.')
+      return deliver(USER, { to, text, attachments })
+    } catch (error) {
+      removeAttachments(root, attachments)
+      throw error?.code ? new Error('첨부파일을 저장하지 못했습니다.') : error
+    } finally {
+      pendingAttachmentBytes -= total
+    }
+  }
   // Handled: answered or acknowledged. An answer to the user has no handling step, so it is settled when sent.
   const settled = message => message.read || message.to === USER
   const roleNames = id => {
@@ -378,7 +427,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     // (reply_to_message looks it up here). Answers to the user are never handled by anyone: they count as settled.
     const at = messages.findIndex(settled)
     if (at < 0) return false
-    messages.splice(at, 1)
+    const [removed] = messages.splice(at, 1)
+    removeAttachments(directory, removed.attachments)
     return true
   }
   // The list follows the count the user set (설정 > 에이전트 메시지). A full list of mail still waiting does not stop
@@ -413,7 +463,15 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       const shellId = agents.get(id)?.shellId
       if (shellId) onInboxRead?.(shellId)
     }
-    return taken.map(({ reviewRequest, ...message }) => publicMessage(message))
+    return taken.map(({ reviewRequest, ...message }) => {
+      const result = publicMessage(message)
+      if (message.attachments?.length) {
+        result.attachments = message.attachments.map(({ name, size, file }) => ({
+          name, size, path: attachmentPath(directory, file)
+        }))
+      }
+      return result
+    })
   }
 
   const PREVIEW_CHARS = 200
@@ -501,6 +559,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (replyStatus) message.replyStatus = replyStatus
     if (urgent) message.urgent = true
     if (from === USER && request.reviewRequest) message.reviewRequest = request.reviewRequest
+    if (from === USER && request.attachments?.length) message.attachments = request.attachments
     // The roles at the time of sending, for the history of a later run (agent ids are numbered again)
     const fromRole = from === USER || from === EZSHELL ? null : activeRole(from).role
     const toRole = to === USER ? null : activeRole(to).role
@@ -990,6 +1049,11 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     }
     if (directory && handOver) directory = undefined
     if (directory) {
+      try {
+        const attachments = path.join(directory, 'attachments')
+        removeAttachments(directory, fs.readdirSync(attachments).map(file => ({ file })))
+        fs.rmdirSync(attachments)
+      } catch {}
       try { fs.unlinkSync(path.join(directory, platform === 'win32' ? 'ezshell.cmd' : 'ezshell')) } catch {}
       try { fs.unlinkSync(path.join(directory, 'agent-mcp.json')) } catch {}
       try { fs.unlinkSync(path.join(directory, 'agent-wake-mcp.json')) } catch {}
@@ -1471,6 +1535,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     ready, enableExternalBridge, pauseExternalBridge, register, stop, snapshot, unreadFor, unhandledFor,
     exportHandoff, importHandoff, discardHandoff, retireLostShells, awaitingHandoff: () => awaitingHandoff, agentsOfShell, adoptAgent, adopt, adoptShell,
     sendAsUser: request => deliver(USER, request),
+    canReceiveUserMessage: id => id !== USER && isConnected(id),
+    sendAsUserWithAttachments,
     sendBrowserHelpNotice(request) {
       if (isLocked()) throw new Error('먼저 앱 잠금을 해제해 주세요.')
       return deliver(EZSHELL, { to: request.to, text: request.text, requestId: request.requestId })

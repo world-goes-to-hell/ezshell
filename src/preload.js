@@ -348,6 +348,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatSendMessage: (input) => ipcRenderer.invoke('rocketchat-send-message', input),
   rocketChatReact: (input) => ipcRenderer.invoke('rocketchat-react', input),
   rocketChatCompose: (input) => ipcRenderer.invoke('rocketchat-compose', input),
+  rocketChatSendToAgent: (input) => ipcRenderer.invoke('rocketchat-send-to-agent', input),
+  rocketChatDiscardDraft: (id) => ipcRenderer.invoke('rocketchat-discard-draft', id),
   onRocketChatUnread: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('rocketchat-unread', listener);
@@ -355,6 +357,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   agentSendTargets: () => ipcRenderer.invoke('agent-send-targets'),
   agentSendTargetFavorite: (folder, on) => ipcRenderer.invoke('agent-send-target-favorite', folder, on),
+  agentSendTargetView: view => ipcRenderer.invoke('agent-send-target-view', view),
   agentMessageSetRole: (id, role) => ipcRenderer.invoke('agent-message-set-role', id, role),
   browserReviewOpen: () => ipcRenderer.invoke('browser-review-open'),
   browserReviewOpenWorkspace: (root, relative) => ipcRenderer.invoke('browser-review-open-workspace', root, relative),

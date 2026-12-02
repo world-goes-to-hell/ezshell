@@ -1,9 +1,10 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { createHash } = require('node:crypto')
+const { createHash, randomUUID } = require('node:crypto')
 const { createRocketChatClient, isRocketChatReaction, validateMessageText, RocketChatError } = require('../rocketchat/client.js')
 const { createRocketChatSettings } = require('../rocketchat/settings.js')
 const { DEFAULT_PREFACE, formatForAgent } = require('../rocketchat/format.js')
+const { uploadUrl, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('../rocketchat/attachments.js')
 
 const MAX_SELECTION = 200
 const VIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -14,6 +15,8 @@ const CHANGED = '로켓챗 설정 또는 잠금 상태가 바뀌었습니다.'
 const UNKNOWN_ROOM = '대화 목록에서 방을 다시 선택해 주세요.'
 const CLOSED = '열린 대화에서 다시 시도해 주세요.'
 const UNAVAILABLE = '설정에서 로켓챗 연결을 확인해 주세요.'
+const DRAFT_EXPIRED = '원본 메시지를 다시 선택해 주세요.'
+const DRAFT_LIFETIME_MS = 15 * 60_000
 const fail = error => ({ success: false, error })
 
 function panelMessage(message) {
@@ -22,7 +25,7 @@ function panelMessage(message) {
   }
 }
 
-function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow, isLocked, sealer, fetchImpl, notify = () => {} }) {
+function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow, isLocked, sealer, fetchImpl, canSendToAgent, sendToAgent, notify = () => {} }) {
   const file = path.join(userDataPath, 'rocketchat.json')
   const settings = createRocketChatSettings({
     load: () => loadFromFile(file, {}, { quiet: true }),
@@ -43,6 +46,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   let roomsLoaded = false
   let pendingRooms = null
   let historyView = null
+  let draft = null
   let timer = null
   let pollDelay = POLL_MS
   let needsToken = false
@@ -64,6 +68,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     pendingRooms = null
     accountName = ''
     closeHistory()
+    draft = null
   }
   const current = (signal, event) => !signal.aborted && allowed(event)
   const client = (credentials, signal) => createRocketChatClient({ ...credentials, username: accountName, signal, fetchImpl })
@@ -228,9 +233,8 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       const visible = []
       for (const message of messages) {
         if (view.byId.has(message.id)) continue
-        const clean = message.system ? null : panelMessage(message)
-        view.byId.set(message.id, clean)
-        if (clean) visible.push(clean)
+        view.byId.set(message.id, message.system ? null : message)
+        if (!message.system) visible.push(panelMessage(message))
       }
       if (messages.length && before === view.byId.size) return fail('서버가 같은 대화 기록을 반복해 이전 글을 불러오지 못했습니다.')
       view.done = oldestTs === null
@@ -269,7 +273,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     // A retry from this draft must reuse the Rocket.Chat message ID.
     const id = createHash('sha256').update(view.id).update(draftId).update(threadId ?? '').update('\0').update(text).digest('hex').slice(0, 32)
     const previous = view.byId.get(id)
-    if (previous) return { success: true, message: previous }
+    if (previous) return { success: true, message: panelMessage(previous) }
     const signal = AbortSignal.any([generation.signal, view.abort.signal])
     view.sending = true
     try {
@@ -281,10 +285,10 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
         if (!root) await api.threadRoot(roomId, threadId)
         if (!current(signal, event)) return fail(CHANGED)
       }
-      const message = panelMessage(await api.sendMessage(roomId, id, text, threadId))
+      const message = await api.sendMessage(roomId, id, text, threadId)
       if (!current(signal, event)) return fail(CHANGED)
       view.byId.set(message.id, message)
-      return { success: true, message }
+      return { success: true, message: panelMessage(message) }
     } catch (error) {
       if (error instanceof RocketChatError && error.status === 401 && current(signal, event)) requireToken(signal)
       throw error
@@ -311,7 +315,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       if (!current(signal, event)) return fail(CHANGED)
       const message = { ...target, reactions }
       view.byId.set(message.id, message)
-      return { success: true, message }
+      return { success: true, message: panelMessage(message) }
     } catch (error) {
       if (error instanceof RocketChatError && error.status === 401 && current(signal, event)) requireToken(signal)
       throw error
@@ -332,7 +336,87 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       room, messages: selected.sort((a, b) => a.ts.localeCompare(b.ts)),
       preface: settings.get().preface ?? DEFAULT_PREFACE
     })
-    return { success: true, ...result }
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    const included = new Set(result.included)
+    const uploads = new Map()
+    let unavailable = 0
+    for (const message of selected) {
+      if (!included.has(message.id)) continue
+      for (const item of message.attachments) {
+        if (!item.link) continue
+        const url = room.encrypted ? null : uploadUrl(credentials.baseUrl, item.link)
+        if (!url) {
+          unavailable++
+          continue
+        }
+        const parts = url.pathname.split('/')
+        const fileId = parts.at(-2)
+        if (!uploads.has(fileId)) uploads.set(fileId, {
+          id: randomUUID(), name: decodeURIComponent(parts.at(-1)), size: item.size, link: url.href
+        })
+      }
+    }
+    const files = [...uploads.values()]
+    draft?.abort.abort()
+    draft = {
+      id: randomUUID(), roomId, expiresAt: Date.now() + DRAFT_LIFETIME_MS,
+      files: new Map(files.map(file => [file.id, file])), abort: new AbortController(), sending: false
+    }
+    return { success: true, ...result, id: draft.id, unavailable,
+      attachments: files.map(({ id, name, size }) => ({ id, name, size })) }
+  })
+
+  register('discard-draft', (_event, draftId) => {
+    if (draft?.id === draftId) {
+      draft.abort.abort()
+      draft = null
+    }
+    return { success: true }
+  })
+
+  register('send-to-agent', async (event, { draftId, to, text, folder, attachmentIds } = {}) => {
+    const selection = draft
+    if (!selection || selection.id !== draftId || selection.expiresAt <= Date.now() || !rooms.has(selection.roomId)) return fail(DRAFT_EXPIRED)
+    if (selection.sending) return fail('메시지를 보내는 중입니다.')
+    if (typeof to !== 'string' || !canSendToAgent(to)) return fail('받을 실행 중인 에이전트를 선택해 주세요.')
+    if (typeof text !== 'string' || !text.trim() || text.length > 8000) return fail('보낼 내용을 1~8,000자로 입력해 주세요.')
+    if (!Array.isArray(attachmentIds) || attachmentIds.length > MAX_FILES ||
+        new Set(attachmentIds).size !== attachmentIds.length || attachmentIds.some(id => !selection.files.has(id))) {
+      return fail('보낼 첨부파일을 다시 선택해 주세요. 한 번에 최대 10개까지 보낼 수 있습니다.')
+    }
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    const signal = AbortSignal.any([generation.signal, selection.abort.signal])
+    const available = () => current(signal, event) && draft === selection && rooms.has(selection.roomId)
+    const api = client(credentials, signal)
+    const files = []
+    let remaining = MAX_TOTAL_BYTES
+    selection.sending = true
+    try {
+      for (const id of attachmentIds) {
+        if (!available()) return fail(CHANGED)
+        const { name, size, link } = selection.files.get(id)
+        const limit = Math.min(remaining, MAX_FILE_BYTES)
+        if (size > limit) return fail(`‘${name}’ 파일이 전송 크기 한도를 넘었습니다.`)
+        try {
+          const data = await api.downloadAttachment(link, limit)
+          remaining -= data.length
+          files.push({ name, data })
+        } catch (error) {
+          if (!available()) return fail(CHANGED)
+          return fail(`‘${name}’ 파일을 보낼 수 없습니다. ${error.message}`)
+        }
+      }
+      if (!available()) return fail(CHANGED)
+      await sendToAgent({ to, text, folder, files }, available)
+      if (draft === selection) draft = null
+      return { success: true }
+    } catch (error) {
+      return fail(error.message)
+    } finally {
+      selection.sending = false
+    }
   })
 
   return { clear, resume }

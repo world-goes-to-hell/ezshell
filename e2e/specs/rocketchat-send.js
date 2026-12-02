@@ -39,6 +39,22 @@ async function readInbox(id) {
   const settings = '.rocketchat-settings'
   const picker = '.rocketchat-picker'
   const draft = '.copied-text-agent-dialog'
+  const fileBoxes = '[...document.querySelectorAll(".rocketchat-agent-file input")]'
+  const messageRow = index => '[...document.querySelectorAll(".rocketchat-message")].at(' + index + ')'
+  const selectMessage = async (index, { keyboard = false, remove = false } = {}) => {
+    const row = messageRow(index)
+    await js(row + '.scrollIntoView({ block: "center" })')
+    if (keyboard) {
+      await js(row + '.focus()')
+      await js(row + '.dispatchEvent(new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }))')
+    } else {
+      await driver.click(...await driver.center(row + '.querySelector(".rocketchat-message-text")'), 'right')
+    }
+    const label = remove ? '이 메시지 선택 해제' : '메시지 선택'
+    const item = '[...document.querySelectorAll(".rocketchat-picker [role=menuitem]")].find(el => el.textContent.trim() === ' + JSON.stringify(label) + ')'
+    if (!await until('!!' + item)) throw new Error('the message selection action did not appear')
+    await driver.click(...await driver.center(item))
+  }
   const tab = '#workspace-tab-rocketchat'
   const badge = tab + ' .rocketchat-tab-count'
   const room = '.workspace-panel .rocketchat-room'
@@ -97,29 +113,34 @@ async function readInbox(id) {
     check('reading mode groups dates and consecutive messages without selection controls', await js(
       'document.querySelectorAll(".rocketchat-day").length === 2 && ' +
       'document.querySelectorAll(".rocketchat-author").length < 49 && !' +
-      q('.rocketchat-message input') + ' && !' + q('.rocketchat-send')))
+      q('.rocketchat-message input') + ' && !' + q('.rocketchat-send') + ' && !' + button('.rocketchat-picker-header', '메시지 선택')))
     await driver.shot('rocketchat-reading')
     await js(older + '.click()')
     check('a past page is available without asking the server again', await until(
       'document.querySelectorAll(".rocketchat-message").length === 10 && ' +
       q(picker) + '.textContent.includes("테스트 메시지 0")') && server.calls.history === 3)
     await js(button(picker, '최신 글') + '.click()')
-    const selectMode = '.rocketchat-select-mode'
-    await press(selectMode)
     const boxes = 'Array.from(document.querySelectorAll(".rocketchat-message input"))'
-    await js(boxes + '.at(-3).click()')
+    await selectMessage(-3)
+    check('selecting from the context menu checks the message and enables multi-selection', await until(
+      q('.rocketchat-selection-count') + '?.textContent === "1개 선택" && ' +
+      boxes + '.at(-3)?.checked && document.activeElement === ' + boxes + '.at(-3)'))
     await js(boxes + '.at(-1).dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))')
     check('Shift+click chooses the intervening visible messages', await until(
       q('.rocketchat-selection-count') + '?.textContent === "3개 선택"'))
-    await press(selectMode)
-    check('returning to reading hides the selection panel', await until(
-      '!' + q('.rocketchat-selection-bar') + ' && !' + q('.rocketchat-message input')))
-    await press(selectMode)
+    await js(boxes + '.at(-4).click()')
+    check('clicking a checkbox adds one more message', await until(q('.rocketchat-selection-count') + '?.textContent === "4개 선택"'))
+    await selectMessage(-4, { remove: true })
     await js(older + '.click()')
     await js(button(picker, '최신 글') + '.click()')
-    check('the selected messages persist when switching mode and pages', await until(
+    check('the context menu can deselect one message and the remaining choices persist across pages', await until(
       q('.rocketchat-selection-count') + '?.textContent === "3개 선택" && ' +
       'document.querySelectorAll(".rocketchat-message[data-selected]").length === 3'))
+    await js(button(picker, '선택 해제') + '.click()')
+    check('clearing the selection returns to reading', await until(
+      '!' + q('.rocketchat-selection-bar') + ' && !' + q('.rocketchat-message input')))
+    await selectMessage(-3, { keyboard: true })
+    await js(boxes + '.at(-1).dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))')
     await driver.shot('rocketchat-selection')
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     check('the existing draft dialog shows masked content, the preface, and the attachment name', await until(
@@ -130,18 +151,22 @@ async function readInbox(id) {
       q(draft + ' textarea') + '.value.includes("fixture-private") && ' + q(draft + ' button[type=submit]') + '.disabled'))
     await js(button(draft, '취소') + '.click()')
     await until('!' + q(draft))
+    check('previewing and cancelling the draft never downloads its files', server.calls.downloads.length === 0)
     const workspace = path.join(profile, 'rocket-work')
     fs.mkdirSync(workspace)
     await openLocalAgent(driver, 'claude', workspace)
     const recipient = await until('window.electronAPI.agentMessagesSnapshot().then(state => state?.agents.find(a => a.active && a.mcpConnected)?.id)', 15000)
     if (!recipient) throw new Error('the local agent fixture did not connect')
     const id = await js('window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(a => a.active && a.mcpConnected).id)')
+    const panes = '[...document.querySelectorAll(".local-terminal-pane .xterm")].filter(el => getComputedStyle(el).visibility !== "hidden")'
+    if (!await until(panes + '.length === 1')) throw new Error('the test terminal is missing')
+    await driver.menuPick(...await driver.center(panes + '[0]'), '분할', '좌우 분할')
+    if (!await until(panes + '.length === 2')) throw new Error('the test terminal did not split')
     await press(tab)
     await until('!!' + q(room))
     await press(room)
     await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
-    await press(selectMode)
-    await js(boxes + '.at(-1).click()')
+    await selectMessage(-1)
     await press('.rocketchat-select-person')
     check('all messages by the selected sender can be chosen', await until(
       q('.rocketchat-selection-count') + '?.textContent === "29개 선택"'))
@@ -152,21 +177,48 @@ async function readInbox(id) {
     await setArea(draft + ' textarea', edited)
     const agent = q(draft + ' .agent-target-agent[data-agent-id="' + id + '"]')
     if (!await until('!!' + agent, 10000)) throw new Error('the draft did not list the local agent')
+    const layoutView = button(draft + ' .agent-target-view', '레이아웃')
+    const listView = button(draft + ' .agent-target-view', '목록')
+    await js(layoutView + '.click()')
+    check('layout shows the real terminal split with the agent and plain shell beside each other', await until(`(() => {
+      const agent = ${agent}
+      const shell = ${q(draft + ' .agent-target-pane-empty')}
+      if (!agent?.parentElement.matches('.agent-target-panes') || shell?.textContent !== '셸') return false
+      const first = agent.getBoundingClientRect()
+      const second = shell.getBoundingClientRect()
+      return first.right <= second.left && first.top === second.top && ${layoutView}.getAttribute('aria-pressed') === 'true'
+    })()`))
     await js(agent + '.click()')
+    await js(listView + '.click()')
+    check('switching views keeps the recipient and draft selected without sending', await until(
+      agent + '?.getAttribute("aria-pressed") === "true" && !' + q(draft + ' .agent-target-panes') + ' && !' +
+      q(draft + ' button[type=submit]') + '.disabled') && (await js(q(draft + ' textarea') + '.value')) === edited)
+    await js(layoutView + '.click()')
+    check('original files are selected by default and can be excluded individually', await until(
+      fileBoxes + '.length === 2 && ' + fileBoxes + '.every(input => input.checked)'))
+    await js(fileBoxes + '[1].click()')
+    await driver.shot('rocketchat-agent-layout')
     await press(draft + ' button[type=submit]')
-    check('the edited message arrives once via the existing agent inbox', await until('!' + q(draft)) &&
-      (await readInbox(id)).filter(message => message.from === 'user' && message.text === edited).length === 1)
+    check('the send confirmation closes after delivery', await until('!' + q(draft)))
+    const received = (await readInbox(id)).filter(message => message.from === 'user' && message.text === edited)
+    check('the edited message arrives once with only the checked original file',
+      received.length === 1 && received[0].attachments?.length === 1 && server.calls.downloads.join() === 'fixturefile')
+    const fileReceived = received[0]?.attachments?.[0]
+    check('the inbox supplies the real filename and a readable path to byte-identical content',
+      fileReceived?.name === '상태표.bin' && fileReceived.size === server.attachment.length &&
+      fs.readFileSync(fileReceived.path).equals(server.attachment))
 
     await press('.rocketchat-rooms [aria-label="토론"] .rocketchat-room')
     check('all 525 discussion messages load even when the timestamps are identical', await until(
       q('.rocketchat-history-count') + '?.textContent === "525개" && !' + q(picker + ' [role=status]')))
     await js(button(picker, '가장 오래된 글') + '.click()')
     await until(q(picker) + '?.textContent.includes("토론 메시지 0")')
-    await press(selectMode)
-    await js(boxes + '.at(-1).click()')
+    await selectMessage(-1)
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     check('an oldest message beyond the 500-message boundary can be used for a draft', await until(
       q(draft + ' textarea') + '?.value.includes("토론 메시지 0")'))
+    check('the agent layout view is restored in the next draft', await until(
+      layoutView + '?.getAttribute("aria-pressed") === "true" && !!' + q(draft + ' .agent-target-panes')))
     await js(button(draft, '취소') + '.click()')
     check('opening rooms and forwarding to an agent never posts to Rocket.Chat', server.calls.writes === 0)
 
@@ -196,8 +248,7 @@ async function readInbox(id) {
       server.posted.size === 2 && [...server.posted.values()].filter(message => message.msg === lostReply).length === 1 &&
       server.calls.lookups === 1)
     const writesBeforeForwarding = server.calls.writes
-    await press(selectMode)
-    await js(boxes + '.at(-1).click()')
+    await selectMessage(-1)
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     check('a message just posted to Rocket.Chat can also be forwarded to an agent', await until(
       q(draft + ' textarea') + '?.value.includes(' + JSON.stringify(lostReply) + ')') && server.calls.writes === writesBeforeForwarding)

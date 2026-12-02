@@ -2,7 +2,12 @@ const http = require('node:http')
 
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
-  const calls = { me: 0, rooms: 0, history: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0 }
+  const calls = { me: 0, rooms: 0, history: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [] }
+  const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
+  const files = new Map([
+    ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
+    ['/file-upload/secondfile/notes.txt', Buffer.from('second attachment')]
+  ])
   const posted = new Map()
   const start = Date.parse('2026-12-01T01:00:00.000Z')
   const dmStart = Date.parse('2026-11-30T14:30:00.000Z')
@@ -21,7 +26,10 @@ function startRocketChatServer() {
     msg: recentText[index] ?? '테스트 메시지 ' + index,
     u: index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
-    ...(index === 59 && { tmid: 'message56', attachments: [{ title: '상태표', title_link: '/fixture-attachment' }],
+    ...(index === 59 && { tmid: 'message56', attachments: [...files].map(([link, data]) => ({
+      title: link.includes('/fixturefile/') ? '상태표' : 'notes.txt',
+      title_link: link, size: data.length
+    })),
       reactions: { ':thumbsup:': { usernames: ['hana'] } } })
   }))
   const discussion = Array.from({ length: 525 }, (_, index) => ({
@@ -45,6 +53,12 @@ function startRocketChatServer() {
       }
       if (request.headers['x-user-id'] !== 'user1' || request.headers['x-auth-token'] !== token) {
         return json({ success: false }, 401)
+      }
+      if (request.method === 'GET' && files.has(url.pathname)) {
+        const data = files.get(url.pathname)
+        calls.downloads.push(url.pathname.split('/')[2])
+        response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length })
+        return response.end(data)
       }
       if (request.method !== 'GET') {
         calls.writes++
@@ -120,7 +134,7 @@ function startRocketChatServer() {
       return json({ success: false }, 404)
     })
     server.listen(0, '127.0.0.1', () => resolve({
-      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage,
+      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage, attachment,
       close: () => new Promise(resolveClose => { server.close(resolveClose); server.closeAllConnections() })
     }))
   })

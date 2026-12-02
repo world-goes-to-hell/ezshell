@@ -25,6 +25,7 @@ function fixture(fetch) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-rocketchat-'))
   const handlers = new Map()
   const notify = vi.fn()
+  const sendToAgent = vi.fn()
   let locked = false
   const fetchImpl = vi.fn(fetch ?? (async url => {
     const endpoint = new URL(url).pathname
@@ -45,11 +46,11 @@ function fixture(fetch) {
     isLocked: () => locked,
     sealer: { isAvailable: () => true, seal: text => Buffer.from(text).toString('base64'),
       unseal: text => Buffer.from(text, 'base64').toString() },
-    fetchImpl, notify
+    fetchImpl, notify, sendToAgent, canSendToAgent: id => id === 'codex-1'
   })
   fixtures.push({ directory, service })
   return {
-    fetchImpl,
+    fetchImpl, sendToAgent,
     notify, service,
     ask: (name, input, context = event) => handlers.get('rocketchat-' + name)(context, input),
     lock() { locked = true; service.clear() },
@@ -97,6 +98,50 @@ describe('Rocket.Chat IPC', () => {
     f.lock()
     f.unlock()
     expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] })).success).toBe(false)
+  })
+
+  it('downloads only checked originals at send time and keeps a failed draft available for retry', async () => {
+    const data = new Uint8Array([255, 0, 42])
+    const f = fixture(async (url) => {
+      const endpoint = new URL(url).pathname
+      if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (endpoint.startsWith('/file-upload/ok/')) return new Response(data)
+      if (endpoint.startsWith('/file-upload/missing/')) return new Response(null, { status: 404 })
+      return Response.json({ messages: [{
+        _id: 'msg1', ts: sampleTime, msg: '첨부 확인', u: { username: 'tester' },
+        attachments: [
+          { title: '원본', title_link: '/file-upload/ok/report.bin?token=embedded', size: data.length },
+          { title: '삭제된 파일', title_link: '/file-upload/missing/missing.pdf' },
+          { title: '외부 링크', title_link: 'https://other.example.com/file-upload/external/unsafe.pdf' }
+        ]
+      }] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const result = await f.ask('compose', { ...roomView, messageIds: ['msg1'] })
+    expect(result).toMatchObject({ success: true, unavailable: 1, attachments: [{ name: 'report.bin', size: 3 }, { name: 'missing.pdf' }] })
+    expect(result.attachments[0]).not.toHaveProperty('link')
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    await f.ask('history-close', viewId)
+    const [present, missing] = result.attachments.map(file => file.id)
+    const send = { draftId: result.id, to: 'codex-1', text: '편집한 내용' }
+    expect((await f.ask('send-to-agent', { ...send, attachmentIds: ['arbitrary-id'] })).success).toBe(false)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    expect(await f.ask('send-to-agent', { ...send, attachmentIds: [present, missing] })).toMatchObject({
+      success: false, error: expect.stringContaining('missing.pdf')
+    })
+    expect(f.sendToAgent).not.toHaveBeenCalled()
+    expect(await f.ask('send-to-agent', { ...send, attachmentIds: [present] })).toEqual({ success: true })
+    expect(f.sendToAgent).toHaveBeenCalledExactlyOnceWith(
+      { to: 'codex-1', text: send.text, folder: undefined, files: [{ name: 'report.bin', data: Buffer.from(data) }] },
+      expect.any(Function)
+    )
+    expect(f.fetchImpl).toHaveBeenLastCalledWith('https://example.com/file-upload/ok/report.bin', expect.objectContaining({
+      headers: expect.objectContaining({ 'X-Auth-Token': settingsInput.token }), redirect: 'error'
+    }))
+    expect((await f.ask('send-to-agent', { ...send, attachmentIds: [present] })).success).toBe(false)
   })
 
   it('aborts a pending history read and prevents continuation after closing its view', async () => {

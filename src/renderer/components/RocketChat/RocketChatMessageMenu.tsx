@@ -1,16 +1,20 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { RiArrowGoBackLine, RiArrowRightSLine, RiEmotionLine } from 'react-icons/ri'
+import { RiArrowGoBackLine, RiArrowRightSLine, RiCheckboxMultipleLine, RiEmotionLine } from 'react-icons/ri'
 import type { RocketChatMessage } from '../../types'
 import { PointerMenu } from '../Terminal/TerminalContextMenu'
 import { REACTION_CHOICES, REACTION_GROUPS } from './rocketChatReactions'
 
-export function RocketChatMessageMenu({ message, position, portalContainer, quick, replyingDisabled, reacting, onReply, onReact, onClose }: {
+export function RocketChatMessageMenu({ message, position, portalContainer, quick, replyingDisabled, reacting,
+  selected, selectionDisabled, onSelectMessage, onReply, onReact, onClose }: {
   message: RocketChatMessage
   position: { x: number; y: number }
   portalContainer: HTMLElement | null
   quick: string[]
   replyingDisabled: boolean
   reacting: boolean
+  selected: boolean
+  selectionDisabled: boolean
+  onSelectMessage: () => void
   onReply: () => void
   onReact: (emoji: string) => void
   onClose: () => void
@@ -33,6 +37,10 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
       {quick.map(reactionItem)}
     </DropdownMenu.Group>
     <DropdownMenu.Separator className="terminal-menu-separator" />
+    <DropdownMenu.Item className="terminal-menu-item" disabled={selectionDisabled} onSelect={onSelectMessage}>
+      <RiCheckboxMultipleLine size={15} className="terminal-menu-icon" aria-hidden="true" />
+      {selected ? '이 메시지 선택 해제' : '메시지 선택'}
+    </DropdownMenu.Item>
     <DropdownMenu.Item className="terminal-menu-item" disabled={replyingDisabled} onSelect={onReply}>
       <RiArrowGoBackLine size={15} className="terminal-menu-icon" aria-hidden="true" />
       답글 달기

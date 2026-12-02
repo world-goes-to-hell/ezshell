@@ -3,6 +3,7 @@
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
+const { uploadUrl, readUpload, MAX_FILE_BYTES } = require('./attachments.js')
 
 const MAX_PAGE = 100
 const MAX_RETRY_429 = 3
@@ -74,13 +75,14 @@ function rateLimitWait(response, nowMs) {
   return Math.min(Math.max(wait, 1000), MAX_WAIT_MS) + 200
 }
 
-// Only the fields the panel needs. `link` stays in main (attachment download, phase 2) and is not sent to the renderer.
+// Attachment links stay in main. The renderer sees only a display name and kind.
 function normalizeMessage(raw, username) {
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => ({
       title: label(item.title || item.description || item.text),
       kind: item.image_url || item.image_type ? 'image' : 'file',
-      link: String(item.title_link || item.image_url || '')
+      link: String(item.title_link || item.image_url || item.video_url || item.audio_url || ''),
+      ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
     }))
     : []
   return {
@@ -176,6 +178,30 @@ function createRocketChatClient({
   }
 
   return {
+    async downloadAttachment(link, limit = MAX_FILE_BYTES) {
+      const url = uploadUrl(base, link)
+      if (!url) throw new RocketChatError('로켓챗의 원본 첨부파일 주소를 확인하지 못했습니다.')
+      try {
+        signal?.throwIfAborted()
+        const timeout = AbortSignal.timeout(timeoutMs)
+        const response = await fetchImpl(url.href, {
+          headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: '*/*' },
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          credentials: 'omit', cache: 'no-store', redirect: 'error'
+        })
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {})
+          const reason = response.status === 401 || response.status === 403
+            ? '첨부파일에 접근할 권한이 없습니다.' : '첨부파일을 내려받지 못했습니다.'
+          throw new RocketChatError(reason, { status: response.status })
+        }
+        return await readUpload(response, limit)
+      } catch (error) {
+        if (error instanceof RocketChatError) throw error
+        throw new RocketChatError(error?.message === 'too-large' ? '첨부파일이 전송 크기 한도를 넘었습니다.' : '첨부파일을 내려받지 못했습니다.')
+      }
+    },
+
     // Checks the credentials and tells whose account this is
     async me() {
       const body = await get('me')

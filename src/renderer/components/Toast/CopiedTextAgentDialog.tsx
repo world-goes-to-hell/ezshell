@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiSendPlaneLine } from 'react-icons/ri'
 import { agentIdentityLabel } from '../../lib/agentIdentity'
@@ -8,7 +8,16 @@ import { AgentTargetPicker } from './AgentTargetPicker'
 
 export const MAX_COPIED_TEXT_LENGTH = 8000
 
-export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 내용 보내기' }: { copiedText: string; onClose: () => void; title?: string }) {
+interface CopiedTextAgentDialogProps {
+  copiedText: string
+  onClose: () => void
+  title?: string
+  deliver?: typeof window.electronAPI.agentMessageSendCopiedText
+  additionalFields?: ReactNode
+  sendBlocked?: boolean
+}
+
+export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 내용 보내기', deliver, additionalFields, sendBlocked }: CopiedTextAgentDialogProps) {
   const allAgents = useAgentMessagesStore(state => state.snapshot.agents)
   const agents = allAgents.filter(agent => agent.active && (agent.mcpConnected || agent.status === 'sleeping'))
   const [agentId, setAgentId] = useState('')
@@ -16,6 +25,7 @@ export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 
   const [folder, setFolder] = useState<string | null>(null)
   const [text, setText] = useState(copiedText)
   const [sending, setSending] = useState(false)
+  const inFlight = useRef(false)
   const [error, setError] = useState('')
   const textId = useId()
   const statusId = useId()
@@ -24,12 +34,13 @@ export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!recipient || !text.trim() || tooLong || sending) return
+    if (!recipient || !text.trim() || tooLong || sendBlocked || inFlight.current) return
 
+    inFlight.current = true
     setSending(true)
     setError('')
     try {
-      const result = await window.electronAPI.agentMessageSendCopiedText(recipient.id, text, folder ?? undefined)
+      const result = await (deliver ?? window.electronAPI.agentMessageSendCopiedText)(recipient.id, text, folder ?? undefined)
       if (result.success) {
         toast.success('에이전트에 보냈습니다', agentIdentityLabel(recipient))
         onClose()
@@ -39,6 +50,7 @@ export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 
     } catch {
       setError('에이전트에 보내지 못했습니다.')
     } finally {
+      inFlight.current = false
       setSending(false)
     }
   }
@@ -62,10 +74,11 @@ export function CopiedTextAgentDialog({ copiedText, onClose, title = '복사한 
                 onChange={event => { setText(event.target.value); setError('') }} />
               {tooLong && <p id={statusId} role="status">보낼 내용을 8,000자 이하로 줄여 주세요.</p>}
             </div>
+            {additionalFields && <fieldset className="copied-text-extra-fields" disabled={sending}>{additionalFields}</fieldset>}
             {error && <p className="copied-text-agent-error" role="alert">{error}</p>}
             <div className="modal-actions">
               <Dialog.Close className="modal-btn btn-secondary" disabled={sending}>취소</Dialog.Close>
-              <button type="submit" className="modal-btn btn-primary" disabled={!recipient || !text.trim() || tooLong || sending}>
+              <button type="submit" className="modal-btn btn-primary" disabled={!recipient || !text.trim() || tooLong || sending || sendBlocked}>
                 {sending ? '보내는 중…' : '보내기'}
               </button>
             </div>

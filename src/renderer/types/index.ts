@@ -679,6 +679,7 @@ export interface AgentMessage {
   from: string
   to: string
   text: string
+  attachments?: { name: string; size: number }[]
   replyTo?: string
   replyStatus?: 'completed' | 'deferred'
   /** Sent with urgent: true: also typed into the recipient's chat while it works */
@@ -914,10 +915,18 @@ export interface LocalProjectInfo {
   gitMissing: boolean
 }
 
+export type AgentSendTargetView = 'list' | 'layout'
+
+export interface AgentSendTargetTerminal {
+  title: string
+  panes: { agentId: string | null; elsewhere: boolean; x: number; y: number; w: number; h: number }[]
+}
+
 export interface AgentSendTargets {
   success: true
-  projects: { folder: string; name: string; favorite: boolean; agents: string[] }[]
+  projects: { folder: string; name: string; favorite: boolean; agents: string[]; terminals: AgentSendTargetTerminal[] }[]
   recent: { folder: string; agentId: string | null } | null
+  view: AgentSendTargetView
 }
 
 export type PortableExplorerMenuResult =
@@ -1096,6 +1105,14 @@ export interface RocketChatMessage {
 }
 
 export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
+export interface RocketChatAgentDraft {
+  id: string
+  text: string
+  included: string[]
+  dropped: number
+  attachments: { id: string; name: string; size?: number }[]
+  unavailable: number
+}
 export interface RocketChatUnread {
   rooms: RocketChatRoom[]
   unread: number
@@ -1731,11 +1748,14 @@ declare global {
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
       rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
       rocketChatReact: (input: { roomId: string; viewId: string; messageId: string; emoji: string; shouldReact: boolean }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
-      rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<{ text: string; included: string[]; dropped: number }>>
+      rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<RocketChatAgentDraft>>
+      rocketChatSendToAgent: (input: { draftId: string; to: string; text: string; folder?: string; attachmentIds: string[] }) => Promise<RocketChatResult>
+      rocketChatDiscardDraft: (id: string) => Promise<RocketChatResult>
       onRocketChatUnread: (callback: (state: RocketChatUnread) => void) => () => void
       /** The active agents grouped by project as the capture's 바로작업 picker does, with its favorites and last place */
       agentSendTargets?: () => Promise<AgentSendTargets | { success: false; error: string }>
       agentSendTargetFavorite?: (folder: string, on: boolean) => Promise<{ success: boolean }>
+      agentSendTargetView?: (view: AgentSendTargetView) => Promise<{ success: boolean }>
       agentMessageSetRole: (id: string, role: string) => Promise<{ success: true } | { success: false; error: string }>
       browserReviewOpen: () => Promise<{ success: true; id: string } | { success: false; error: string }>
       browserReviewOpenWorkspace: (root: string, relative: string) => Promise<BrowserReviewResult>

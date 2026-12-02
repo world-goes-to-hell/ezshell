@@ -63,6 +63,23 @@ async function pair(options = {}) {
 
 const statusOf = async (agentClient, id) => (await agentClient.call('check_sent', { message_ids: [id] })).messages[0]
 
+it('supplies an original attachment path only through the recipient inbox and removes the temporary file at shutdown', async () => {
+  const { lead, worker } = await pair()
+  const data = Buffer.from([255, 0, 42])
+  const { id } = await messages.sendAsUserWithAttachments({
+    to: worker.id, text: '원본 확인', files: [{ name: '상태표.bin', data }]
+  }, () => true)
+  expect(messages.snapshot().messages.find(message => message.id === id).attachments).toEqual([{ name: '상태표.bin', size: 3 }])
+  expect((await lead.call('read_inbox')).messages).toEqual([])
+  const attachment = (await worker.call('read_inbox')).messages.find(message => message.id === id).attachments[0]
+  expect(attachment).toMatchObject({ name: '상태표.bin', size: 3 })
+  expect(path.extname(attachment.path)).toBe('.bin')
+  expect(fs.readFileSync(attachment.path)).toEqual(data)
+  messages.stop()
+  messages = undefined
+  expect(fs.existsSync(attachment.path)).toBe(false)
+}, 15000)
+
 describe('agent inspection and escalation', () => {
   it('reports only public screen fields and notifies once per verified human prompt', async () => {
     let locked = false

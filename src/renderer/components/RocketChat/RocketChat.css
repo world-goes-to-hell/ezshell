@@ -116,19 +116,6 @@
 .rocketchat-picker-header .modal-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rocketchat-picker-header .modal-close-btn { position: static; flex: none; }
 
-.rocketchat-picker .rocketchat-select-mode {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-
-.rocketchat-select-mode[aria-pressed="true"] {
-  color: var(--accent);
-  background: var(--accent-alpha);
-}
-
 .rocketchat-history-bar {
   flex-wrap: wrap;
   justify-content: space-between;
@@ -412,4 +399,41 @@ button.rocketchat-reaction:enabled:hover { background: var(--bg-hover); }
   margin-block-start: 5px;
   color: var(--text-secondary);
   font-size: 11px;
+}
+.copied-text-extra-fields {
+  min-width: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  border: 0;
+}
+
+.rocketchat-agent-files {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.rocketchat-agent-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  color: var(--text-primary);
+}
+
+.rocketchat-agent-file > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rocketchat-agent-file > small {
+  color: var(--text-muted);
+  white-space: nowrap;
 }
