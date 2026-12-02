@@ -65,7 +65,8 @@ async function fixture(options = {}) {
     isLocked: () => state.locked, sendState, sendAsUser, notifyCrash, now: () => state.now, jarHome: root, javaHomeOf: id => id === 'jdk-21' ? outside : null,
     projectOf: async cwd => cwd === checkout || cwd === checkoutSubfolder ? { ...location(cwd, checkout, folder), gitWorktree: true } : location(cwd), ...options })
   const controller = makeController(options)
-  const ipc = registerRunPresetIpc({ ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, controller, fromMainWindow: e => e.sender === event.sender, isLocked: () => state.locked })
+  const ipc = registerRunPresetIpc({ ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, controller,
+    fromMainWindow: e => e.sender === event.sender, isLocked: () => state.locked, chooseSetupJdk: async () => state.setupJdkFolder })
   const invoke = (channel, ...args) => handlers.get(channel)(event, folder, ...args)
   const invokeCheckout = (channel, ...args) => handlers.get(channel)(event, checkout, ...args)
   const save = async (name, input = {}) => (await invoke('run-presets-save', { name, relative: '.', kind: 'custom', command: 'npm run dev', ...input })).preset
@@ -89,6 +90,62 @@ async function mavenFixtureJdk(root, name, version) {
 }
 
 describe('saved project runs', () => {
+  it('lets an authorized agent prepare a WAR and only applies the reviewed revision from the main window', async () => {
+    const runner = await mavenFixtureJdk(base, 'maven-jdk-17', '17.0.14')
+    const java7 = await mavenFixtureJdk(base, 'user-selected-jdk-7', '1.7.0_352')
+    const tomcat = path.join(base, 'tomcat')
+    const file = process.platform === 'win32' ? 'catalina.bat' : 'catalina.sh'
+    await mkdir(path.join(tomcat, 'bin'), { recursive: true })
+    await mkdir(path.join(tomcat, 'conf'))
+    await writeFile(path.join(tomcat, 'bin', file), 'fixture')
+    const f = await fixture({
+      listJdks: () => [{ id: 'jdk-17', feature: 17, managed: true }],
+      javaHomeOf: () => runner,
+      toolHomeOf: () => tomcat, toolVersionOf: () => '7.0.109',
+      listTools: () => [{ tool: 'tomcat', id: 'tomcat-7.0.109', series: '7', version: '7.0.109' }]
+    })
+    const pom = `<project><artifactId>fixture</artifactId><packaging>war</packaging><version>1</version>
+      <repositories><repository><id>egovframe</id><url>http://maven.egovframe.kr:8080/maven/</url></repository></repositories>
+      <build><pluginManagement><plugins><plugin><artifactId>maven-compiler-plugin</artifactId>
+      <configuration><source>1.7</source><target>1.7</target></configuration></plugin></plugins></pluginManagement></build></project>`
+    const pomFile = path.join(f.folder, 'pom.xml')
+    await writeFile(pomFile, pom)
+    await writeFile(path.join(f.folder, process.platform === 'win32' ? 'mvnw.cmd' : 'mvnw'), 'fixture')
+    f.state.cwd = f.folder
+    f.state.locked = true
+    await expect(f.agent('prepare-tomcat')).rejects.toThrow('잠금')
+    f.state.locked = false
+    const submitted = await f.agent('prepare-tomcat', undefined, { command: 'unexpected command', url: 'https://other.test' })
+    expect(submitted).toMatchObject({ status: 'pending', name: 'Tomcat', java: 7, missing: ['jdk'] })
+    expect(submitted).not.toHaveProperty('jdkPath')
+    expect(f.list().presets).toEqual([])
+    const { id, revision } = f.list().setup
+    expect(f.sendState).toHaveBeenCalledWith(expect.objectContaining({ setupChanged: true, folder: f.folder }))
+    expect(await f.invokeCheckout('run-setup-apply', id, revision)).toMatchObject({ ok: false })
+    expect(await f.handlers.get('run-setup-apply')({ ...f.event, senderFrame: {} }, f.folder, id, revision)).toMatchObject({ ok: false })
+    expect(await f.invoke('run-setup-apply', id, revision)).toMatchObject({ ok: false, error: expect.stringContaining('개발 도구') })
+    f.state.setupJdkFolder = runner
+    expect(await f.invoke('run-setup-choose-jdk', id)).toMatchObject({ ok: false, error: expect.stringContaining('JDK 7') })
+    f.state.setupJdkFolder = java7
+    expect(await f.invoke('run-setup-choose-jdk', id)).toEqual({ ok: true })
+    const chosen = f.list().setup
+    expect(chosen).toMatchObject({ missing: [], jdkPath: java7, mavenJava: 17, webapp: 'target/fixture-1',
+      mirrors: [{ repositoryId: 'egovframe', url: 'https://maven.egovframe.go.kr/maven/' }] })
+    await writeFile(pomFile, pom.replace('<version>1</version>', '<version>2</version>'))
+    expect(await f.invoke('run-setup-apply', id, chosen.revision)).toMatchObject({ ok: false, error: expect.stringContaining('갱신') })
+    const updated = f.list().setup
+    expect(updated.webapp).toBe('target/fixture-2')
+    expect(f.list().presets).toEqual([])
+    const saved = await f.invoke('run-setup-apply', id, updated.revision)
+    expect(saved).toMatchObject({ ok: true, preset: { kind: 'tomcat', jdk: 'system', env: { JAVA_HOME: java7, JRE_HOME: java7 },
+      webapp: 'target/fixture-2', prepare: { tool: 'maven', goals: 'package' }, mavenRunner: 'jdk-17', mavenSplit: true,
+      mavenMirrors: chosen.mirrors } })
+    expect((await f.invoke('run-preset-start', saved.preset.id)).ok).toBe(true)
+    expect(f.operations).toHaveLength(1)
+    expect((await f.agent('prepare-tomcat')).status).toBe('existing')
+    expect(f.list().setup).toBeUndefined()
+  })
+
   it('publishes health loss and recovery while a run stays active, and clears health when the run exits', async () => {
     vi.useFakeTimers()
     const url = 'http://127.0.0.1:8181/health'

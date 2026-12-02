@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { RiDownloadLine } from 'react-icons/ri'
 import { formatBytes } from '../../lib/mcpLabels'
+import { takePendingTomcatSeries } from '../../lib/settingsNavigation'
 import type { DevelopmentTool, ToolBuild, ToolRuntime } from '../../types'
 
 const TOOLS = {
@@ -24,7 +25,11 @@ export function ApacheToolSettings({ tools, busy, onInstall, onRegisterTomcat, r
   const api = window.electronAPI
   const [expanded, setExpanded] = useState(tomcatDownload)
   const [tool, setTool] = useState<DevelopmentTool>('tomcat')
-  const [series, setSeries] = useState(tomcatDownload ? '' : '11')
+  const [series, setSeries] = useState(() => {
+    if (!tomcatDownload) return '11'
+    const suggested = takePendingTomcatSeries()
+    return suggested && TOOLS.tomcat.series.includes(suggested) ? suggested : ''
+  })
   const [build, setBuild] = useState<ToolBuild | null>(null)
   const [lookingUp, setLookingUp] = useState(false)
   const [lookupError, setLookupError] = useState('')

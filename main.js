@@ -1580,6 +1580,7 @@ const runPresets = createRunPresets({
   isLocked: () => isAppLocked,
   javaHomeOf: id => runtimes.javaHomeOf(id),
   listJdks: () => runtimes.list(),
+  listTools: () => runtimes.listTools(),
   toolHomeOf: id => runtimes.listTools().some(entry => entry.id === id && entry.tool === 'tomcat') ? runtimes.toolHomeOf(id) : null,
   toolVersionOf: id => runtimes.listTools().find(entry => entry.id === id && entry.tool === 'tomcat')?.version,
   toolHomeFor: kind => {
@@ -1610,6 +1611,10 @@ const runPresetIpc = registerRunPresetIpc({
   },
   chooseProjectFolder: async defaultPath => {
     const result = await dialog.showOpenDialog(mainWindow, { title: '실행할 폴더 선택', defaultPath, properties: ['openDirectory'] });
+    return result.canceled ? null : result.filePaths[0];
+  },
+  chooseSetupJdk: async defaultPath => {
+    const result = await dialog.showOpenDialog(mainWindow, { title: '프로젝트용 JDK 설치 폴더 선택', defaultPath, properties: ['openDirectory'] });
     return result.canceled ? null : result.filePaths[0];
   },
   chooseContextFile: async defaultPath => {

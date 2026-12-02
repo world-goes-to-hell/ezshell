@@ -641,6 +641,27 @@ button.run-preset-reload-chip:focus-visible { outline: 2px solid var(--accent); 
 .run-preset-proposal-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .run-preset[data-status] .run-preset-proposal-line + * { margin-top: 0; }
 
+.run-tomcat-setup-card { margin: 4px 6px; }
+.run-tomcat-setup-dialog { max-height: calc(100vh - 48px); overflow: auto; }
+.run-tomcat-setup-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.run-tomcat-setup-details dt { color: var(--text-secondary); }
+.run-tomcat-setup-details dd { margin: 0; overflow-wrap: anywhere; }
+.run-tomcat-setup-mirror { display: contents; }
+.run-tomcat-setup-missing {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+.run-tomcat-setup-missing ul { margin: 6px 0; padding-inline-start: 18px; }
+.run-tomcat-setup-dialog .modal-actions { flex-wrap: wrap; }
+
 /* Maven's settings under 고급 (RunPresetMavenFields) */
 .run-preset-maven { container-type: inline-size; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-primary); }
 .run-preset-maven > .run-preset-field-label { margin-bottom: 0; }

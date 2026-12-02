@@ -1410,6 +1410,27 @@ export interface RunPresetResult {
   needsDependencies?: string[]
 }
 
+export interface RunTomcatSetupProposal {
+  id: string
+  revision: string
+  by: string
+  name: string
+  relative: string
+  webapp: string
+  contextPath: string
+  contextXml?: string
+  port: number
+  java: number
+  jdkPath?: string
+  tomcatSeries: string
+  tomcatVersion?: string
+  maven?: string
+  mavenJava: number
+  mirrors: { repositoryId: string; url: string }[]
+  missing: ('tomcat' | 'jdk' | 'mavenJdk' | 'maven')[]
+  notice?: string
+}
+
 export type RunPresetOptions = { confirmCustom?: true; confirmInstall?: true; dependencies?: 'include' | 'only' }
 export type RunPresetScope = { bundleId?: string; presetIds?: readonly string[] }
 
@@ -1890,7 +1911,11 @@ declare global {
       runtimesOpenLicense: (vendor: JdkVendor | 'hotswap-agent' | DevelopmentTool) => Promise<boolean>
       // Run presets of the local projects (src/ipc/runPresets.js; main window, unlocked). The first
       // argument is the worktree folder of the card: the presets are the project's, the states that worktree's
-      runPresetsList?: (worktreeFolder: string) => Promise<RunPresetResult & { projectKey: string; worktreeKey: string; presets: RunPreset[]; states: Record<string, RunState>; bundles?: RunBundle[]; startOrder?: RunStartOrder; startOrderConfigured?: boolean; batch?: RunStartProgress | null }>
+      runPresetsList?: (worktreeFolder: string) => Promise<RunPresetResult & { projectKey: string; worktreeKey: string; presets: RunPreset[]; states: Record<string, RunState>; bundles?: RunBundle[]; startOrder?: RunStartOrder; startOrderConfigured?: boolean; batch?: RunStartProgress | null; setup?: RunTomcatSetupProposal }>
+      runSetupRefresh?: (folder: string, id: string) => Promise<RunPresetResult>
+      runSetupDiscard?: (folder: string, id: string) => Promise<RunPresetResult>
+      runSetupApply?: (folder: string, id: string, revision: string) => Promise<RunPresetResult & { preset?: RunPreset }>
+      runSetupChooseJdk?: (folder: string, id: string) => Promise<RunPresetResult & { cancelled?: true }>
       runPresetsCandidates?: (projectFolder: string, relative: string) => Promise<RunPresetResult & { candidates: RunCandidate[] }>
       runPresetsSave?: (projectFolder: string, preset: Partial<RunPreset>) => Promise<RunPresetResult & { preset?: RunPreset }>
       runPresetsDelete?: (projectFolder: string, id: string) => Promise<RunPresetResult>
@@ -1929,7 +1954,7 @@ declare global {
       runPresetChooseFolder?: (worktreeFolder: string, relative: string) => Promise<RunPresetResult & { cancelled?: true; relative?: string }>
       runPresetSend?: (worktreeFolder: string, id: string, agentId: string, token: string) => Promise<RunPresetResult>
       onRunPresetState?: (callback: (event: { projectKey: string; worktreeKey: string } & (
-        { id: string; state: RunState; firstAgentAction?: true } | { batch: RunStartProgress | null }
+        { id: string; state: RunState; firstAgentAction?: true } | { batch: RunStartProgress | null } | { setupChanged: true; folder: string }
       )) => void) => () => void
       onRuntimesProgress: (callback: (progress: JdkProgress | null) => void) => () => void
       oracleClientStatus?: () => Promise<OracleClientStatus | { success: false; error: string }>

@@ -19,6 +19,7 @@ import {
 } from '../../stores/runPresetStore'
 import { pathKey } from '../../lib/localWorkspaceTree'
 import { RunPresetDialog } from './RunPresetDialog'
+import { RunTomcatSetup } from './RunTomcatSetup'
 import { NestedRepositoryRunChips } from './NestedRepositories'
 import { RunStartOrderDialog } from './RunStartOrderDialog'
 import { RunBundlePicker } from './RunBundlePicker'
@@ -159,8 +160,8 @@ export function RunPresetsSection({ folder, projectName, roots, standalone, expa
       {dialog}
     </Section>
   }
-  // None yet: nothing on the card, only the dialog when the row's add button opened it
-  if (presets.length === 0) return dialog || null
+  const setup = project.setup && <RunTomcatSetup key={project.setup.id} folder={folder} proposal={project.setup} />
+  if (presets.length === 0) return setup ? <>{setup}{dialog}</> : dialog || null
   const head = runHead(presets, states)
   const add = () => { setSeed(undefined); setEditing('new') }
   const actionsFor = (preset: RunPreset) => runPresetActions({ runs: project, preset, pinned: pins.includes(preset.id),
@@ -213,6 +214,7 @@ export function RunPresetsSection({ folder, projectName, roots, standalone, expa
             </DropdownMenu.Root>}
         </div>}
       />
+      {setup}
       {expanded && <div className="local-worktree-content run-presets-content">
         {isSummary && <RunSummaryHead count={presets.length} counts={summary.counts} onOpen={status => openRunPanel(folder, { status })} />}
         {batch && <>

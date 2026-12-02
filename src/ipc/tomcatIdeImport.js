@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { createHash } = require('node:crypto')
 const { parse } = require('jsonc-parser')
 const { parseXml } = require('../sessionImport/filezilla.js')
 const { isLocalFilePath } = require('../localKeyPath.js')
@@ -192,8 +193,8 @@ function mavenWarPlugin(build) {
 
 // Read the local WAR layout without running Maven, including explicit output overrides. Unresolved
 // expressions stay unknown. Maven still resolves the effective POM and runs only after approval.
-async function mavenWar(root, cwd, allowed) {
-  const pom = await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
+async function mavenWar(root, cwd, allowed, parsed) {
+  const pom = parsed ?? await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
   if (pom?.name !== 'project') return null
   const build = child(pom, 'build')
   const artifactId = child(pom, 'artifactId')?.text
@@ -241,6 +242,33 @@ async function mavenWar(root, cwd, allowed) {
     : undefined
   return { webapp: relativePath(root, deploy), contextFile, source: 'Maven WAR',
     prepare: { tool: 'maven', goals: 'package' }, deploymentNotice }
+}
+
+// The agent setup reads the same WAR layout as IDE import and adds the hints it can verify in the POM.
+async function mavenWarSetup(root, cwd, allowed) {
+  const pom = await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
+  if (pom?.name !== 'project') return null
+  const war = await mavenWar(root, cwd, allowed, pom)
+  if (!war) return null
+  const properties = child(pom, 'properties')
+  const build = child(pom, 'build')
+  const compiler = [build, child(build, 'pluginManagement')].flatMap(node => children(child(node, 'plugins'), 'plugin'))
+    .find(item => child(item, 'artifactId')?.text === 'maven-compiler-plugin')
+  const config = child(compiler, 'configuration')
+  const javaFeature = ['release', 'source', 'target'].flatMap(name =>
+    [child(properties, 'maven.compiler.' + name)?.text, child(config, name)?.text]).concat(child(properties, 'java.version')?.text)
+    .map(value => {
+      const property = /^\$\{([\w.-]+)\}$/.exec(value ?? '')?.[1]
+      const resolved = property ? child(properties, property)?.text : value
+      return Number(/^(?:1\.)?(\d{1,2})$/.exec(resolved ?? '')?.[1]) || 0
+    }).find(Boolean) ?? null
+  const jakarta = children(child(pom, 'dependencies'), 'dependency')
+    .some(item => child(item, 'groupId')?.text === 'jakarta.servlet' && child(item, 'artifactId')?.text === 'jakarta.servlet-api')
+  const egovHttp = children(child(pom, 'repositories'), 'repository').some(repo =>
+    child(repo, 'id')?.text === 'egovframe' &&
+    /^http:\/\/maven\.egovframe\.(?:kr|go\.kr)(?::8080)?\/maven\/?$/i.test(child(repo, 'url')?.text ?? ''))
+  const pomHash = createHash('sha256').update(JSON.stringify(pom)).digest('hex')
+  return { ...war, contextXml: (await deployContext(root, war.webapp, war.contextFile, allowed)).contextXml, javaFeature, jakarta, egovHttp, pomHash }
 }
 
 async function deployContext(root, webapp, source, allowed) {
@@ -335,4 +363,4 @@ async function importTomcatIde(root, cwd, file, allowed = () => true) {
   return { servers: [...servers.values()], notes: [...notes] }
 }
 
-module.exports = { importTomcatIde }
+module.exports = { importTomcatIde, mavenWarSetup }

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { pathKey } from '../lib/localWorkspaceTree'
 import { crashKey, runError, type PresetDraft } from '../lib/runPresets'
-import type { RunAction, RunBundle, RunErrorGroup, RunPreset, RunPresetOptions, RunPresetResult, RunPresetScope, RunStartOrder, RunStartProgress, RunState } from '../types'
+import type { RunAction, RunBundle, RunErrorGroup, RunPreset, RunPresetOptions, RunPresetResult, RunPresetScope, RunStartOrder, RunStartProgress, RunState, RunTomcatSetupProposal } from '../types'
 import { toast } from './toastStore'
 
 // Run presets of the local projects (docs/plan/2026-11-25-local-project-run.md, stage 1): main keeps the
@@ -24,6 +24,7 @@ export interface WorktreeRuns {
   startOrder?: RunStartOrder
   startOrderConfigured?: boolean
   batch?: RunStartProgress | null
+  setup?: RunTomcatSetupProposal
   /** The project's run bundles (part 3): the same in every worktree of the project */
   bundles: RunBundle[]
 }
@@ -159,7 +160,7 @@ export async function loadRunPresets(folder: string, roots?: string[]): Promise<
     const worktreeKey = result.worktreeKey || pathKey(folder)
     useRunPresets.setState(({ worktrees, aliases, projectRoots }) => ({
       worktrees: { ...worktrees, [worktreeKey]: { folder, projectKey: result.projectKey, worktreeKey, presets: result.presets ?? [], states: result.states ?? {},
-        startOrder: result.startOrder, startOrderConfigured: result.startOrderConfigured, batch: result.batch,
+        startOrder: result.startOrder, startOrderConfigured: result.startOrderConfigured, batch: result.batch, setup: result.setup,
         bundles: Array.isArray(result.bundles) ? result.bundles : [] } },
       aliases: { ...aliases, [pathKey(folder)]: worktreeKey },
       projectRoots: roots ? { ...projectRoots, [result.projectKey]: roots } : projectRoots
@@ -238,7 +239,9 @@ function applyState(projectKey: string, worktreeKey: string, id: string, state: 
 export function startRunPresets(): () => void {
   const off = runPresetApi().onRunPresetState?.(event => {
     const { projectKey, worktreeKey } = event
-    if ('batch' in event) {
+    if ('setupChanged' in event) {
+      void loadRunPresets(useRunPresets.getState().worktrees[worktreeKey]?.folder ?? event.folder)
+    } else if ('batch' in event) {
       useRunPresets.setState(({ worktrees }) => {
         const entry = worktrees[worktreeKey]
         return entry?.projectKey === projectKey ? { worktrees: { ...worktrees, [worktreeKey]: { ...entry, batch: event.batch } } } : {}

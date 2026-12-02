@@ -22,6 +22,7 @@ const { importTomcatIde } = require('./tomcatIdeImport.js')
 const { javaVersionProbe, javaLogOptions } = require('./developmentEncoding.js')
 const { loadEclipseProject } = require('./eclipseProject.js')
 const { buildEclipse } = require('./eclipseBuild.js')
+const { makeTomcatSetup, chooseTomcatSetupJdk, tomcatSetupFolder } = require('./runTomcatSetup.js')
 const { createRunPresetStore, validatePreset, presetName, presetRelative, publicPreset, presetApproval, projectKey, realDirectory, directoryInProject, isSpringBootTask } = require('./runPresetStore.js')
 const { createRunBundleStore } = require('./runBundleStore.js')
 const { protectScratchOwner, reapRunScratch } = require('./runScratch.js')
@@ -37,6 +38,8 @@ const MAX_RELOAD_RESULTS = 10
 const MAX_SEND_NOTE = 4000
 const MAX_SEND_BODY = 8000 - MAX_SEND_NOTE - '\n\n'.length
 const MAX_SEND_PREVIEWS = 20
+const MAX_SETUP_PROPOSALS = 50
+const STALE_SETUP = 'Tomcat 실행 구성 제안을 다시 확인해 주세요.'
 const MISSING_PREVIEW = '보낼 내용의 미리보기를 다시 열어 주세요.'
 const ACTIVE = new Set(['preparing', 'starting', 'running'])
 const NOT_ALLOWED = '잠금 해제 후 본창에서 이용할 수 있습니다.'
@@ -94,7 +97,7 @@ async function resolveProject(folder) {
   return { root, key: projectKey(root), worktree, worktreeKey: projectKey(worktree), cwd, gitWorktree }
 }
 
-function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHomeOf = () => null, listJdks = () => [],
+function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHomeOf = () => null, listJdks = () => [], listTools = () => [],
   toolHomeOf = () => null, toolHomeFor = () => null, toolVersionOf = () => null,
   enhancedJvmArgs = () => null, userData = file && path.dirname(file), prepareReload = prepareHotReload, startReload = startHotReload,
   sendState = () => {}, notifyCrash = () => {}, sendAsUser, now = Date.now, projectOf = resolveProject,
@@ -107,6 +110,8 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   const workspaceAccess = createWorkspaceAccess(userData && path.join(userData, 'run-workspace-folders.json'))
   const javaVersion = javaVersionProbe()
   const mavenOptions = { userData, listJdks, javaHomeOf, javaVersion }
+  const setupOptions = { listJdks, javaHomeOf, listTools, toolHomeOf, toolHomeFor, toolVersionOf }
+  const setups = new Map()
   const runs = new Map()
   const byShell = new Map()
   const batches = new Map()
@@ -602,6 +607,18 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     ensureAllowed(allowed)
     const project = await agentProject(getAgent(by))
     ensureAllowed(allowed)
+    if (request.method === 'run-prepare-tomcat') {
+      const canPrepare = () => allowed() && !signal?.aborted
+      const entry = { id: randomUUID(), by, projectKey: project.key, relative: tomcatSetupFolder(project) }
+      const plan = await prepareSetup(project, entry, canPrepare)
+      const current = await agentProject(getAgent(by))
+      if (current.key !== project.key || current.worktreeKey !== project.worktreeKey || tomcatSetupFolder(current) !== entry.relative) throw new Error(MOVED)
+      ensureAllowed(canPrepare)
+      if (plan.existing) return { status: 'existing', name: plan.existing }
+      publishSetup(project, { ...entry, proposal: plan.proposal })
+      const { id, name, webapp, contextPath, java, missing } = plan.proposal
+      return { id, status: 'pending', name, webapp, contextPath, java, missing, message: 'ezShell 실행 구성 제안에서 적용하고 실행을 눌러 주세요.' }
+    }
     if (request.method === 'run-list') {
       const presets = store.list(project.key).map(preset => {
         const state = getRun(project, preset.id)?.state ?? idle()
@@ -611,7 +628,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       })
       const batch = batches.get(project.worktreeKey)?.state
       const bundles = bundleStore.list(project.key, store.list(project.key).map(preset => preset.id))
-      return { presets, ...(bundles.length && { bundles: bundles.map(bundle => bundle.name) }), ...(batch && { startup: { status: batch.status, step: batch.index + 1, total: batch.total, reason: batch.reason } }),
+      const setup = setups.get(project.worktreeKey)
+      return { presets, ...(setup?.projectKey === project.key && { setup: { id: setup.id, name: setup.proposal.name, status: 'pending' } }),
+        ...(bundles.length && { bundles: bundles.map(bundle => bundle.name) }), ...(batch && { startup: { status: batch.status, step: batch.index + 1, total: batch.total, reason: batch.reason } }),
         ...(process.platform === 'win32' && !presets.length && { message: runFolderHint(project.cwd) }) }
     }
     if (request.method === 'run-start-all' || request.method === 'run-stop-all') {
@@ -955,9 +974,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     return { ok: true }
   }
 
-  async function save(project, input, allowed) {
+  async function save(project, input, allowed, acceptedSetup) {
     const id = input?.id ?? randomUUID()
-    // Execute-time Maven settings change only through an approved, current diagnosis.
+    // Execute-time Maven settings come from accepted setup proposals or applied diagnoses.
     const draft = input && typeof input === 'object' && !Array.isArray(input)
       ? { ...input, mavenMirrors: undefined, mavenUserSettings: undefined } : input
     const next = validatePreset(draft, id)
@@ -977,9 +996,10 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       if (next.webapp !== previous.webapp || next.tomcat !== previous.tomcat || next.prepare?.tool === 'eclipse') delete next.bundledDtd
     }
     if (current.some(item => item.name === next.name && item.id !== id)) throw new Error('같은 이름의 실행 구성이 있습니다.')
-    Object.assign(next, mavenFields({ ...next, mavenMirrors: previous?.mavenMirrors, mavenUserSettings: previous?.mavenUserSettings }))
+    Object.assign(next, mavenFields({ ...next, mavenMirrors: acceptedSetup?.mavenMirrors ?? previous?.mavenMirrors,
+      mavenUserSettings: previous?.mavenUserSettings }))
     const approval = presetApproval(next)
-    if (approval && previous?.confirmedHash === approval.hash) next.confirmedHash = previous.confirmedHash
+    if (approval && (acceptedSetup || previous?.confirmedHash === approval.hash)) next.confirmedHash = approval.hash
     if (previous?.agentActionNotified) next.agentActionNotified = true
     store.write(project.root, previous ? current.map(item => item.id === id ? next : item) : [...current, next])
     refreshProjectHealth(project)
@@ -987,6 +1007,61 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       if (run.id === id && run.project.key === project.key) expireProposals(run, next)
     }
     return { preset: publicPreset(next) }
+  }
+
+  async function prepareSetup(project, entry, allowed) {
+    ensureAllowed(allowed)
+    const plan = await makeTomcatSetup(project, entry, setupOptions, () => !isLocked() && allowed())
+    ensureAllowed(allowed)
+    const presets = store.list(project.key)
+    const existing = presets.find(item => item.kind === 'tomcat' && item.relative === plan.input.relative && item.webapp === plan.input.webapp)
+    if (existing) return { existing: existing.name }
+    const base = plan.input.name
+    for (let suffix = 2; presets.some(item => item.name === plan.input.name); suffix++) plan.input.name = base + ' ' + suffix
+    const revision = createHash('sha256').update(JSON.stringify(plan)).digest('hex')
+    return { ...plan, proposal: { ...plan.details, name: plan.input.name, id: entry.id, by: entry.by, revision } }
+  }
+
+  function publishSetup(project, entry) {
+    setups.delete(project.worktreeKey)
+    if (entry) {
+      setups.set(project.worktreeKey, entry)
+      if (setups.size > MAX_SETUP_PROPOSALS) setups.delete(setups.keys().next().value)
+    }
+    if (!isLocked()) sendState({ projectKey: project.key, worktreeKey: project.worktreeKey, setupChanged: true, folder: project.worktree })
+  }
+
+  function currentSetup(project, id, allowed) {
+    ensureAllowed(allowed)
+    const entry = setups.get(project.worktreeKey)
+    if (!entry || entry.id !== id || entry.projectKey !== project.key) throw new Error(STALE_SETUP)
+    return entry
+  }
+
+  async function refreshSetup(project, id, allowed, chosen) {
+    const entry = currentSetup(project, id, allowed)
+    const refreshed = chosen ? { ...entry, pickedJdk: await chooseTomcatSetupJdk(chosen, entry.proposal.java) } : entry
+    const current = () => allowed() && setups.get(project.worktreeKey) === entry
+    const plan = await prepareSetup(project, refreshed, current)
+    if (plan.existing) { publishSetup(project, null); throw new Error('이 배포 폴더의 실행 구성이 이미 있습니다.') }
+    publishSetup(project, { ...refreshed, proposal: plan.proposal })
+    return { ok: true }
+  }
+
+  async function applySetup(project, id, revision, allowed) {
+    const entry = currentSetup(project, id, allowed)
+    if (entry.proposal.revision !== revision) throw new Error(STALE_SETUP)
+    const current = () => allowed() && setups.get(project.worktreeKey) === entry
+    const plan = await prepareSetup(project, entry, current)
+    if (plan.existing) { publishSetup(project, null); throw new Error('이 배포 폴더의 실행 구성이 이미 있습니다.') }
+    if (plan.proposal.revision !== revision) {
+      publishSetup(project, { ...entry, proposal: plan.proposal })
+      throw new Error('프로젝트 또는 개발 도구가 바뀌었습니다. 갱신된 실행 구성을 확인해 주세요.')
+    }
+    if (plan.proposal.missing.length) throw new Error('제안에 표시된 개발 도구를 준비해 주세요.')
+    const result = await save(project, plan.input, current, { mavenMirrors: plan.mavenMirrors })
+    if (setups.get(project.worktreeKey) === entry) publishSetup(project, null)
+    return { ok: true, ...result }
   }
 
   async function jarCandidates(project, preset, run) {
@@ -1163,6 +1238,13 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   return {
     projectOf, act, save, remove, send, sendPreview, startOne, startAll, resumeBatch, stopAll, applySuggestion, dismissProposal, mavenPinStatus, changeMavenPin,
     bundleSelection, presetSelection, holdKeptScratch, adoptRun, releaseKeptScratch,
+    applySetup, refreshSetup,
+    discardSetup(project, id, allowed) {
+      currentSetup(project, id, allowed)
+      publishSetup(project, null)
+      return { ok: true }
+    },
+    checkSetup(project, id, allowed) { currentSetup(project, id, allowed) },
     saveBundle(project, input, allowed) {
       ensureAllowed(allowed)
       return { ok: true, bundles: bundleStore.save(project.key, input, presetIdsOf(project)) }
@@ -1200,7 +1282,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     },
     list(project) {
       const presets = store.list(project.key)
+      const setup = setups.get(project.worktreeKey)
       return { projectKey: project.key, worktreeKey: project.worktreeKey, presets: presets.map(publicPreset),
+        ...(setup?.projectKey === project.key && { setup: setup.proposal }),
         bundles: bundleStore.list(project.key, presets.map(preset => preset.id)),
         startOrder: orderOf(project), startOrderConfigured: store.hasStartOrder?.(project.key) ?? false,
         batch: batches.get(project.worktreeKey)?.state ?? null,
@@ -1295,7 +1379,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
   }
 }
 
-function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, openDiagnosticFile, chooseWorkspaceFolder = async () => null, chooseContextFile = async () => null, chooseProjectFolder = async () => null, chooseIdeFile = async () => null }) {
+function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, openDiagnosticFile, chooseWorkspaceFolder = async () => null, chooseContextFile = async () => null, chooseProjectFolder = async () => null, chooseIdeFile = async () => null, chooseSetupJdk = async () => null }) {
   // Accept only the command shown to this frame. Keep earlier install approvals for this batch retry.
   const confirms = new Map()
   // A preview is a snapshot, including the note. Only its originating frame can send it once.
@@ -1315,6 +1399,14 @@ function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, o
     })
   }
   handle('run-presets-list', project => controller.list(project))
+  handle('run-setup-refresh', (project, allowed, _frame, id) => controller.refreshSetup(project, id, allowed))
+  handle('run-setup-discard', (project, allowed, _frame, id) => controller.discardSetup(project, id, allowed))
+  handle('run-setup-apply', (project, allowed, _frame, id, revision) => controller.applySetup(project, id, revision, allowed))
+  handle('run-setup-choose-jdk', async (project, allowed, _frame, id) => {
+    controller.checkSetup(project, id, allowed)
+    const chosen = await chooseSetupJdk(project.worktree)
+    return chosen ? controller.refreshSetup(project, id, allowed, chosen) : { ok: false, cancelled: true }
+  })
   handle('run-presets-candidates', (project, _allowed, _frame, relative) => controller.candidates(project, relative))
   handle('run-preset-ant-targets', (project, _allowed, _frame, relative) => controller.antTargets(project, relative))
   handle('run-preset-webapps', project => controller.webapps(project))

@@ -678,7 +678,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
         try { return await browserAgentTool(from, request, allowed, lifetime.signal) }
         finally { socket.off('close', cancel) }
       }
-      case 'run-list': case 'run-start': case 'run-restart': case 'run-stop': case 'run-wait': case 'run-log': case 'run-propose':
+      case 'run-list': case 'run-start': case 'run-restart': case 'run-stop': case 'run-wait': case 'run-log': case 'run-propose': case 'run-prepare-tomcat':
       case 'run-start-all': case 'run-stop-all': {
         const allowed = () => !isLocked() && agentOfToken(request.token) === from && isConnected(from) && !agents.get(from)?.sleeping && !socket.destroyed
         if (!runPresetTool || !allowed()) throw new Error('연결된 로컬 에이전트만 이용할 수 있습니다.')

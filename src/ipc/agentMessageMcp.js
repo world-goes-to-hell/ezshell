@@ -293,6 +293,9 @@ async function main() {
   const runName = z.string().trim().min(1).max(40)
   server.registerTool('run_list', { description: 'List project presets and their status in your local shell’s worktree, including presets with agent control off. An unresponsive preset has unresponsive.since in epoch milliseconds.' },
     (_args, extra) => call({ method: 'run-list' }, extra?.signal))
+  server.registerTool('run_prepare_tomcat', {
+    description: 'Prepare a Tomcat execution proposal from the Maven WAR in the local shell’s authorized project folder. The user reviews and applies it in ezShell. After approval, use run_list and run_wait to check the start.'
+  }, (_args, extra) => call({ method: 'run-prepare-tomcat' }, extra?.signal))
   for (const action of ['start', 'restart', 'stop']) {
     server.registerTool(`run_${action}`, { description: `${action[0].toUpperCase() + action.slice(1)} a project preset by name in your worktree. Requires agentControl.`, inputSchema: { name: runName } },
       ({ name }, extra) => call({ method: `run-${action}`, name }, extra?.signal))

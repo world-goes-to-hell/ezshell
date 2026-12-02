@@ -17,6 +17,7 @@ import { buildProjectNodes } from '../Sidebar/LocalProjectsTree'
 import { RunBundleDialog } from '../Sidebar/RunBundleDialog'
 import { RunSendDialog } from '../Sidebar/RunCrashNotices'
 import { RunPresetDialog } from '../Sidebar/RunPresetDialog'
+import { RunTomcatSetup } from '../Sidebar/RunTomcatSetup'
 import { RunStartOrderDialog } from '../Sidebar/RunStartOrderDialog'
 import { RunSuggestionsDialog } from '../Sidebar/RunSuggestions'
 import { WorkspaceNote } from './WorkspaceBrowser'
@@ -73,6 +74,7 @@ export function WorkspaceRuns({ folder }: { folder: string | null }) {
       {runs && <span className="workspace-runs-total">{runs.presets.length}개</span>}
     </div>
     {choice && <WorkspaceRepositoryControls root={choice} />}
+    {choice && runs?.setup && <RunTomcatSetup key={runs.setup.id} folder={choice} proposal={runs.setup} />}
     {runs ? <RunTable key={runs.worktreeKey} runs={runs} name={name} roots={roots} branch={tree?.branch ?? null} target={target} />
       : <WorkspaceNote>{!choice ? '실행 구성을 볼 프로젝트를 선택하세요.'
         : failed ? '실행 구성을 읽지 못했습니다.' : '실행 구성을 읽는 중…'}</WorkspaceNote>}

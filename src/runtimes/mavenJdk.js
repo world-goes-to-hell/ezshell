@@ -6,7 +6,7 @@ const { readRelease } = require('./discovery.js')
 const RUNTIME_ORDER = [17, 21]
 const javaExecutable = (home, name, platform) => path.join(home, 'bin', platform === 'win32' ? `${name}.exe` : name)
 
-async function jdkHome(home, platform) {
+async function jdkHome(home, platform = process.platform) {
   if (typeof home !== 'string') return null
   const entry = await resolveLocalPreviewPath(home).catch(() => null)
   if (!entry?.stat.isDirectory()) return null
@@ -58,4 +58,4 @@ async function planMavenJdk({ projectJdkHome, jdks, javaHomeOf, mavenJdkId, env 
   }
 }
 
-module.exports = { planMavenJdk, selectMavenJdk }
+module.exports = { jdkHome, planMavenJdk, selectMavenJdk }
