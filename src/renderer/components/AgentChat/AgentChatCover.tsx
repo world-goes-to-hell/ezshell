@@ -1325,7 +1325,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
         </button>
         {headerStatus && (
           <span className="agent-chat-status" data-status={displayedStatus}>
-            {displayedStatus === 'working' && <RiLoader4Line className="agent-chat-spin" aria-hidden />}
+            {displayedStatus === 'working' && <RiTimeLine aria-hidden />}
             {headerStatus}
           </span>
         )}
@@ -1464,7 +1464,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
       {!isOver && (
         <div className="agent-chat-composer">
           {progressLabel && <p className="agent-chat-reply-progress" role="status">
-            {(displayedStatus !== 'reply' || stopping || sending) && <RiLoader4Line className="agent-chat-spin" aria-hidden />}
+            {(displayedStatus !== 'reply' || stopping || sending) && <RiTimeLine aria-hidden />}
             {progressLabel}
           </p>}
           {kind === 'claude' && forceToken && (draftImages.text || draftImages.images.length > 0) && (

@@ -250,7 +250,13 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     ${composerProgress}?.textContent.trim() === '답변 생성 중…'
   `, 3000) && await waitFor(() => read('claude-1-chat-sent') === '1'))
   fs.writeFileSync(file('claude-1-program-status'), 'state=working:app=claude')
-  await until(`${cover(0)}.querySelector('.agent-chat-status')?.dataset.status === 'working'`, 5000)
+  check('working and reply progress indicators stay still', await until(`(() => {
+    const workingIcon = ${cover(0)}.querySelector('.agent-chat-status[data-status="working"] svg')
+    const progressIcon = ${composerProgress}?.querySelector('svg')
+    return !!workingIcon && !!progressIcon &&
+      getComputedStyle(workingIcon).animationName === 'none' &&
+      getComputedStyle(progressIcon).animationName === 'none'
+  })()`, 5000))
 
   const firstTranscript = path.join(projects, `${SESSIONS[0]}.jsonl`)
   const filler = line({ type: 'attachment', attachment: { text: '한글'.repeat(1700) } })

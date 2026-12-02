@@ -12,6 +12,13 @@ const DEFAULT_LIMIT = 200
 const OPEN_WAYS = ['auto', 'ezshell', 'explorer']
 const DRIVE_PATH = /^[A-Za-z]:\\/
 const isDrivePath = value => isLocalFilePath(value) && DRIVE_PATH.test(value)
+const AGENT_FOLDERS = new Set(['.claude', '.codex', '.gemini', '.antigravity', '.agents'])
+
+function isAgentArtifact(file) {
+  const parts = file.toLowerCase().split('\\')
+  const name = parts.pop()
+  return name === '.claude.json' || parts.some(part => AGENT_FOLDERS.has(part))
+}
 
 function searchRequest(input) {
   if (!input || typeof input !== 'object') return null
@@ -24,15 +31,18 @@ function searchRequest(input) {
 
 function recentRequest(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
-  const { query = '', limit = DEFAULT_LIMIT } = input
+  const { query = '', limit = DEFAULT_LIMIT, hideAgentFiles = false } = input
   if (typeof query !== 'string' || [...query].length > MAX_QUERY || query.includes('\0')) return null
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) return null
-  return { query: query.trim(), limit }
+  if (typeof hideAgentFiles !== 'boolean') return null
+  return { query: query.trim(), limit, hideAgentFiles }
 }
 
-function registerDiskIndexIpc({ ipcMain, fromMainWindow, isLocked, platform = process.platform, client, setup, reveal, classify, openFile, openFolder }) {
+function registerDiskIndexIpc({ ipcMain, fromMainWindow, isLocked, platform = process.platform, client, setup, reveal, classify, openFile, openFolder,
+  isRecentAgentEdit = () => false }) {
   // Each tab gets the paths from its own latest answer. A background reply cannot replace the other tab's list.
   const revealable = new Map([['search', new Set()], ['recent', new Set()]])
+  let recentRequestId = 0
   const permitted = (target, mode) => isDrivePath(target) && revealable.get(mode)?.has(target)
   const windows = platform === 'win32'
   // One UAC prompt at a time: a second turn on or off while one is open is refused
@@ -92,19 +102,23 @@ function registerDiskIndexIpc({ ipcMain, fromMainWindow, isLocked, platform = pr
     if (!windows) return { success: false, error: 'Windows 에서만 쓸 수 있습니다.' }
     const request = recentRequest(input)
     if (!request) return { success: false, error: '검색어는 256자 이하, 결과 수는 1~500 이어야 합니다.' }
-    const answer = await client.request('recent', request)
+    const { query, limit, hideAgentFiles } = request
+    const id = ++recentRequestId
+    // Use the service's full limit to fill the visible list after filtering.
+    const answer = await client.request('recent', { query, limit: hideAgentFiles ? MAX_LIMIT : limit })
     if (!allowed()) return { success: false, error: PAUSED }
     if (answer.error) {
-      revealable.set('recent', new Set())
+      if (id === recentRequestId) revealable.set('recent', new Set())
       if (answer.error === 'unknown op') return { success: false, state: 'update', error: '최근 파일을 보려면 색인기를 업데이트해 주세요.' }
       return { success: false, error: answer.error }
     }
     const results = Array.isArray(answer.results)
       ? answer.results.filter(hit => isDrivePath(hit?.path) && Number.isSafeInteger(hit.time) && hit.time > 0
-        && hit.time <= 8.64e15 && ['added', 'changed'].includes(hit.kind))
-        .slice(0, request.limit).map(({ path, time, kind }) => ({ path, time, kind }))
+        && hit.time <= 8.64e15 && ['added', 'changed'].includes(hit.kind)
+        && (!hideAgentFiles || (!isAgentArtifact(hit.path) && !isRecentAgentEdit(hit.path, hit.time))))
+        .slice(0, limit).map(({ path, time, kind }) => ({ path, time, kind }))
       : []
-    revealable.set('recent', new Set(results.map(hit => hit.path)))
+    if (id === recentRequestId) revealable.set('recent', new Set(results.map(hit => hit.path)))
     return { success: true, results }
   })
 

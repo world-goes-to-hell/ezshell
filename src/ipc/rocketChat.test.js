@@ -15,7 +15,7 @@ const roomView = { roomId: 'room1', viewId }
 afterEach(() => {
   for (const { directory, service } of fixtures.splice(0)) {
     service.clear()
-    for (const name of ['rocketchat.json', 'rocketchat.json.tmp', 'rocketchat-drafts.json', 'rocketchat-drafts.json.tmp']) {
+    for (const name of ['rocketchat.json', 'rocketchat.json.tmp', 'rocketchat-drafts.json', 'rocketchat-drafts.json.tmp', 'download.bin']) {
       fs.rmSync(path.join(directory, name), { force: true })
     }
     fs.rmdirSync(directory)
@@ -23,7 +23,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function fixture(fetch, openRoomStream = null, openAccountStream = null) {
+function fixture(fetch, openRoomStream = null, openAccountStream = null, chooseSavePath = () => null, chatWindow) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-rocketchat-'))
   const handlers = new Map()
   const notify = vi.fn()
@@ -48,7 +48,8 @@ function fixture(fetch, openRoomStream = null, openAccountStream = null) {
     isLocked: () => locked,
     sealer: { isAvailable: () => true, seal: text => Buffer.from(text).toString('base64'),
       unseal: text => Buffer.from(text, 'base64').toString() },
-    fetchImpl, notify, sendToAgent, canSendToAgent: id => id === 'codex-1', openRoomStream, openAccountStream
+    fetchImpl, notify, sendToAgent, canSendToAgent: id => id === 'codex-1', openRoomStream, openAccountStream,
+    chooseAttachmentSavePath: name => chooseSavePath(name, directory), chatWindow
   })
   fixtures.push({ directory, service })
   return {
@@ -70,6 +71,48 @@ describe('Rocket.Chat IPC', () => {
     expect(f.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('only grants detached views to opened tabs, isolates them from the main frame and releases them individually', async () => {
+    const detached = { sender: { mainFrame: {} } }
+    detached.senderFrame = detached.sender.mainFrame
+    const ids = []
+    const state = { roomIds: ids, activeId: null }
+    const chatWindow = {
+      owns: input => input.sender === detached.sender,
+      hasRoom: id => ids.includes(id),
+      open: id => { if (!ids.includes(id)) ids.push(id); state.activeId = id; return true },
+      select: id => { state.activeId = id; return ids.includes(id) },
+      state: () => state,
+      remove: id => { ids.splice(ids.indexOf(id), 1); return true },
+      close: vi.fn()
+    }
+    const second = { roomId: 'room2', viewId: '00000000-0000-4000-8000-000000000002' }
+    const f = fixture(async input => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [
+        { rid: 'room1', t: 'd', fname: '하나', unread: 1 }, { rid: 'room2', t: 'd', fname: '둘' }
+      ] })
+      return Response.json({ messages: [{ _id: 'msg1', ts: sampleTime, msg: url.searchParams.get('roomId'), u: { username: 'tester' } }] })
+    }, null, null, undefined, chatWindow)
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect((await f.ask('history', { ...roomView, start: true }, detached)).success).toBe(false)
+    expect((await f.ask('window-open', { roomId: 'room1' })).opened).toBe(true)
+    expect((await f.ask('window-open', { roomId: 'room2' })).opened).toBe(true)
+    expect((await f.ask('settings-clear', undefined, detached)).success).toBe(false)
+    expect((await f.ask('history', { ...roomView, start: true }, { ...detached, senderFrame: {} })).success).toBe(false)
+    expect(await f.ask('history', { ...roomView, start: true }, detached)).toMatchObject({ success: true, messages: [{ text: 'room1' }] })
+    expect(await f.ask('history', { ...second, start: true }, detached)).toMatchObject({ success: true, messages: [{ text: 'room2' }] })
+    expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] })).success).toBe(false)
+    expect((await f.ask('read-room', { ...roomView, messageId: 'msg1' }, detached)).success).toBe(false)
+    expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] }, detached)).text).toContain('room1')
+    await f.ask('window-remove', 'room1', detached)
+    expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] }, detached)).success).toBe(false)
+    expect((await f.ask('compose', { ...second, messageIds: ['msg1'] }, detached)).text).toContain('room2')
+    f.service.closeSender(detached.sender)
+    expect((await f.ask('compose', { ...second, messageIds: ['msg1'] }, detached)).success).toBe(false)
+  })
+
   it('only accepts bounded attachment bytes in the open room of the unlocked main frame', async () => {
     const f = fixture()
     await f.ask('settings-save', settingsInput)
@@ -84,6 +127,63 @@ describe('Rocket.Chat IPC', () => {
     expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: '/outside.txt' }] })).success).toBe(false)
     expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: new ArrayBuffer(20 * 1024 * 1024 + 1) }] })).success).toBe(false)
     expect(f.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname.includes('/rooms.media/'))).toBe(false)
+  })
+
+  it('previews and saves another user’s attachments with room-scoped IDs and atomically replaces a chosen file', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const original = Buffer.alloc(21 * 1024 * 1024, 121)
+    let interrupted = false
+    const choose = vi.fn((_name, folder) => path.join(folder, 'download.bin'))
+    const f = fixture(async (raw, options) => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (url.pathname.includes('/file-upload/')) {
+        expect(options).toMatchObject({ redirect: 'error', headers: { 'X-User-Id': 'user1', 'X-Auth-Token': 'test-access-token' } })
+        expect(url.search).toBe('')
+        if (url.pathname.includes('/thumb/')) return new Response(png)
+        if (!interrupted) return new Response(original)
+        return new Response(new ReadableStream({ start(controller) { controller.error(new Error('connection closed')) } }))
+      }
+      return Response.json({ messages: [{ _id: 'received', ts: sampleTime, msg: '', u: { username: 'colleague' },
+        attachments: [
+          { title: '화면.png', title_link: '/file-upload/image/preview.png?token=hidden', image_url: '/file-upload/thumb/small.png' },
+          { title: '보고서', title_link: '/file-upload/document/report.bin', size: original.length },
+          { title: '외부 파일', title_link: 'https://outside.test/file-upload/out/other.txt' }
+        ] }] })
+    }, null, null, choose)
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const page = await f.ask('history', { ...roomView, start: true })
+    expect(page.messages[0].attachments).toEqual([
+      { id: 'image', kind: 'image', title: '화면.png' }, { id: 'document', kind: 'file', title: '보고서', size: original.length },
+      { kind: 'file', title: '외부 파일' }
+    ])
+    const input = { ...roomView, messageId: 'received' }
+    expect((await f.ask('attachment-download', { ...input, attachmentId: 'out' })).success).toBe(false)
+    expect((await f.ask('attachment-preview', { ...input, attachmentId: 'document' })).success).toBe(false)
+    const preview = await f.ask('attachment-preview', { ...input, attachmentId: 'image' })
+    expect(preview).toMatchObject({ success: true, type: 'image/png' })
+    expect(Buffer.from(preview.data)).toEqual(png)
+
+    const download = { ...input, attachmentId: 'document' }
+    expect(await f.ask('attachment-download', download, { ...event, senderFrame: {} })).toMatchObject({ success: false })
+    expect(choose).not.toHaveBeenCalled()
+    expect(await f.ask('attachment-download', download)).toEqual({ success: true })
+    expect(choose).toHaveBeenCalledWith('report.bin', f.directory)
+    const destination = path.join(f.directory, 'download.bin')
+    expect(fs.readFileSync(destination).equals(original)).toBe(true)
+    interrupted = true
+    expect((await f.ask('attachment-download', download)).success).toBe(false)
+    expect(fs.readFileSync(destination).equals(original)).toBe(true)
+    expect(fs.readdirSync(f.directory).some(name => name.endsWith('.part'))).toBe(false)
+
+    choose.mockReturnValueOnce(null)
+    const requests = f.fetchImpl.mock.calls.length
+    expect(await f.ask('attachment-download', download)).toEqual({ success: true, cancelled: true })
+    expect(f.fetchImpl).toHaveBeenCalledTimes(requests)
+    await f.ask('history-close', roomView.viewId)
+    expect((await f.ask('attachment-download', download)).success).toBe(false)
   })
 
   it('requires the configured account and does not reuse its token for a different server', async () => {
@@ -151,10 +251,13 @@ describe('Rocket.Chat IPC', () => {
     expect(first.signal.aborted).toBe(true)
   })
 
-  it('acknowledges the visible latest room message and waits before marking another new unread state', async () => {
+  it.each([
+    ['unread text and a mention', { t: 'd', unread: 1, userMentions: 1 }],
+    ['an unread discussion reply with no unread count', { t: 'p', prid: 'channel1', unread: 0, tunread: ['old'] }]
+  ])('acknowledges the visible latest message with %s and throttles repeat reads', async (_case, subscription) => {
     vi.useFakeTimers()
     const recorded = []
-    const room = { rid: 'room1', t: 'd', unread: 1, userMentions: 1, alert: true }
+    const room = { rid: 'room1', ...subscription, alert: true }
     const f = fixture(async (raw, options) => {
       const endpoint = new URL(raw).pathname
       if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
@@ -164,7 +267,7 @@ describe('Rocket.Chat IPC', () => {
         return Response.json({ success: true })
       }
       return Response.json({ messages: [
-        { _id: 'old', ts: '2026-12-01T08:00:00Z' }, { _id: 'latest', ts: sampleTime }
+        { _id: 'old', ts: '2026-12-01T08:00:00Z' }, { _id: 'latest', ts: sampleTime, tmid: 'old' }
       ] })
     })
     await f.ask('settings-save', settingsInput)
@@ -174,7 +277,7 @@ describe('Rocket.Chat IPC', () => {
     await f.ask('history', { ...roomView, start: true })
     expect(await f.ask('read-room', { ...candidate, messageId: 'old' })).toMatchObject({ success: false })
     expect(await f.ask('read-room', candidate)).toEqual({ success: true })
-    expect(recorded).toEqual([{ rid: 'room1', readThreads: false }])
+    expect(recorded).toEqual([{ rid: 'room1', readThreads: true }])
     expect(f.notify.mock.lastCall[1]).toMatchObject({ unread: 0, rooms: [{ alert: false, unread: 0, mentions: 0 }] })
     await f.ask('rooms')
     expect(await f.ask('read-room', candidate)).toEqual({ success: true, retryIn: 7000 })
@@ -244,7 +347,7 @@ describe('Rocket.Chat IPC', () => {
     await f.ask('history', { ...roomView, start: true })
     const changes = () => f.notify.mock.calls.filter(([channel]) => channel === 'rocketchat-room-sync')
     await vi.advanceTimersByTimeAsync(7000)
-    expect(changes()).toMatchObject([['rocketchat-room-sync', { viewId, error: expect.any(String) }]])
+    expect(changes()).toMatchObject([['rocketchat-room-sync', { viewId, error: expect.any(String) }, event.sender]])
     await vi.advanceTimersByTimeAsync(14_000)
     expect(cursors).toEqual([cursors[0], cursors[0]])
     f.lock()
@@ -277,9 +380,9 @@ describe('Rocket.Chat IPC', () => {
       _updatedAt: new Date(Date.now() + offset).toISOString() })
     first.onChange({ raw: row('live', '실시간으로 받은 글') })
     first.onActivity('hana', true)
-    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: ['hana'] })
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: ['hana'] }, event.sender)
     await vi.advanceTimersByTimeAsync(5000)
-    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: [] })
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: [] }, event.sender)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(updates).toHaveBeenCalledOnce()
     first.onClose()

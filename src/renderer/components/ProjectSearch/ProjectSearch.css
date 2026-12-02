@@ -8,6 +8,7 @@
 }
 
 .project-search-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px 0; }
+.project-search-head:has(.project-search-agent-filter) { flex-wrap: wrap; gap: 4px 10px; }
 .project-search-modes { display: flex; gap: 2px; }
 .project-search-mode {
   display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: none; border-bottom: 2px solid transparent;
@@ -28,19 +29,19 @@
 .project-search-input > input::placeholder { color: var(--text-muted); }
 .project-search-option { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .project-search-option input { margin: 0; accent-color: var(--accent); }
-.project-search-regex {
+.project-search-regex, .project-search-agent-filter {
   flex: none;
-  min-width: 30px;
   padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font: 600 14px var(--font-mono, monospace);
   cursor: pointer;
 }
-.project-search-regex:hover { background: var(--bg-hover); }
-.project-search-regex[aria-pressed="true"] {
+.project-search-regex { min-width: 30px; font: 600 14px var(--font-mono, monospace); }
+.project-search-agent-filter { margin-inline-start: auto; font: inherit; font-size: 12px; white-space: nowrap; }
+:is(.project-search-regex, .project-search-agent-filter):hover { background: var(--bg-hover); }
+:is(.project-search-regex, .project-search-agent-filter)[aria-pressed="true"] {
   border-color: var(--accent);
   background: var(--accent-muted);
   color: var(--text-primary);

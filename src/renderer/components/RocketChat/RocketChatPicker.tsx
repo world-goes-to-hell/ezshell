@@ -1,14 +1,15 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowUpSLine, RiChat3Line, RiCloseLine,
-  RiAttachment2, RiFileCopyLine, RiFileLine, RiPaletteLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
+  RiAttachment2, RiExternalLinkLine, RiFileCopyLine, RiFileLine, RiPaletteLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
 import { formatBytes } from '../../lib/mcpLabels'
 import { toast } from '../../stores/toastStore'
 import { CHAT_PRESETS, chatAppearance, FOLLOW_APP_CHAT_THEME } from '../../themes/chatThemes'
-import type { RocketChatAgentDraft, RocketChatMessage, RocketChatRoom, RocketChatRoomSync } from '../../types'
+import type { RocketChatAgentDraft, RocketChatAttachmentRequest, RocketChatMessage, RocketChatRoom, RocketChatRoomSync } from '../../types'
 import { SelectMenu } from '../ui/SelectMenu'
 import { RocketChatMessageMenu } from './RocketChatMessageMenu'
 import { RocketChatSearch } from './RocketChatSearch'
+import { RocketChatAttachment, RocketChatImagePreview, type AttachmentPreview } from './RocketChatAttachment'
 import { REACTION_CHOICES, quickReactions, readReactionUsage, recordReactionUse } from './rocketChatReactions'
 
 const MAX_SELECTION = 200
@@ -55,7 +56,7 @@ function captureScrollAnchor(list: HTMLUListElement | null): ScrollAnchor | null
 }
 
 function MessageTranscript({ messages, list, selecting, selected, composing, canReact, onToggle, onMenu, onReact, onScroll, onReachTop,
-  hidden, preview, highlightedId }: {
+  hidden, preview, highlightedId, attachmentScope, onAttachmentPreview }: {
   messages: RocketChatMessage[]
   list: RefObject<HTMLUListElement | null>
   selecting: boolean
@@ -70,6 +71,8 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
   hidden?: boolean
   preview?: boolean
   highlightedId?: string
+  attachmentScope?: Pick<RocketChatAttachmentRequest, 'roomId' | 'viewId'>
+  onAttachmentPreview: (preview: AttachmentPreview) => void
 }) {
   const Row = selecting ? 'label' : 'div'
   return (
@@ -120,11 +123,10 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
                   <span className="rocketchat-message-bubble">
                     {message.threadId && <span className="rocketchat-thread">스레드 답글</span>}
                     {message.text && <span className="rocketchat-message-text">{message.text}</span>}
-                    {message.attachments.map(({ title }, attachmentIndex) => (
-                      <span className="rocketchat-attachment" key={attachmentIndex}>
-                        <RiFileLine size={14} aria-hidden="true" />
-                        {'[첨부' + (title ? ': ' + title : '') + ']'}
-                      </span>
+                    {message.attachments.map((file, attachmentIndex) => (
+                      <RocketChatAttachment key={attachmentIndex} file={file} onPreview={onAttachmentPreview}
+                        request={file.id && attachmentScope && !selecting
+                          ? { ...attachmentScope, messageId: message.id, attachmentId: file.id } : undefined} />
                     ))}
                   </span>
                   <time className="rocketchat-message-time" dateTime={message.ts}>{time}</time>
@@ -180,13 +182,17 @@ function DraftFile({ file, disabled, onRemove }: { file: File; disabled: boolean
   </li>
 }
 
-function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
+export function RoomMessages({ room, onCompose, menuContainer, theme, onTheme, detached = false, active = true, onDetach }: {
   room: RocketChatRoom
   onCompose: (draft: RocketChatAgentDraft) => void
   menuContainer: HTMLElement | null
   theme: string
   onTheme: (theme: string) => void
+  detached?: boolean
+  active?: boolean
+  onDetach?: () => void
 }) {
+  const Heading = detached ? 'h2' : Dialog.Title
   const [messages, setMessages] = useState<RocketChatMessage[]>([])
   const [historyDone, setHistoryDone] = useState(false)
   const [selecting, setSelecting] = useState(false)
@@ -203,6 +209,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   const [highlightedId, setHighlightedId] = useState<string>()
   const [removedSearchIds, setRemovedSearchIds] = useState<ReadonlySet<string>>(new Set())
   const [searchContext, setSearchContext] = useState<RocketChatMessage[] | null>(null)
+  const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreview | null>(null)
   const showingSearchContext = searchContext !== null
   const searchInput = useRef<HTMLInputElement>(null)
   const searchButton = useRef<HTMLButtonElement>(null)
@@ -225,6 +232,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   const [typing, setTyping] = useState<string[]>([])
   const [error, setError] = useState('')
   const view = useRef<{ id: string; started: boolean; pending: boolean; done: boolean } | null>(null)
+  const attachmentScope = ready && view.current ? { roomId: room.id, viewId: view.current.id } : undefined
   const last = useRef<string | null>(null)
   const selectionFocus = useRef<string | null>(null)
   const list = useRef<HTMLUListElement>(null)
@@ -311,6 +319,14 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     }
   }, [room.id])
 
+  const stopTyping = useEffectEvent(() => sendTyping(false))
+  useEffect(() => {
+    if (active) return
+    stopTyping()
+    setMenu(null)
+    setAttachmentPreview(null)
+  }, [active])
+
   async function loadHistory() {
     const opened = view.current
     if (!opened || opened.pending || opened.done) return
@@ -393,15 +409,21 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     if (!searchContext) previousScrollTop.current = transcript.scrollTop
   }, [highlightedId, searchContext])
 
-  useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
+  const handleChatShortcut = useEffectEvent((event: KeyboardEvent) => {
+      if (detached && event.key === 'Escape' && searchOpen && !event.defaultPrevented) {
+        event.preventDefault()
+        closeSearch()
+        return
+      }
       if (!(event.ctrlKey || event.metaKey) || (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f') ||
           event.altKey || event.shiftKey || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       if (searchInput.current) searchInput.current.focus()
       else setSearchOpen(true)
-    }
+  })
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => handleChatShortcut(event)
     menuContainer?.addEventListener('keydown', shortcut, true)
     return () => menuContainer?.removeEventListener('keydown', shortcut, true)
   }, [menuContainer])
@@ -409,7 +431,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   useEffect(() => {
     const opened = view.current
     const transcript = list.current
-    if (!ready || !opened || !transcript || showingSearchContext || !latestMessageId || (!room.unread && !room.mentions && !room.alert)) return
+    if (!active || !ready || !opened || !transcript || showingSearchContext || !latestMessageId || (!room.unread && !room.mentions && !room.alert)) return
     const readTarget = { roomId: room.id, viewId: opened.id, messageId: latestMessageId }
     let stopped = false
     let timer: number
@@ -440,7 +462,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
       window.removeEventListener('blur', refresh)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [ready, latestMessageId, room.id, room.unread, room.mentions, room.alert, room.updatedAt, showingSearchContext])
+  }, [active, ready, latestMessageId, room.id, room.unread, room.mentions, room.alert, room.updatedAt, showingSearchContext])
 
   useEffect(() => {
     if (!coolingDown) return
@@ -751,10 +773,10 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 
   return <>
     <header className="rocketchat-picker-header">
-      <Dialog.Title className="modal-title">
+      <Heading className="modal-title">
         <RiChat3Line size={19} aria-hidden="true" />
         <span title={rocketRoomName(room)}>{rocketRoomName(room)}</span>
-      </Dialog.Title>
+      </Heading>
       {room.presence && <span className="rocketchat-room-presence" data-presence={room.presence}>{PRESENCE_LABELS[room.presence]}</span>}
       <button type="button" ref={searchButton} className="modal-close-btn" aria-label="대화 검색" title="대화 검색 (Ctrl+F)"
         aria-pressed={searchOpen} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}>
@@ -762,7 +784,10 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
       </button>
       <SelectMenu ariaLabel="채팅 테마" value={theme} options={THEME_OPTIONS} onChange={onTheme}
         icon={<RiPaletteLine size={16} aria-hidden="true" />} iconOnly size="compact" portalContainer={menuContainer} />
-      <Dialog.Close className="modal-close-btn" aria-label="대화 닫기" title="닫기"><RiCloseLine size={18} aria-hidden="true" /></Dialog.Close>
+      {onDetach && <button type="button" className="modal-close-btn" aria-label="별도 창에서 열기" title="별도 창에서 열기" onClick={onDetach}>
+        <RiExternalLinkLine size={17} aria-hidden="true" />
+      </button>}
+      {!detached && <Dialog.Close className="modal-close-btn" aria-label="대화 닫기" title="닫기"><RiCloseLine size={18} aria-hidden="true" /></Dialog.Close>}
     </header>
     <div className="rocketchat-history-bar">
       <nav className="rocketchat-picker-tools" aria-label="대화 기록 이동">
@@ -788,11 +813,17 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     {messages.length ? <MessageTranscript messages={messages} list={list} selecting={selecting} selected={selected}
       hidden={showingSearchContext} highlightedId={highlightedId}
       composing={composing} onToggle={toggle} canReact={!postBlocked && !reacting} onReact={(message, emoji) => void react(message, emoji)}
+      attachmentScope={attachmentScope} onAttachmentPreview={setAttachmentPreview}
       onMenu={setMenu} onScroll={handleTranscriptScroll} onReachTop={handleTopReached} />
       : !showingSearchContext && <p className="rocketchat-empty">{loading || loadError ? '' : '표시할 메시지가 없습니다.'}</p>}
     {searchContext && <MessageTranscript messages={searchContext} list={contextList} selecting={false} selected={selected}
-      composing={false} canReact={false} preview highlightedId={highlightedId} />}
-    {menu && menuTarget && <RocketChatMessageMenu
+      composing={false} canReact={false} preview highlightedId={highlightedId}
+      attachmentScope={attachmentScope} onAttachmentPreview={setAttachmentPreview} />}
+    {active && attachmentPreview && <RocketChatImagePreview preview={attachmentPreview} onClose={() => setAttachmentPreview(null)} />}
+    {!showingSearchContext && !selecting && !postBlocked && <div className="rocketchat-typing" role="status">
+      {typing.length === 1 ? `${typing[0]}님이 입력 중…` : typing.length > 1 ? `${typing.length}명이 입력 중…` : null}
+    </div>}
+    {active && menu && menuTarget && <RocketChatMessageMenu
       key={`${menu.id}:${menu.x}:${menu.y}`} position={menu} portalContainer={menuContainer}
       message={menuTarget} quick={quickReactions(reactionUsage)}
       reacting={reacting || selecting || Boolean(postBlocked)} replyingDisabled={posting || selecting || Boolean(postBlocked)}
@@ -876,9 +907,6 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
             </button>
           </div>
         </div>
-        {typing.length > 0 && <div className="rocketchat-composer-status" role="status">
-          {typing.length === 1 ? `${typing[0]}님이 입력 중…` : `${typing.length}명이 입력 중…`}
-        </div>}
         {(postError || coolingDown || draftError) && <p className="rocketchat-composer-error rocketchat-error" id="rocketchat-compose-error" role="alert">
           {coolingDown ? `전송이 제한되었습니다. ${retrySeconds}초 후 다시 보낼 수 있습니다.` : postError || draftError}
         </p>}
@@ -901,22 +929,35 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   </>
 }
 
-export function RocketChatPicker({ room, onClose, onCompose }: {
-  room: RocketChatRoom
-  onClose: () => void
-  onCompose: (draft: RocketChatAgentDraft) => void
-}) {
-  const [theme, setTheme] = useState(() => {
+export function useRocketChatTheme() {
+  const readTheme = () => {
     const saved = localStorage.getItem(CHAT_THEME_KEY)
     return THEME_OPTIONS.find(option => option.value === saved)?.value ?? FOLLOW_APP_CHAT_THEME
-  })
-  const [menuContainer, setMenuContainer] = useState<HTMLDivElement | null>(null)
+  }
+  const [theme, setTheme] = useState(readTheme)
   const appearance = theme === FOLLOW_APP_CHAT_THEME ? undefined : chatAppearance(theme, [])
+
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === CHAT_THEME_KEY) setTheme(readTheme()) }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
 
   function selectTheme(next: string) {
     localStorage.setItem(CHAT_THEME_KEY, next)
     setTheme(next)
   }
+  return { theme, appearance, selectTheme }
+}
+
+export function RocketChatPicker({ room, onClose, onCompose, onDetach }: {
+  room: RocketChatRoom
+  onClose: () => void
+  onCompose: (draft: RocketChatAgentDraft) => void
+  onDetach: () => void
+}) {
+  const { theme, appearance, selectTheme } = useRocketChatTheme()
+  const [menuContainer, setMenuContainer] = useState<HTMLDivElement | null>(null)
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
@@ -928,7 +969,7 @@ export function RocketChatPicker({ room, onClose, onCompose }: {
             if (close && !event.defaultPrevented) { event.preventDefault(); close.click() }
           }}
           data-chat-theme={theme} style={appearance?.style}>
-          <RoomMessages key={room.id} room={room} onCompose={onCompose} menuContainer={menuContainer}
+          <RoomMessages key={room.id} room={room} onCompose={onCompose} menuContainer={menuContainer} onDetach={onDetach}
             theme={theme} onTheme={selectTheme} />
         </Dialog.Content>
       </Dialog.Portal>

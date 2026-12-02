@@ -104,6 +104,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   const logHighlightRef = useRef<LogHighlight | null>(null)
   const coveredRef = useRef(false)
   const fitRef = useRef<FitAddon | null>(null)
+  const replayingBacklog = useRef(false)
   const pasteRef = useRef<(() => void) | undefined>(undefined)
   const [exit, setExit] = useState<{ code: number | null } | null>(null)
   // The sidebar marks a tab whose own shell ended (2026-11-30: its always-green dot said nothing); a restart clears it
@@ -181,7 +182,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   const fit = (): void => {
     const terminal = terminalRef.current
     const addon = fitRef.current
-    if (!terminal || !addon) return
+    if (!terminal || !addon || replayingBacklog.current) return
     try {
       addon.fit()
       window.electronAPI.localShellResize?.(shellId, terminal.cols, terminal.rows)
@@ -195,6 +196,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     if (!host) return
     setExit(null)
     setDevelopment(false)
+    replayingBacklog.current = true
     const { fontSize: size, fontFamily: family } = useTerminalStore.getState()
     const terminal = new Terminal({
       ...useThemeStore.getState().getTerminalOptions(),
@@ -346,18 +348,41 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       receivedInboxDraft = true
       setInboxDraftBlocked(blocked)
     })
-    void window.electronAPI.localShellAttach?.(shellId).then((state) => {
+    let stopResizeReport: { dispose: () => void } | undefined
+    const finishReplay = () => {
+      if (isDisposed) return
+      replayingBacklog.current = false
+      fit()
+    }
+    void (window.electronAPI.localShellAttach?.(shellId) ?? Promise.resolve(null)).then((state) => {
       if (isDisposed) return
       isAttached = true
       if (!state) {
+        finishReplay()
         setExit({ code: null })
         return
       }
-      if (state.backlog) terminal.write(state.backlog)
+      if (state.backlogSize) {
+        // ConPTY redraws use coordinates from the console that emitted them. Reflow only after replay.
+        terminal.resize(state.backlogSize.cols, state.backlogSize.rows)
+        terminal.options.windowOptions = { setWinSizeChars: true }
+        stopResizeReport = terminal.parser.registerCsiHandler({ final: 't' }, ([operation, rows, cols]) => {
+          if (operation !== 8 || typeof rows !== 'number' || typeof cols !== 'number' ||
+              rows < 2 || rows > 500 || cols < 2 || cols > 500) return false
+          terminal.resize(cols, rows)
+          return true
+        })
+        terminal.write(state.backlog, () => {
+          if (!isDisposed) terminal.write('', finishReplay)
+        })
+      } else {
+        finishReplay()
+        if (state.backlog) terminal.write(state.backlog)
+      }
       if (state.development) setDevelopment(true)
       if (!receivedInboxDraft) setInboxDraftBlocked(Boolean(state.inboxDraftBlocked))
       if (state.exited && !receivedDevelopment) setExit({ code: state.exitCode })
-    })
+    }).catch(finishReplay)
 
     const onTheme = (): void => { terminal.options = useThemeStore.getState().getTerminalOptions() }
     window.addEventListener('theme-changed', onTheme)
@@ -375,6 +400,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       host.removeEventListener('paste', onNativePaste, true)
       stopData?.()
       stopExit?.()
+      stopResizeReport?.dispose()
       stopDevelopment?.()
       stopInboxDraft?.()
       window.removeEventListener('theme-changed', onTheme)

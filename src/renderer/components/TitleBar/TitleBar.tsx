@@ -4,9 +4,10 @@ import appIcon from '../../assets/app-icon.svg?no-inline'
 
 interface TitleBarProps {
   onSettingsClick?: () => void
+  title?: string
 }
 
-export function TitleBar({ onSettingsClick }: TitleBarProps) {
+export function TitleBar({ onSettingsClick, title = 'ezShell' }: TitleBarProps) {
   const handleMinimize = () => window.electronAPI?.minimizeWindow()
   const handleMaximize = () => window.electronAPI?.maximizeWindow()
   const handleClose = () => window.electronAPI?.closeWindow()
@@ -15,7 +16,7 @@ export function TitleBar({ onSettingsClick }: TitleBarProps) {
     <div className="title-bar">
       <div className="title-bar-drag">
         <img className="title-bar-icon" src={appIcon} alt="" width={16} height={16} draggable={false} />
-        <span className="title-bar-title">ezShell</span>
+        <span className="title-bar-title">{title}</span>
       </div>
       <div className="title-bar-controls">
         {onSettingsClick && (

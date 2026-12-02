@@ -305,6 +305,38 @@ function fixture() {
     check('a nested repository row names its terminal for the repository folder in the tab and sidebar', await until(hasShell('catalog · main')))
     check('the same project keeps repository management expanded after the new terminal’s Git view loads', await until(
       `!!document.querySelector('.workspace-panel .workspace-uncommitted') && !!${row('orders')}`))
+
+    const catalogCard = nestedCard('services/catalog')
+    const sidebarBranch = `${catalogCard}?.querySelector('button.local-branch-switch')`
+    await js(`${sidebarBranch}.click()`)
+    check('clicking the sidebar branch opens that nested repository without folding its open terminal', await until(
+      `${branchDialog}?.querySelector('.nested-branch-folder')?.textContent === 'services/catalog'
+        && ${branch('main')}?.textContent.includes('현재') && ${branch('topic/next')}?.textContent.includes('원격')
+        && ${catalogCard}?.querySelector('.local-project-row')?.getAttribute('aria-expanded') === 'true'`))
+    await shot('local-nested-repos-sidebar-branches')
+    await js(`${branchDialog}.querySelector('input').focus()`)
+    await type('topic/next')
+    await enter()
+    check('a sidebar checkout switches only the nested repository and refreshes both branch displays', await until(
+      `!${branchDialog} && ${sidebarBranch}?.textContent === 'topic/next'
+        && ${row('services/catalog')}?.querySelector('.nested-repository-ref')?.textContent.trim() === 'topic/next'`)
+      && git(catalog, 'branch', '--show-current') === 'topic/next'
+      && git(catalog, 'rev-parse', '--abbrev-ref', '@{upstream}') === 'origin/topic/next'
+      && git(parent, 'branch', '--show-current') === 'main'
+      && git(path.join(project, 'orders'), 'branch', '--show-current') === 'main')
+
+    await js(`${catalogCard}.querySelector('.local-project-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    if (!await until(`!!${menuItem('브랜치 변경…')}`)) throw new Error('Missing nested sidebar branch switch item')
+    await js(`${menuItem('브랜치 변경…')}.click()`)
+    check('the nested sidebar context menu opens the same branch picker', await until(
+      `${branchDialog}?.querySelector('.nested-branch-folder')?.textContent === 'services/catalog'
+        && ${branch('topic/next')}?.textContent.includes('현재')`))
+    await js(`${branchDialog}.querySelector('input').focus()`)
+    await type('main')
+    await enter()
+    check('switching back from the context menu restores the card to main', await until(`!${branchDialog} && ${sidebarBranch}?.textContent === 'main'`)
+      && git(catalog, 'branch', '--show-current') === 'main')
+
     await js(`${row('orders')}.querySelector('.nested-repository-more').click()`)
     if (!await until(`!!${menuItem('로컬 터미널 열기')}`)) throw new Error('Missing repository terminal item')
     await js(`${menuItem('로컬 터미널 열기')}.click()`)

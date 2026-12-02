@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { RiArrowDownSLine, RiArrowRightSLine, RiArrowUpSLine, RiChat3Line, RiDraggable, RiFileLine, RiStarFill, RiStarLine } from 'react-icons/ri'
-import type { RocketChatAgentDraft, RocketChatRoom, RocketChatUnread } from '../../types'
+import { RiArrowDownSLine, RiArrowRightSLine, RiArrowUpSLine, RiChat3Line, RiDraggable, RiExternalLinkLine, RiFileLine, RiStarFill, RiStarLine } from 'react-icons/ri'
+import type { AgentMessageSession, RocketChatAgentDraft, RocketChatRoom, RocketChatUnread } from '../../types'
+import { toast } from '../../stores/toastStore'
 import { CopiedTextAgentDialog } from '../Toast/CopiedTextAgentDialog'
 import { RocketChatPicker, rocketRoomName } from './RocketChatPicker'
 import './RocketChat.css'
@@ -15,13 +16,25 @@ function fileSize(size: number) {
   return size < MIB ? `${Math.round(size / 1024)} KB` : `${(size / MIB).toFixed(1)} MB`
 }
 
-function RocketChatAgentSend({ draft, onClose }: { draft: RocketChatAgentDraft; onClose: () => void }) {
+export function RocketChatAgentSend({ draft, onClose, detached = false }: {
+  draft: RocketChatAgentDraft; onClose: () => void; detached?: boolean
+}) {
   const [selected, setSelected] = useState(() => new Set(draft.attachments.map(file => file.id)))
+  const [agents, setAgents] = useState<AgentMessageSession[]>([])
+  useEffect(() => {
+    if (!detached) return
+    let active = true
+    void window.electronAPI.rocketChatAgentRecipients().then(result => {
+      if (active && result.success) setAgents(result.agents)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [detached])
   const files = draft.attachments.filter(file => selected.has(file.id))
   const size = files.reduce((total, file) => total + (file.size ?? 0), 0)
   const overLimit = files.length > 10 || files.some(file => (file.size ?? 0) > 20 * MIB) || size > 50 * MIB
 
   return <CopiedTextAgentDialog title="로켓챗 내용 보내기" copiedText={draft.text} sendBlocked={overLimit}
+    availableAgents={detached ? agents : undefined}
     onClose={() => {
       void window.electronAPI.rocketChatDiscardDraft(draft.id).catch(() => {})
       onClose()
@@ -108,6 +121,17 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
   const favorites = new Set(preferences.favorites)
   const groups: Record<RoomSection, RocketChatRoom[]> = { direct: [], discussion: [], channel: [] }
   for (const room of rooms) groups[room.parentId ? 'discussion' : room.type === 'd' ? 'direct' : 'channel'].push(room)
+
+  async function openRoom(roomId: string, existingOnly: boolean) {
+    try {
+      const result = await window.electronAPI.rocketChatWindowOpen(roomId, existingOnly)
+      if (!result.success) { toast.error('대화를 열지 못했습니다', result.error); return }
+      if (result.opened) setActiveId(current => current === roomId ? null : current)
+      else if (existingOnly) setActiveId(roomId)
+    } catch {
+      toast.error('대화를 열지 못했습니다')
+    }
+  }
 
   function moveSection(id: RoomSection, to: number) {
     setPreferences(current => {
@@ -198,11 +222,15 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                 const favorite = favorites.has(room.id)
                 const Star = favorite ? RiStarFill : RiStarLine
                 return <li key={room.id} className="rocketchat-room-row">
-                  <button type="button" className="rocketchat-room" onClick={() => setActiveId(room.id)}>
+                  <button type="button" className="rocketchat-room" onClick={() => void openRoom(room.id, true)}>
                     <span className="rocketchat-room-name" title={name}>{name}</span>
                     {room.mentions > 0 && <span className="rocketchat-mentions" aria-label={'멘션 ' + room.mentions}>@{room.mentions}</span>}
                     {room.unread > 0 && <span className="rocketchat-count" aria-label={'안 읽음 ' + room.unread}>{room.unread}</span>}
                     {room.alert && !room.unread && !room.mentions && <span className="rocketchat-room-alert" aria-label="새 알림" role="img" />}
+                  </button>
+                  <button type="button" className="rocketchat-list-action" aria-label={name + ' 별도 창에서 열기'}
+                    title="별도 창에서 열기" onClick={() => void openRoom(room.id, false)}>
+                    <RiExternalLinkLine size={14} aria-hidden="true" />
                   </button>
                   <button type="button" className="rocketchat-list-action" aria-pressed={favorite} aria-label={name + ' 즐겨찾기'}
                     title={favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={() => toggleFavorite(room.id)}>
@@ -216,7 +244,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
       })}
       {rooms.length === 0 && <p className="workspace-note">표시할 대화가 없습니다.</p>}
     </div>
-    {activeRoom && <RocketChatPicker room={activeRoom} onClose={() => setActiveId(null)}
+    {activeRoom && <RocketChatPicker room={activeRoom} onClose={() => setActiveId(null)} onDetach={() => void openRoom(activeRoom.id, false)}
       onCompose={value => { setActiveId(null); setDraft(value) }} />}
     {draft && <RocketChatAgentSend key={draft.id} draft={draft} onClose={() => setDraft(null)} />}
   </>

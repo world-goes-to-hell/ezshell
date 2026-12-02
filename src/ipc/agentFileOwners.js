@@ -24,6 +24,8 @@ const LEAD_MS = 1500
 const TAIL_MS = 300
 // Hook reports come late; a change is assigned once the windows around it had time to close
 const SETTLE_MS = 3000
+// Match a watcher event to the indexer's close record for the same write.
+const RECENT_EDIT_WINDOW_MS = 1000
 const NOTIFY_MS = 500
 const GIT_STATE_MS = 1000
 const TOOL_KEEP_MS = 60_000
@@ -166,7 +168,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     const editing = byTool.filter(([, agent]) => [...agent.tools.values()].some(tool => tool.edit && covers(tool.start, tool.end, at)))
     const found = editing.length ? editing : byTool.length ? byTool
       : here.filter(([, agent]) => agent.turns.some(turn => covers(turn.start, turn.end, at)))
-    return found.map(([id]) => id)
+    return { ids: found.map(([id]) => id), directEdit: editing.length === 1 }
   }
 
   function settle(repo) {
@@ -176,10 +178,13 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     let touched = false
     for (const change of repo.pending) {
       if (change.at > due) { keep.push(change); continue }
-      const ids = candidates(repo, change.file, change.at)
-      if (!ids.length) continue
+      const { ids, directEdit } = candidates(repo, change.file, change.at)
       const fileKey = key(change.file)
       let record = files.get(fileKey)
+      if (!ids.length) {
+        if (record) record.lastDirectEditAt = undefined
+        continue
+      }
       if (!record) {
         if (files.size >= FILE_LIMIT) files.delete(files.keys().next().value)
         record = { file: change.file, owners: new Map(), uncertain: false, told: new Set() }
@@ -194,6 +199,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
       }
       for (const id of ids) record.owners.set(id, Math.max(record.owners.get(id) ?? 0, change.at))
       record.uncertain = ids.length > 1
+      record.lastDirectEditAt = directEdit ? change.at : undefined
       touched = true
     }
     repo.pending = keep
@@ -287,6 +293,12 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
         for (const open of agent.tools.values()) if (open.end === null && at >= open.start) open.end = at
       }
       prune(agent, now())
+    },
+
+    /** The latest settled change overlaps one agent's edit tool at the time of this index record. */
+    isRecentAgentEdit(file, time) {
+      const last = files.get(key(path.normalize(file)))?.lastDirectEditAt
+      return last !== undefined && Math.abs(last - time) <= RECENT_EDIT_WINDOW_MS
     },
 
     /** The uncommitted files of a repository top with the agents that changed them (newest first), and its freeze */

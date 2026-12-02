@@ -6,6 +6,8 @@ function startRocketChatServer() {
   const calls = { me: 0, rooms: 0, history: 0, searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
     sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [] }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
+  const incomingImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const incomingImageUrl = '/file-upload/receivedImage/screenshot.png'
   const files = new Map([
     ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
     ['/file-upload/secondfile/notes.txt', Buffer.from('second attachment')]
@@ -63,6 +65,7 @@ function startRocketChatServer() {
     u: index === 54 ? { _id: 'user1', username: 'fixture-account', name: '테스트 계정' }
       : index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
+    ...(index === 58 && { attachments: [{ title: '받은 화면.png', title_link: incomingImageUrl, image_url: incomingImageUrl }] }),
     ...(index === 59 && { tmid: 'message56', attachments: [...files].map(([link, data]) => ({
       title: link.includes('/fixturefile/') ? '상태표' : 'notes.txt',
       title_link: link, size: data.length
@@ -116,6 +119,10 @@ function startRocketChatServer() {
       if (request.headers['x-user-id'] !== 'user1' || request.headers['x-auth-token'] !== token) {
         return json({ success: false }, 401)
       }
+      if (request.method === 'GET' && url.pathname === incomingImageUrl) {
+        response.writeHead(200, { 'content-type': 'image/png', 'content-length': incomingImage.length })
+        return response.end(incomingImage)
+      }
       if (request.method === 'GET' && files.has(url.pathname)) {
         const data = files.get(url.pathname)
         calls.downloads.push(url.pathname.split('/')[2])
@@ -166,9 +173,12 @@ function startRocketChatServer() {
           return json({ success: true, message: saved })
         }
         if (url.pathname === '/api/v1/subscriptions.read') {
-          if (body.readThreads !== false || !rooms.some(room => room.rid === body.rid)) return json({ success: false }, 400)
+          const room = rooms.find(item => item.rid === body.rid)
+          if (!room || typeof body.readThreads !== 'boolean') return json({ success: false }, 400)
+          const tunread = body.readThreads ? [] : room.tunread
+          const alert = Boolean(room.alert && tunread?.length)
           calls.reads.push(body.rid)
-          updateSubscription(body.rid, { unread: 0, userMentions: 0, groupMentions: 0, alert: undefined, ls: new Date().toISOString() })
+          updateSubscription(body.rid, { unread: 0, userMentions: 0, groupMentions: 0, alert, tunread, ls: new Date().toISOString() })
           return json({ success: true })
         }
         calls.writes++

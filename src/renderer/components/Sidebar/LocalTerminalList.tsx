@@ -333,13 +333,13 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
     return <LocalSessionAgents tabId={id} trailing={badge} />
   }
 
-  const renderTabActions = (id: string, name: string) => {
+  const renderTabActions = (id: string, name: string, showCloseButton = true) => {
     return (
       <>
         <DevelopmentRunChips tabId={id} />
-        <button type="button" className="local-terms-close" onClick={() => void closeLocalTab(id, name)} title="탭과 열린 세션 모두 닫기" aria-label={`${name} 닫기`}>
+        {showCloseButton && <button type="button" className="local-terms-close" onClick={() => void closeLocalTab(id, name)} title="탭과 열린 세션 모두 닫기" aria-label={`${name} 닫기`}>
           <RiCloseLine size={15} />
-        </button>
+        </button>}
       </>
     )
   }
@@ -460,6 +460,7 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
               currentTabId={visibleId}
               renderTab={renderTab}
               renderTabActions={renderTabActions}
+              onCloseTab={closeLocalTab}
               renderTabStrip={renderTabStrip}
               onOpenWorktree={openWorktree}
               onOpenTerminal={onOpenFolder ? (project, worktree) => onOpenFolder(worktree.path, worktree.branch ? `${project.name} · ${worktree.branch}` : folderLabel(worktree.path)) : undefined}

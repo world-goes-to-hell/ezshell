@@ -78,6 +78,27 @@ describe('agent file owners', () => {
     expect((await list(TOP))[0].agents.map(agent => agent.id)).toEqual(['claude-2'])
   })
 
+  it('matches recent timestamps only for a single edit tool and lets a later manual change appear', async () => {
+    hook('codex-5', 'UserPromptSubmit')
+    await vi.advanceTimersByTimeAsync(0)
+    write('manual.txt')
+    await advance(2000)
+    hook('codex-5', 'PreToolUse', { toolUseId: 'call_1', tool: 'apply_patch' })
+    const file = path.join(TOP, 'agent.txt')
+    const editedAt = clock
+    write('agent.txt')
+    hook('codex-5', 'PostToolUse', { toolUseId: 'call_1' })
+    hook('codex-5', 'Stop')
+    await advance(3500)
+
+    expect(owners.isRecentAgentEdit(file, editedAt + 500)).toBe(true)
+    expect(owners.isRecentAgentEdit(file, editedAt + 1001)).toBe(false)
+    expect(owners.isRecentAgentEdit(path.join(TOP, 'manual.txt'), editedAt - 2000)).toBe(false)
+    write('agent.txt')
+    await advance(3500)
+    expect(owners.isRecentAgentEdit(file, editedAt)).toBe(false)
+  })
+
   it('prefers the agent editing over one running a shell command at the same time', async () => {
     hook('claude-2', 'UserPromptSubmit')
     hook('codex-5', 'UserPromptSubmit')

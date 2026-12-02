@@ -83,6 +83,8 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   const keep = useProjectSearchStore(state => state.keep)
   const record = useProjectSearchStore(state => state.record)
   const forget = useProjectSearchStore(state => state.forget)
+  const hideRecentAgentFiles = useProjectSearchStore(state => state.hideRecentAgentFiles)
+  const setHideRecentAgentFiles = useProjectSearchStore(state => state.setHideRecentAgentFiles)
   const { folder, isLoading } = useWorkspaceDirectory(Boolean(open) && !docId)
   const [project, setProject] = useState<{ docId?: string; root: string } | { docId: string; error: string } | null>(null)
   const root = project?.docId === docId && project && 'root' in project ? project.root : null
@@ -112,7 +114,7 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   const [handoff, setHandoff] = useState<string | null>(null)
   const disk = useDiskSearch(Boolean(open) && diskMode, query, diskFolders, Boolean(open) && mode === 'disk')
   const diskReady = disk.status?.state === 'ready' || disk.status?.state === 'indexing'
-  const recentFiles = useRecentFiles(Boolean(open) && !handoff && mode === 'recent' && diskReady && !disk.busy, query, disk.refresh)
+  const recentFiles = useRecentFiles(Boolean(open) && !handoff && mode === 'recent' && diskReady && !disk.busy, query, hideRecentAgentFiles, disk.refresh)
   const diskHits = mode === 'recent' && diskReady ? recentFiles.hits : disk.hits
   const diskPaths = useMemo(() => diskHits.map(hit => hit.path), [diskHits])
   const previousDiskPaths = useRef<string[]>([])
@@ -436,6 +438,9 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
             ))}
           </div>
           {projectName && !diskMode && <span className="project-search-project" title={root ?? undefined}><RiFolder3Line size={12} aria-hidden="true" />{projectName}</span>}
+          {mode === 'recent' && <button type="button" className="project-search-agent-filter" aria-pressed={hideRecentAgentFiles}
+            title="에이전트 설정·기록과 작업 중 감지한 수정 파일 숨기기"
+            onClick={() => setHideRecentAgentFiles(!hideRecentAgentFiles)}>에이전트 관련 파일 숨기기</button>}
         </div>
         <div className="project-search-input">
           <RiSearchLine size={17} aria-hidden="true" />

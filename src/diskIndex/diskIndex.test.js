@@ -43,7 +43,8 @@ function fakeBridge({ reply = request => ({ id: request.id, ready: true, version
   return { spawn, spawned }
 }
 
-function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bundled = '0.1.0', classify = async target => ({ kind: 'refused', path: target }) } = {}) {
+function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bundled = '0.1.0',
+  classify = async target => ({ kind: 'refused', path: target }), isRecentAgentEdit } = {}) {
   const handlers = new Map()
   const state = { locked }
   const reveal = vi.fn()
@@ -61,6 +62,7 @@ function harness({ locked = false, bridge = fakeBridge(), platform = 'win32', bu
     setup: diskSetup,
     reveal,
     classify,
+    isRecentAgentEdit,
     openFile: opener.openFile,
     openFolder: opener.openFolder
   })
@@ -100,7 +102,8 @@ test('search checks its input before asking the service', async () => {
 test('recent accepts a missing query and checks query and limit before asking the service', async () => {
   const replies = vi.fn(request => ({ id: request.id, results: [] }))
   const { call, bridge, diskClient } = harness({ bridge: fakeBridge({ reply: replies }) })
-  for (const input of [null, [], 'doc', { query: 3 }, { query: 'a'.repeat(257) }, { query: 'a\0b' }, { limit: 0 }, { limit: 501 }, { limit: 1.5 }]) {
+  for (const input of [null, [], 'doc', { query: 3 }, { query: 'a'.repeat(257) }, { query: 'a\0b' }, { limit: 0 }, { limit: 501 }, { limit: 1.5 },
+    { hideAgentFiles: 'true' }]) {
     expect(await call('disk-index-recent', input)).toMatchObject({ success: false })
   }
   expect(bridge.spawn).not.toHaveBeenCalled()
@@ -112,6 +115,28 @@ test('recent accepts a missing query and checks query and limit before asking th
 test('recent tells the app when an old service needs an update', async () => {
   const { call, diskClient } = harness({ bridge: fakeBridge({ reply: request => ({ id: request.id, error: 'unknown op' }) }) })
   expect(await call('disk-index-recent', {})).toMatchObject({ success: false, state: 'update' })
+  diskClient.close()
+})
+
+test('recent can hide agent artifacts and observed edits before limiting results and allowed paths', async () => {
+  const hit = path => ({ path, kind: 'added', time: 1700000000000 })
+  const agentFiles = [
+    hit('C:\\Users\\me\\.CoDeX\\sessions\\fresh.jsonl'),
+    hit('D:\\work\\.claude\\settings.local.json'),
+    hit('C:\\Users\\me\\.claude.json'),
+    hit('D:\\work\\edited-by-agent.txt')
+  ]
+  const keep = [hit('D:\\work\\claude-notes.txt'), hit('D:\\work\\.codex-example\\manual.txt')]
+  const reply = vi.fn(request => ({ id: request.id, results: [...agentFiles, ...keep].slice(0, request.limit) }))
+  const { call, diskClient } = harness({
+    bridge: fakeBridge({ reply }),
+    isRecentAgentEdit: (path, time) => path === agentFiles[3].path && time === agentFiles[3].time
+  })
+  expect(await call('disk-index-recent', { limit: 2 })).toEqual({ success: true, results: agentFiles.slice(0, 2) })
+  expect(await call('disk-index-recent', { limit: 2, hideAgentFiles: true })).toEqual({ success: true, results: keep })
+  expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ op: 'recent', limit: 500 }))
+  expect(await call('disk-index-paths', { paths: [agentFiles[0].path], mode: 'recent' })).toMatchObject({ success: false })
+  expect(await call('disk-index-paths', { paths: [keep[0].path], mode: 'recent' })).toMatchObject({ success: true })
   diskClient.close()
 })
 

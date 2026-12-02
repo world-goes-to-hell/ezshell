@@ -83,6 +83,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   const api = window.electronAPI
   const browserRoot = useRef<HTMLElement>(null)
   const viewport = useRef<HTMLDivElement>(null)
+  const recipientField = useRef<HTMLSelectElement>(null)
   const bookmarksButton = useRef<HTMLButtonElement>(null)
   const importButton = useRef<HTMLButtonElement>(null)
   const loginsButton = useRef<HTMLButtonElement>(null)
@@ -395,7 +396,12 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
   async function send(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
-    if (!selection || (!newSessionKind && !recipient) || (!text && !attachments.length) || draftBusy.current.has(pageId)) return
+    if (!selection || (!text && !attachments.length) || draftBusy.current.has(pageId)) return
+    if (!newSessionKind && !recipient) {
+      setFeedback({ text: '받을 에이전트를 선택해 주세요.', error: true })
+      recipientField.current?.focus()
+      return
+    }
     draftBusy.current.add(pageId)
     updateDraft(() => ({ sending: true, feedback: null }))
     try {
@@ -549,7 +555,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
                     </select>
                   </>}
                   <label htmlFor={agentFieldId}>받는 에이전트</label>
-                  <select id={agentFieldId} className="browser-review-agent" disabled={sending}
+                  <select id={agentFieldId} ref={recipientField} className="browser-review-agent" disabled={sending}
                     value={newSessionKind ? `new:${newSessionKind}` : recipient?.id ?? ''}
                     onChange={event => {
                       const value = event.target.value
@@ -596,7 +602,7 @@ export default function BrowserReview({ tabId, isVisible, onActivate }: {
                     <RiImageAddLine aria-hidden="true" />{readingImages ? '이미지 읽는 중…' : '이미지 첨부'}
                   </button>
                   <button type="submit" className="browser-review-send"
-                    disabled={!selection || (!newSessionKind && !recipient) || (!draft.trim() && !attachments.length) || sending || readingImages}>
+                    disabled={!selection || (!draft.trim() && !attachments.length) || sending || readingImages}>
                     <RiSendPlane2Line /> {sending ? '보내는 중…' : newSessionKind ? '작업 폴더 선택 및 보내기' : '에이전트에게 보내기'}
                   </button>
                   {feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'browser-review-compose-error' : 'browser-review-feedback'}>

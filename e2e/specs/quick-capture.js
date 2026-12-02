@@ -513,6 +513,13 @@ const { check, finish } = createChecks()
     document.querySelectorAll('.agent').length === 1 && document.querySelector('.agent-title').textContent === 'codex-1' &&
     document.activeElement === document.querySelector('#project-search') && document.querySelector('#recent').hidden
   `) && !read('codex-1-chat-sent') && !read('claude-2-chat-sent'), await overlay.js(`${projectNames} + ' agents=' + document.querySelectorAll('.agent').length`))
+  await overlay.js(`${projectRow(service)}.querySelector('.project').focus()`)
+  await overlay.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await overlay.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  check('the quick work picker explains who to select, and Enter on a project only moves focus', await overlay.until(`
+    document.querySelector('#picker-head').textContent.includes('에이전트를 선택하면 바로 전송') &&
+    document.activeElement === document.querySelector('#agents .agent')
+  `) && !read('codex-1-chat-sent') && !read('claude-2-chat-sent'))
   await overlay.js(`(() => {
     const search = document.querySelector('#project-search')
     search.value = 'TOOLS'

@@ -397,7 +397,7 @@ const page = `<!doctype html>
     <p id="work-description">프로젝트와 에이전트를 선택해 캡처와 코멘트를 보냅니다.</p>
   </div>
   <div id="picker" hidden>
-    <span class="picker-head" id="picker-head">어디로 보낼까요?</span>
+    <span class="picker-head" id="picker-head">받을 에이전트를 선택하면 바로 전송됩니다.</span>
     <div id="recent" hidden>
       <span class="recent-label">최근</span>
       <span id="recent-target" class="agent-head"></span>
@@ -930,6 +930,10 @@ const page = `<!doctype html>
     // goes to the agents of the first project found
     picker.addEventListener('keydown', event => {
       if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.key === 'Enter' && event.repeat) {
+        event.preventDefault()
+        return
+      }
       const target = event.target
       const projectButtons = [...projectList.querySelectorAll('.project')]
       const agentButtons = [...agents.querySelectorAll('.agent'), ...newProviders].filter(button => !button.disabled)
@@ -956,7 +960,7 @@ const page = `<!doctype html>
           if (next) chooseProject(next.closest('.project-row').dataset.folder, true)
           else if (event.key === 'ArrowUp') projectSearch.focus()
           handled = true
-        } else if (event.key === 'ArrowRight') {
+        } else if (event.key === 'ArrowRight' || (event.key === 'Enter' && target.classList.contains('project'))) {
           if (row.dataset.folder !== chosenFolder) chooseProject(row.dataset.folder)
           handled = toAgents()
         }

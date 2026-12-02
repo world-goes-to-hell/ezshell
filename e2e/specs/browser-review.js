@@ -281,6 +281,22 @@ async function run() {
       select.dispatchEvent(new Event('change', { bubbles: true }))
     })()`)
     await fillRequest('버튼 문구를 변경해 주세요.')
+    await browser.js(`(() => {
+      const select = ${recipient}
+      select.value = ''
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    await browser.js(`${sendRequest}.click()`)
+    check('sending without a recipient explains the missing selection and focuses the agent picker', await browser.until(`
+      ${compose}.querySelector('[role="alert"]')?.textContent.includes('받을 에이전트를 선택해 주세요') &&
+      document.activeElement === ${recipient} && ${editor}.value === '버튼 문구를 변경해 주세요.' && ${rows}.length === 0
+    `))
+    await browser.js(`(() => {
+      const select = ${recipient}
+      select.value = 'codex-1'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })()`)
+    check('choosing the recipient clears the validation message', await browser.until(`!${compose}.querySelector('[role="alert"]')`))
     await browser.js(`${compose}.querySelector('.browser-review-add-image').click()`)
     check('the file picker adds multiple image previews', await browser.until(`${previews} === '36,52'`))
     await browser.js(`${compose}.querySelector('.browser-review-attachments button').click()`)

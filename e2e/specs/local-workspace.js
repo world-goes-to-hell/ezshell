@@ -48,6 +48,14 @@ const { check, finish } = createChecks()
     if (!await until(`!${branchDialog}`, 10000)) throw new Error(await js(`${branchDialog}.textContent`))
   }
   if (!await until(`${branchBadge}?.textContent === 'main'`, 15000)) throw new Error('Project branch is missing')
+  check('the project name is on the left, with the branch and fold button at the right edge', await js(`(() => {
+    const head = ${q('.local-project-head')}
+    const name = head.querySelector('.local-project-name').getBoundingClientRect()
+    const branch = ${branchBadge}.getBoundingClientRect()
+    const fold = head.querySelector('.local-project-fold').getBoundingClientRect()
+    return name.right < branch.left && branch.right <= fold.left && fold.left - branch.right <= 12 &&
+      head.getBoundingClientRect().right - fold.right <= 4 && !head.querySelector('.local-project-remove')
+  })()`))
   await js(`${branchBadge}.click()`)
   check('a project branch opens its choices without folding the project', await until(`!!${branchDialog} && ${q('.local-project-row')}.getAttribute('aria-expanded') === 'true'`))
   await chooseBranch('dev')
@@ -57,6 +65,32 @@ const { check, finish } = createChecks()
   await driver.pick('브랜치 변경…')
   await chooseBranch('main')
   check('the project menu can switch back to main', await until(`${branchBadge}?.textContent === 'main'`))
+
+  const loneRow = q('.local-worktree.is-lone .local-worktree-row')
+  await js(`${loneRow}.querySelector('.local-worktree-open').click()`)
+  check('a single worktree shows its terminal without an inline close button', await until(`
+    !!${q('.local-worktree.is-lone[data-local-session-id]')} && !${loneRow}.querySelector('.local-terms-close')
+  `, 20000))
+  await driver.click(...await driver.center(loneRow), 'right')
+  await until(`[...document.querySelectorAll('.terminal-menu-item')].some(item =>
+    item.textContent.trim() === '탭과 세션 모두 닫기') &&
+    !${q('.terminal-menu')}?.textContent.includes('기동 명령 찾는 중…')`)
+  await driver.pick('탭과 세션 모두 닫기')
+  const question = q('.confirm-dialog')
+  const cancel = q('.confirm-dialog .btn-secondary')
+  const confirm = q('.confirm-dialog .btn-danger')
+  const closeQuestion = await until(`
+    ${question}?.textContent.includes('로컬 터미널 탭 닫기') && document.activeElement === ${confirm}
+  `)
+  if (!closeQuestion) throw new Error(await js(`JSON.stringify({
+    dialog: ${question}?.textContent, menu: ${q('.terminal-menu')}?.textContent,
+    focus: document.activeElement?.className
+  })`))
+  check('closing from the terminal row menu asks before ending sessions', closeQuestion)
+  await driver.enter()
+  check('confirming closes the terminal and keeps the project registered', await until(`
+    !${q('.terminal-tab')} && !!${loneRow} && ${branchBadge}?.textContent === 'main'
+  `))
 
   git(repo, 'worktree', 'add', '-b', 'feature', feature)
   await registerProjects(repo)
@@ -101,9 +135,6 @@ const { check, finish } = createChecks()
   const otherSession = `${q('.local-terms-scroll > .local-terms-list > .local-terms-item')}?.dataset.localSessionId`
   const otherId = JSON.stringify(await js(otherSession))
   const closeFeature = `${worktreeRow(feature)}.querySelector('.local-worktree-row > .local-terms-close')`
-  const question = q('.confirm-dialog')
-  const cancel = q('.confirm-dialog .btn-secondary')
-  const confirm = q('.confirm-dialog .btn-danger')
   await js(`${closeFeature}.click()`)
   // Asked right after choosing to close the tab: Enter goes ahead, Escape or 취소 keeps it
   check('the worktree tab close warns that every session in the tab will end, with 모두 종료 focused for Enter', await until(`
@@ -260,7 +291,11 @@ const { check, finish } = createChecks()
   check('a worktree registered as well adds no second project', await js(`document.querySelectorAll('.local-project').length === 1`))
   const tabsBefore = await js(`document.querySelectorAll('.terminal-tab').length`)
   const registrationBefore = await js(`localStorage.getItem('ezshell.localProjects')`)
-  await js(`${q('.local-project-remove')}.click()`)
+  const removeProject = async () => {
+    await js(`${mainCard}.querySelector('.local-project-head').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`)
+    await driver.pick('목록에서 빼기')
+  }
+  await removeProject()
   check('removing a local work asks first and names the project', await until(`
     ${question}?.textContent.includes('로컬 작업 목록에서 빼기') &&
     ${q('.confirm-dialog-message')}?.textContent.includes('work app') &&
@@ -272,7 +307,7 @@ const { check, finish } = createChecks()
     !${question} && document.querySelectorAll('.local-worktree').length === 2 &&
     localStorage.getItem('ezshell.localProjects') === ${JSON.stringify(registrationBefore)}
   `))
-  await js(`${q('.local-project-remove')}.click()`)
+  await removeProject()
   await until(`!!${confirm}`)
   await js(`${confirm}.click()`)
   check('confirming takes the project and its worktrees off the tree', await until(`!document.querySelector('.local-project') && !document.querySelector('.local-worktree')`))

@@ -3,7 +3,7 @@
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
-const { uploadUrl, readUpload, MAX_FILE_BYTES } = require('./attachments.js')
+const { uploadUrl, readUpload, saveUpload, MAX_FILE_BYTES } = require('./attachments.js')
 
 const MAX_PAGE = 100
 const SYNC_OVERLAP_MS = 2000
@@ -148,12 +148,16 @@ function normalizeMessage(raw, username, userId) {
   const sender = raw.u
   const updatedAt = rocketChatTime(raw._updatedAt)
   const attachments = Array.isArray(raw.attachments)
-    ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => ({
-      title: label(item.title || item.description || item.text),
-      kind: item.image_url || item.image_type ? 'image' : 'file',
-      link: [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? '',
-      ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
-    }))
+    ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => {
+      const link = [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? ''
+      return {
+        title: label(item.title || item.description || item.text),
+        kind: item.image_url || item.image_type ? 'image' : 'file',
+        link,
+        ...(typeof item.image_url === 'string' && item.image_url && item.image_url !== link && { previewLink: item.image_url }),
+        ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
+      }
+    })
     : []
   return {
     id: String(raw._id),
@@ -185,6 +189,25 @@ function createRocketChatClient({
   if (!base) throw new RocketChatError('서버 주소는 https:// 로 시작해야 합니다.', { code: 'bad-url' })
   if (!isRocketChatId(userId) || typeof token !== 'string' || !token) {
     throw new RocketChatError('유저 ID와 토큰이 필요합니다.', { code: 'no-credentials' })
+  }
+
+  async function openAttachment(link, requestTimeout = timeoutMs) {
+    const url = uploadUrl(base, link)
+    if (!url) throw new RocketChatError('로켓챗의 원본 첨부파일 주소를 확인하지 못했습니다.')
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(requestTimeout)
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const response = await fetchImpl(url.href, {
+      headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: '*/*' },
+      signal: requestSignal, credentials: 'omit', cache: 'no-store', redirect: 'error'
+    })
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {})
+      const reason = response.status === 401 || response.status === 403
+        ? '첨부파일에 접근할 권한이 없습니다.' : '첨부파일을 내려받지 못했습니다.'
+      throw new RocketChatError(reason, { status: response.status })
+    }
+    return { response, requestSignal }
   }
 
   async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false,
@@ -319,27 +342,19 @@ function createRocketChatClient({
     },
 
     async downloadAttachment(link, limit = MAX_FILE_BYTES) {
-      const url = uploadUrl(base, link)
-      if (!url) throw new RocketChatError('로켓챗의 원본 첨부파일 주소를 확인하지 못했습니다.')
       try {
-        signal?.throwIfAborted()
-        const timeout = AbortSignal.timeout(timeoutMs)
-        const response = await fetchImpl(url.href, {
-          headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: '*/*' },
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-          credentials: 'omit', cache: 'no-store', redirect: 'error'
-        })
-        if (!response.ok) {
-          void response.body?.cancel().catch(() => {})
-          const reason = response.status === 401 || response.status === 403
-            ? '첨부파일에 접근할 권한이 없습니다.' : '첨부파일을 내려받지 못했습니다.'
-          throw new RocketChatError(reason, { status: response.status })
-        }
+        const { response } = await openAttachment(link)
         return await readUpload(response, limit)
       } catch (error) {
         if (error instanceof RocketChatError) throw error
-        throw new RocketChatError(error?.message === 'too-large' ? '첨부파일이 전송 크기 한도를 넘었습니다.' : '첨부파일을 내려받지 못했습니다.')
+        throw new RocketChatError(error?.message === 'too-large' ? '첨부파일이 전송 크기 한도를 넘었습니다.' : '첨부파일을 내려받지 못했습니다.',
+          { code: error?.message === 'too-large' ? 'too-large' : undefined })
       }
+    },
+
+    async saveAttachment(link, destination, canSave) {
+      const { response, requestSignal } = await openAttachment(link, UPLOAD_TIMEOUT_MS)
+      await saveUpload(response, destination, requestSignal, canSave)
     },
 
     // Checks the credentials and tells whose account this is
@@ -357,7 +372,8 @@ function createRocketChatClient({
 
     async markRoomRead(roomId) {
       if (!isRocketChatId(roomId)) throw new RocketChatError('열린 대화를 다시 확인해 주세요.')
-      await request('subscriptions.read', { post: { rid: roomId, readThreads: false }, rejectWrite: () => null })
+      // The ezShell transcript includes thread replies in chronological order.
+      await request('subscriptions.read', { post: { rid: roomId, readThreads: true }, rejectWrite: () => null })
     },
 
     async threadRoot(roomId, id) {

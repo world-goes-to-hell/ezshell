@@ -121,6 +121,25 @@ describe('createLocalShells', () => {
     expect(shells.attach(id)).toBeNull()
   })
 
+  it('keeps the console size at the beginning of the Windows development backlog', async () => {
+    const cwd = realpathSync(tmpdir())
+    const { shells, ptys } = setup({ cwd, platform: 'win32' })
+    try {
+      const { id } = await shells.openDevelopmentTask({ id: 'preset:fixture', name: 'Server', cwd, command: 'run-app', runPreset: true },
+        { cols: 80, rows: 24 })
+      ptys[0].emit('first output\r\n')
+      shells.resize(id, 130, 34)
+      ptys[0].emit('\x1b[8;34;130t')
+      expect(shells.attach(id)).toMatchObject({ backlogSize: { cols: 80, rows: 24 }, backlog: 'first output\r\n\x1b[8;34;130t' })
+      const tail = 'x'.repeat(BACKLOG_CHARS)
+      ptys[0].emit(tail)
+      expect(shells.attach(id)).toMatchObject({ backlogSize: { cols: 130, rows: 34 }, backlog: tail })
+    } finally {
+      ptys[0]?.exit({ exitCode: 0 })
+      shells.closeAll()
+    }
+  })
+
   it('drains active development cleanup and refuses a new launch during shutdown', async () => {
     const cwd = realpathSync(tmpdir())
     const { shells, ptys, spawn } = setup({ stopDevelopmentProcess: async pty => pty.exit({ exitCode: 0 }) })

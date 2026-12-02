@@ -130,6 +130,7 @@ const LocalTerminalTab = lazy(() => import('./components/Terminal/LocalTerminalT
 const DbTab = lazy(() => import('./components/DbClient/DbTab'))
 const BrowserReview = lazy(() => import('./components/Browser/BrowserReview'))
 const PinnedReplyWindow = lazy(() => import('./components/AgentChat/PinnedReplyWindow').then(module => ({ default: module.PinnedReplyWindow })))
+const RocketChatWindow = lazy(() => import('./components/RocketChat/RocketChatWindow').then(module => ({ default: module.RocketChatWindow })))
 
 interface SessionConnectionTarget {
   workGroup?: string
@@ -172,6 +173,9 @@ function getWindowModeParams() {
   if (params.get('pinnedReplyMode') === 'true') {
     return { mode: 'pinnedReply' as const }
   }
+  if (params.get('rocketChatMode') === 'true') {
+    return { mode: 'rocketChat' as const }
+  }
 
   if (params.get('dbMode') === 'true') {
     return { mode: 'db' as const, dbId: params.get('dbId') || '' }
@@ -187,6 +191,13 @@ function App() {
   const windowParams = getWindowModeParams()
 
   // Popped-out windows render their own toast area (copy confirmations, errors)
+  if (windowParams?.mode === 'rocketChat') {
+    return <>
+      <Suspense fallback={null}><RocketChatWindow /></Suspense>
+      <WindowZoom kind="rocketChat" />
+      <ToastContainer />
+    </>
+  }
   if (windowParams?.mode === 'sftp') {
     return (
       <>

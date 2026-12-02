@@ -61,6 +61,10 @@
 .nested-repository-chip[data-kind="behind"]:disabled { opacity: .55; cursor: default; }
 
 .nested-repositories {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 50%; /* Leave room for the execution or change list below. */
   margin: 4px 0 3px;
   padding-block-start: 3px;
   border-top: 1px solid var(--border-color);
@@ -78,8 +82,8 @@
 .nested-repositories button:hover:not(:disabled),
 .nested-repositories button[aria-pressed="true"] { background: var(--bg-modifier-hover, var(--bg-tertiary)); }
 .nested-repositories button:disabled { opacity: .55; cursor: default; }
-.nested-repositories-toggle { width: 100%; padding: 4px 5px; gap: 4px; text-align: left; }
-.nested-repositories-controls { justify-content: space-between; gap: 3px; padding: 3px 3px 5px; flex-wrap: wrap; }
+.nested-repositories-toggle { flex: none; width: 100%; padding: 4px 5px; gap: 4px; text-align: left; }
+.nested-repositories-controls { flex: none; justify-content: space-between; gap: 3px; padding: 3px 3px 5px; flex-wrap: wrap; }
 .nested-repository-remote-controls { border-bottom: 1px solid var(--border); }
 .nested-repository-trust { display: inline-flex; align-items: center; gap: 4px; }
 .nested-repository-trust > input { margin: 0 1px; accent-color: var(--accent); }
@@ -87,7 +91,7 @@
 .nested-repository-filter > button,
 .nested-repository-pull { gap: 3px; padding: 3px 5px; white-space: nowrap; }
 .nested-repositories .nested-repository-pull { color: var(--accent); }
-.nested-repository-list { list-style: none; margin: 0; padding: 0; }
+.nested-repository-list { overflow-y: auto; list-style: none; margin: 0; padding: 0; }
 .nested-repository-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px; }
 .nested-repository-main { display: flex; align-items: center; min-width: 0; gap: 3px; }
 .nested-repository-open { flex: 1; min-width: 0; gap: 4px; text-align: left; padding: 4px 3px; }

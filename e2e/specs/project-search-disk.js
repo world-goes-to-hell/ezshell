@@ -104,6 +104,8 @@ const SET = `(el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.proto
         const trial = fs.mkdtempSync(path.join(os.homedir(), 'ezshell-recent-test-'))
         const prefix = path.basename(trial)
         const files = ['a', 'b', 'c'].map(letter => path.join(trial, `${prefix}-${letter}.txt`))
+        const agentDir = path.join(trial, '.codex')
+        const agentFile = path.join(agentDir, `${prefix}-session.jsonl`)
         const row = file => `[...document.querySelectorAll('.project-search-row.is-disk')].find(row => row.title === ${JSON.stringify(file)})`
         const selected = `document.querySelectorAll('.project-search-row[aria-checked="true"]').length`
         const input = `document.querySelector('.project-search-input > input')`
@@ -145,7 +147,26 @@ const SET = `(el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.proto
           await key('rawKeyDown', 'ArrowDown', 'ArrowDown', 40, 8)
           await key('keyUp', 'ArrowDown', 'ArrowDown', 40)
           check('Ctrl+Space and Shift+Down select a keyboard range', await until(`${selected} === 2`))
+          const filter = "document.querySelector('.project-search-agent-filter')"
+          fs.mkdirSync(agentDir)
+          fs.writeFileSync(agentFile, 'test fixture\n')
+          check('Recent includes an agent file while the filter is off', await until(
+            `!!${row(agentFile)} && ${filter}?.getAttribute('aria-pressed') === 'false'`, 12000))
+          await js(`${filter}.click()`)
+          check('the filter hides the agent file and keeps ordinary files visible', await until(
+            `!!${row(files[0])} && !${row(agentFile)} && ${filter}.getAttribute('aria-pressed') === 'true'`))
+          check('the filter selection is saved', await js(
+            "JSON.parse(localStorage.getItem('ezshell.projectSearch')).state.hideRecentAgentFiles"))
+          const diskTab = "[...document.querySelectorAll('.project-search-mode')].find(tab => tab.textContent.includes('이 PC'))"
+          await js(`${diskTab}.click()`)
+          check('the agent filter is only shown in Recent', await until(`!${filter}`))
+          await js(`${recentTab}.click()`)
+          check('returning to Recent keeps the filter active', await until(`${filter}?.getAttribute('aria-pressed') === 'true' && !!${row(files[0])} && !${row(agentFile)}`))
+          await js(`${filter}.click()`)
+          check('turning off the filter restores the agent file', await until(`!!${row(agentFile)}`))
         } finally {
+          if (fs.existsSync(agentFile)) fs.unlinkSync(agentFile)
+          if (fs.existsSync(agentDir)) fs.rmdirSync(agentDir)
           for (const file of files) if (fs.existsSync(file)) fs.unlinkSync(file)
           fs.rmdirSync(trial)
         }

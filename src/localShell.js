@@ -169,6 +169,29 @@ const size = (value, fallback) => {
   return Number.isFinite(n) ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, n)) : fallback;
 };
 
+function trimDevelopmentBacklog(entry) {
+  let start = entry.backlog.length - BACKLOG_CHARS;
+  if (start <= 0) return;
+  if (entry.backlogSize) {
+    // Keep the console dimensions at the start of the retained output, even when an old resize is dropped.
+    for (const match of entry.backlog.slice(0, start + 16).matchAll(/\x1b\[8;(\d{1,3});(\d{1,3})t/g)) {
+      if (match.index >= start) break;
+      const rows = Number(match[1]);
+      const cols = Number(match[2]);
+      if (rows >= MIN_SIZE && rows <= MAX_SIZE && cols >= MIN_SIZE && cols <= MAX_SIZE) {
+        entry.backlogSize = { cols, rows };
+        start = Math.max(start, match.index + match[0].length);
+      }
+    }
+  }
+  entry.backlog = entry.backlog.slice(start);
+}
+
+function appendDevelopmentBacklog(entry, data) {
+  entry.backlog += data;
+  if (entry.backlog.length > BACKLOG_CHARS * 2) trimDevelopmentBacklog(entry);
+}
+
 function requireLocalDirectory(folder) {
   if (typeof folder !== 'string' || folder.includes('\0') || !path.isAbsolute(folder)) {
     throw new Error('작업 폴더의 절대 경로가 필요합니다.');
@@ -1675,10 +1698,14 @@ function createLocalShells({
       send('local-shell-exit', { id, exitCode });
     }
 
+    function showOutput(data) {
+      appendDevelopmentBacklog(entry, data);
+      send('local-shell-data', { id, data });
+    }
+
     function forward(data, phase) {
       if (!data || shells.get(id) !== entry) return;
-      entry.backlog = (entry.backlog + data).slice(-BACKLOG_CHARS);
-      send('local-shell-data', { id, data });
+      showOutput(data);
       task.onEvent?.({ type: 'data', shellId: id, data, phase });
     }
 
@@ -1725,6 +1752,10 @@ function createLocalShells({
       const decoder = createLogDecoder(currentTask.logEncoding);
       const pty = kept?.pty ?? openDevelopmentPty(currentTask, phase, taskEnv);
       entry.pty = pty;
+      if (!kept && entry.backlogSize && entry.backlog) {
+        // Build and server consoles can start at different sizes. Match the new console before its redraw.
+        showOutput('\x1b[8;' + entry.rows + ';' + entry.cols + 't');
+      }
       entry.developmentRuntime = currentTask;
       entry.developmentPhase = phase;
       let fragment = '';
@@ -1813,6 +1844,7 @@ function createLocalShells({
       developmentTask: task, development: { taskId: task.id, name: task.name, label, ...(task.runPreset && { runPreset: true }) },
       backlog: '', exited: true, exitCode: null
     };
+    if (platform === 'win32') entry.backlogSize = { cols: entry.cols, rows: entry.rows };
     shells.set(id, entry);
     try { launchDevelopment(id, entry) }
     catch (error) { close(id); throw error }
@@ -1880,7 +1912,7 @@ function createLocalShells({
         // ConPTY starts the new console with ED 2 and CUP home. Move the old viewport into
         // scrollback first so its logs and this divider survive the new console's redraw.
         const data = `\x1b[?1049l\x1b[?6l\x1b[r\x1b[0m\x1b[${entry.rows};1H\r\n── 개발 서버 재기동 ──${'\r\n'.repeat(entry.rows)}`;
-        entry.backlog = (entry.backlog + data).slice(-BACKLOG_CHARS);
+        appendDevelopmentBacklog(entry, data);
         send('local-shell-data', { id, data });
         launchDevelopment(id, entry);
       }
@@ -1896,8 +1928,10 @@ function createLocalShells({
   function attach(id) {
     const entry = shells.get(id);
     if (!entry) return null;
+    if (entry.development) trimDevelopmentBacklog(entry);
     // The modes after the output: a switch sent before the kept output began still holds (bracketed paste)
     return { backlog: entry.backlog.slice(-BACKLOG_CHARS) + modeSequences(entry), exited: entry.exited, exitCode: entry.exitCode,
+      ...(entry.backlogSize && { backlogSize: entry.backlogSize }),
       ...(entry.inboxDraftBlocked && { inboxDraftBlocked: true }), ...(entry.development && { development: entry.development }) };
   }
 
@@ -1936,7 +1970,7 @@ function createLocalShells({
     try {
       const columns = size(cols, 80);
       const lines = size(rows, 24);
-      if (!entry.exited) entry.pty?.resize(columns, lines);
+      if (!entry.exited && (!entry.backlogSize || columns !== entry.cols || lines !== entry.rows)) entry.pty?.resize(columns, lines);
       entry.cols = columns;
       entry.rows = lines;
       entry.inbox?.resize(columns, lines);

@@ -497,11 +497,12 @@ app.whenReady().then(() => {
 });
 
 // Detached windows (SFTP, terminal, MCP activity, server file, DB): src/ipc/detachedWindows.js
-const { sftpWindows, createRemoteFileWindow, createDbWindow, createPinnedReplyWindow, closeMcpActivityWindow, getMcpActivityWindow } = require('./src/ipc/detachedWindows.js').registerDetachedWindows({
+const { sftpWindows, createRemoteFileWindow, createDbWindow, createPinnedReplyWindow, closeMcpActivityWindow, getMcpActivityWindow, rocketChatWindow } = require('./src/ipc/detachedWindows.js').registerDetachedWindows({
   __dirname, ipcMain, app, BrowserWindow, WINDOW_ICON, DEV_RENDERER_URL, terminalWindows, glassWindows,
   glassWindowOptions, registerGlassWindow,
   get mainWindow() { return mainWindow; },
-  get isAppLocked() { return isAppLocked; }
+  get isAppLocked() { return isAppLocked; },
+  onRocketChatWindowClosed: sender => rocketChat.closeSender(sender)
 });
 
 // ==================== 서버 파일 편집 / 미리보기 창 ====================
@@ -600,6 +601,7 @@ const remoteFileIpc = registerRemoteFileIpc({
     isLocked: () => isAppLocked,
     client: diskIndexClient,
     setup: createDiskIndexSetup({ exePath }),
+    isRecentAgentEdit: agentFileOwners.isRecentAgentEdit,
     reveal: (file) => shell.showItemInFolder(file),
     classify: (target) => require('./src/diskIndex/openTarget.js').classifyLocalPath(target),
     // The same file window as Windows Explorer's "ezShell로 열기" (openExplorerFiles)
@@ -1447,15 +1449,29 @@ const sealer = {
   unseal: sealed => safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(Buffer.from(sealed, 'base64')) : null
 };
 const rocketChat = require('./src/ipc/rocketChat.js').registerRocketChatIpc({
-  ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow,
+  ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow, chatWindow: rocketChatWindow,
   isLocked: () => isAppLocked, sealer, fetchImpl: (...args) => electron.net.fetch(...args),
+  chooseAttachmentSavePath: async (name, sender) => {
+    const result = await dialog.showSaveDialog(BrowserWindow.fromWebContents(sender), {
+      title: '로켓챗 첨부파일 저장', defaultPath: path.join(app.getPath('downloads'), name),
+      properties: ['showOverwriteConfirmation']
+    });
+    return result.canceled ? null : result.filePath;
+  },
   canSendToAgent: agentMessages.canReceiveUserMessage,
+  listAgentRecipients: () => agentMessages.snapshot().agents.filter(agent => agent.active && agentMessages.canReceiveUserMessage(agent.id)),
   sendToAgent: async ({ to, text, folder, files }, allowed) => {
     await agentMessages.sendAsUserWithAttachments({ to, text, files }, allowed);
     if (typeof folder === 'string') captureTargets.remember(folder, to);
   },
-  notify: (channel, payload) => {
-    if (!isAppLocked && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  notify: (channel, payload, owner) => {
+    if (isAppLocked) return;
+    if (owner) {
+      if (!owner.isDestroyed()) owner.send(channel, payload);
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    if (channel === 'rocketchat-unread') rocketChatWindow.notify(channel, payload);
   }
 });
 app.on('will-quit', () => rocketChat.clear());
@@ -1475,15 +1491,16 @@ ipcMain.handle('agent-message-send-copied-text', (event, to, text, folder) => {
 // grouped by project (src/agentProjects.js), sharing favorites, the last place and the terminal layout
 // The folders last listed: a star is taken only for one of them, as the capture picker does
 let shownSendFolders = new Set();
+const sendTargetsAllowed = event => copiedTextAllowed(event) || rocketChat.canOpenAgentPicker(event);
 ipcMain.handle('agent-send-targets', async event => {
-  if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
+  if (!sendTargetsAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
   try {
     const agents = agentMessages.snapshot().agents
       .filter(agent => agent.active && typeof agent.cwd === 'string' && agent.cwd)
       .map(({ id, shellId, kind, cwd, role, status }) => ({ id, shellId, kind, cwd, role, status }));
     const { captureProjects, cleanPaneMap, pickerProjects } = require('./src/quickCapture.js');
     const [grouped, tabs] = await Promise.all([captureProjects(agents, localGit.repoFolders), localPaneMap()]);
-    if (!copiedTextAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
+    if (!sendTargetsAllowed(event)) return { success: false, error: '메인 창에서 잠금을 해제해 주세요.' };
     const { projects, recent } = captureTargets.annotate(grouped);
     shownSendFolders = new Set(projects.map(project => project.folder));
     return {
@@ -1498,12 +1515,12 @@ ipcMain.handle('agent-send-targets', async event => {
   }
 });
 ipcMain.handle('agent-send-target-favorite', (event, folder, on) => {
-  if (!copiedTextAllowed(event) || typeof folder !== 'string' || typeof on !== 'boolean' || !shownSendFolders.has(folder)) return { success: false };
+  if (!sendTargetsAllowed(event) || typeof folder !== 'string' || typeof on !== 'boolean' || !shownSendFolders.has(folder)) return { success: false };
   captureTargets.favorite(folder, on);
   return { success: true };
 });
 ipcMain.handle('agent-send-target-view', (event, view) => {
-  if (!copiedTextAllowed(event) || (view !== 'list' && view !== 'layout')) return { success: false };
+  if (!sendTargetsAllowed(event) || (view !== 'list' && view !== 'layout')) return { success: false };
   captureTargets.setView(view);
   return { success: true };
 });

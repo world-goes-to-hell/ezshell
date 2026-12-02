@@ -269,7 +269,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // "이 PC 전체" file name search (src/diskIndex): main window only
   diskIndexStatus: () => ipcRenderer.invoke('disk-index-status'),
   diskIndexSearch: (query, folders) => ipcRenderer.invoke('disk-index-search', { query, folders: folders === true }),
-  diskIndexRecent: (query) => ipcRenderer.invoke('disk-index-recent', { query }),
+  diskIndexRecent: (query, hideAgentFiles = false) => ipcRenderer.invoke('disk-index-recent', { query, hideAgentFiles }),
   diskIndexPaths: (paths, mode) => ipcRenderer.invoke('disk-index-paths', { paths, mode }),
   diskIndexEnable: () => ipcRenderer.invoke('disk-index-enable'),
   diskIndexDisable: () => ipcRenderer.invoke('disk-index-disable'),
@@ -347,8 +347,20 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatSettingsSave: (settings) => ipcRenderer.invoke('rocketchat-settings-save', settings),
   rocketChatSettingsClear: () => ipcRenderer.invoke('rocketchat-settings-clear'),
   rocketChatRooms: () => ipcRenderer.invoke('rocketchat-rooms'),
+  rocketChatWindowOpen: (roomId, existingOnly = false) => ipcRenderer.invoke('rocketchat-window-open', { roomId, existingOnly }),
+  rocketChatWindowState: () => ipcRenderer.invoke('rocketchat-window-state'),
+  rocketChatWindowSelect: roomId => ipcRenderer.invoke('rocketchat-window-select', roomId),
+  rocketChatWindowRemove: roomId => ipcRenderer.invoke('rocketchat-window-remove', roomId),
+  rocketChatAgentRecipients: () => ipcRenderer.invoke('rocketchat-agent-recipients'),
+  onRocketChatWindowTabs: callback => {
+    const listener = (_event, tabs) => callback(tabs);
+    ipcRenderer.on('rocketchat-window-tabs', listener);
+    return () => ipcRenderer.removeListener('rocketchat-window-tabs', listener);
+  },
   rocketChatHistory: (input) => ipcRenderer.invoke('rocketchat-history', input),
   rocketChatHistoryClose: (viewId) => ipcRenderer.invoke('rocketchat-history-close', viewId),
+  rocketChatAttachmentPreview: (input) => ipcRenderer.invoke('rocketchat-attachment-preview', input),
+  rocketChatAttachmentDownload: (input) => ipcRenderer.invoke('rocketchat-attachment-download', input),
   rocketChatRoomDraft: (input) => ipcRenderer.invoke('rocketchat-room-draft', input),
   rocketChatSearch: (input) => ipcRenderer.invoke('rocketchat-search', input),
   rocketChatSearchContext: (input) => ipcRenderer.invoke('rocketchat-search-context', input),

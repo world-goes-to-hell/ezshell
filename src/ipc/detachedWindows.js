@@ -57,6 +57,80 @@ function registerDetachedWindows(ctx) {
     }
   };
 
+  let chatWindow = null;
+  let chatTabs = [];
+  let activeChat = null;
+  const chatState = () => ({ roomIds: chatTabs, activeId: activeChat });
+  const notifyChatWindow = (channel, data) => {
+    if (chatWindow && !chatWindow.isDestroyed()) chatWindow.webContents.send(channel, data);
+  };
+
+  const rocketChatWindow = {
+    owns: event => Boolean(chatWindow && !chatWindow.isDestroyed() && event.sender === chatWindow.webContents),
+    hasRoom: roomId => chatTabs.includes(roomId),
+    state: chatState,
+    notify: notifyChatWindow,
+    close() { if (chatWindow && !chatWindow.isDestroyed()) chatWindow.close(); },
+    open(roomId, existingOnly) {
+      if (!chatWindow || chatWindow.isDestroyed()) {
+        if (existingOnly) return false;
+        const minimum = { width: 460, height: 360 };
+        const place = detachedWindowPlace.open('rocketChat', { width: 920, height: 740 }, minimum);
+        const glassOptions = glassWindowOptions();
+        const win = new BrowserWindow({
+          icon: WINDOW_ICON, title: '로켓챗 · ezShell', ...detachedWindowPlace.options(place),
+          minWidth: minimum.width, minHeight: minimum.height, show: false, frame: false, backgroundColor: '#1e1e2e',
+          ...glassOptions,
+          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: path.join(__dirname, '../preload/index.js') }
+        });
+        registerGlassWindow(win, glassOptions);
+        chatWindow = win;
+        const owner = ctx.mainWindow;
+        const contents = win.webContents;
+        const closeWithMain = () => { if (!win.isDestroyed()) win.close(); };
+        owner?.once('closed', closeWithMain);
+        win.once('closed', () => {
+          owner?.removeListener('closed', closeWithMain);
+          chatWindow = null;
+          chatTabs = [];
+          activeChat = null;
+          ctx.onRocketChatWindowClosed?.(contents);
+        });
+        contents.once('render-process-gone', closeWithMain);
+        const query = { rocketChatMode: 'true' };
+        const devUrl = process.env.ELECTRON_RENDERER_URL || ((process.env.NODE_ENV === 'development' || process.argv.includes('--dev')) ? DEV_RENDERER_URL : null);
+        win.once('ready-to-show', () => {
+          detachedWindowPlace.track(win, 'rocketChat', place, glassWindows.get(win) || null);
+          win.show();
+        });
+        const load = devUrl ? win.loadURL(`${devUrl}?${new URLSearchParams(query)}`)
+          : win.loadFile(path.join(__dirname, '../renderer/index.html'), { query });
+        void load.catch(closeWithMain);
+      } else {
+        if (chatWindow.isMinimized()) chatWindow.restore();
+        if (chatWindow.isVisible()) chatWindow.focus();
+      }
+      if (!chatTabs.includes(roomId)) chatTabs = [...chatTabs, roomId];
+      activeChat = roomId;
+      notifyChatWindow('rocketchat-window-tabs', chatState());
+      return true;
+    },
+    select(roomId) {
+      if (!chatTabs.includes(roomId)) return false;
+      activeChat = roomId;
+      notifyChatWindow('rocketchat-window-tabs', chatState());
+      return true;
+    },
+    remove(roomId) {
+      const index = chatTabs.indexOf(roomId);
+      if (index < 0) return false;
+      chatTabs = chatTabs.filter(id => id !== roomId);
+      if (activeChat === roomId) activeChat = chatTabs[Math.min(index, chatTabs.length - 1)] ?? null;
+      notifyChatWindow('rocketchat-window-tabs', chatState());
+      return true;
+    }
+  };
+
   function createSftpWindow(sessionId, localPath, remotePath, title) {
     const place = detachedWindowPlace.open('sftp', { width: 900, height: 600 }, { width: 600, height: 400 });
     // Acrylic behind this window too when glass is chosen (see glassWindowOptions)
@@ -403,7 +477,7 @@ function registerDetachedWindows(ctx) {
     return { success: true };
   });
 
-  return { sftpWindows, createRemoteFileWindow, createDbWindow, createPinnedReplyWindow, closeMcpActivityWindow, getMcpActivityWindow };
+  return { sftpWindows, createRemoteFileWindow, createDbWindow, createPinnedReplyWindow, closeMcpActivityWindow, getMcpActivityWindow, rocketChatWindow };
 }
 
 module.exports = { registerDetachedWindows };

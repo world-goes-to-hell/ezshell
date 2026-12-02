@@ -51,4 +51,15 @@ describe('project search store', () => {
     state().show('content', '[selected text]')
     expect(state().open).toMatchObject({ regex: false, query: '[selected text]' })
   })
+
+  it('defaults to showing agent files and restores the saved Recent filter', async () => {
+    expect(search.getState().hideRecentAgentFiles).toBe(false)
+    search.getState().setHideRecentAgentFiles(true)
+    const enabled = stored.get(savedState)!
+    search.getState().setHideRecentAgentFiles(false)
+    expect(JSON.parse(stored.get(savedState)!).state).not.toHaveProperty('hideRecentAgentFiles')
+    stored.set(savedState, enabled)
+    await search.persist.rehydrate()
+    expect(search.getState().hideRecentAgentFiles).toBe(true)
+  })
 })

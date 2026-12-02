@@ -1093,6 +1093,20 @@ export interface RocketChatRoom {
   presence?: 'offline' | 'online' | 'away' | 'busy'
 }
 
+export interface RocketChatAttachment {
+  title: string
+  kind: 'file' | 'image'
+  id?: string
+  size?: number
+}
+
+export interface RocketChatAttachmentRequest {
+  roomId: string
+  viewId: string
+  messageId: string
+  attachmentId: string
+}
+
 export interface RocketChatMessage {
   id: string
   ts: string
@@ -1102,7 +1116,7 @@ export interface RocketChatMessage {
   text: string
   system: string | null
   threadId: string | null
-  attachments: { title: string; kind: 'file' | 'image' }[]
+  attachments: RocketChatAttachment[]
   reactions: { emoji: string; count: number; mine: boolean }[]
 }
 
@@ -1111,6 +1125,10 @@ export type RocketChatRoomSync = { viewId: string } & (
 )
 
 export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
+export interface RocketChatWindowTabs {
+  roomIds: string[]
+  activeId: string | null
+}
 export interface RocketChatAgentDraft {
   id: string
   text: string
@@ -1715,7 +1733,7 @@ declare global {
       workspaceContentSearch?: (root: WorkspaceSearchScope, query: string, caseSensitive?: boolean, regex?: boolean) => Promise<({ success: true } & WorkspaceContentSearchResult) | { success: false; error: string }>
       diskIndexStatus?: () => Promise<{ success: true } & DiskIndexStatus | { success: false; error: string; state?: string }>
       diskIndexSearch?: (query: string, folders?: boolean) => Promise<({ success: true } & DiskIndexSearchResult) | { success: false; error: string; state?: string }>
-      diskIndexRecent?: (query: string) => Promise<{ success: true; results: DiskIndexRecentHit[] } | { success: false; error: string; state?: string }>
+      diskIndexRecent?: (query: string, hideAgentFiles?: boolean) => Promise<{ success: true; results: DiskIndexRecentHit[] } | { success: false; error: string; state?: string }>
       diskIndexPaths?: (paths: string[], mode: DiskIndexMode) => Promise<{ success: true; paths: string[] } | { success: false; error: string }>
       diskIndexEnable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
       diskIndexDisable?: () => Promise<{ success: true } | { success: false; error: string; cancelled?: boolean }>
@@ -1754,7 +1772,8 @@ declare global {
       agentHistoryOpenFolder?: (shellId: string, key: string) => Promise<{ success: true } | { success: false; error: string }>
       onAgentHistoryRolesChanged?: (callback: () => void) => () => void
       localWorktreeCreate: (options: { folder: string; branch: string; base: string }) => Promise<({ success: true } & LocalWorktree) | { success: false; error: string }>
-      localShellAttach?: (id: string) => Promise<{ backlog: string; exited: boolean; exitCode: number | null; inboxDraftBlocked?: boolean; development?: LocalDevelopmentRun } | null>
+      localShellAttach?: (id: string) => Promise<{ backlog: string; exited: boolean; exitCode: number | null;
+        backlogSize?: { cols: number; rows: number }; inboxDraftBlocked?: boolean; development?: LocalDevelopmentRun } | null>
       onLocalShellInboxDraft?: (callback: (notice: { id: string; blocked: boolean }) => void) => () => void
       /** Shells main still runs, for a reloaded window to take back as tabs */
       localShellList?: () => Promise<Array<{ id: string; name: string; exited: boolean; cwd: string | null; agent: AgentChatProvider | null; development?: LocalDevelopmentRun }>>
@@ -1778,10 +1797,18 @@ declare global {
       rocketChatSettingsSave: (settings: RocketChatSettingsInput) => Promise<RocketChatResult<{ username: string }>>
       rocketChatSettingsClear: () => Promise<RocketChatResult>
       rocketChatRooms: () => Promise<RocketChatResult<{ rooms: RocketChatRoom[] }>>
+      rocketChatWindowOpen: (roomId: string, existingOnly?: boolean) => Promise<RocketChatResult<{ opened: boolean }>>
+      rocketChatWindowState: () => Promise<RocketChatResult<RocketChatWindowTabs>>
+      rocketChatWindowSelect: (roomId: string) => Promise<RocketChatResult>
+      rocketChatWindowRemove: (roomId: string) => Promise<RocketChatResult>
+      onRocketChatWindowTabs: (callback: (tabs: RocketChatWindowTabs) => void) => () => void
+      rocketChatAgentRecipients: () => Promise<RocketChatResult<{ agents: AgentMessageSession[] }>>
       rocketChatHistory: (input: { roomId: string; viewId: string; start?: boolean }) => Promise<RocketChatResult<{
         messages: RocketChatMessage[]; done: boolean; roomDraft?: { id: string; text: string; reply: RocketChatMessage | null; missingReplyId?: string }
       }>>
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
+      rocketChatAttachmentPreview: (input: RocketChatAttachmentRequest) => Promise<RocketChatResult<{ type: string; data: ArrayBuffer }>>
+      rocketChatAttachmentDownload: (input: RocketChatAttachmentRequest) => Promise<RocketChatResult<{ cancelled?: boolean }>>
       rocketChatRoomDraft: (input: { roomId: string; viewId: string; draft: { id: string; text: string; replyToId: string | null } | null }) => Promise<RocketChatResult>
       rocketChatSearch: (input: { roomId: string; viewId: string; query: string; offset: number }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; nextOffset: number | null }>>
       rocketChatSearchContext: (input: { roomId: string; viewId: string; messageId: string }) => Promise<RocketChatResult<{ messages: RocketChatMessage[] }>>

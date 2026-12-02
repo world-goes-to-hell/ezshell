@@ -15,6 +15,8 @@ interface ProjectSearchState {
   /** The searches whose result was opened, newest first (stored) */
   history: Record<ProjectSearchMode, string[]>
   regexHistory: Record<ProjectSearchMode, string[]>
+  hideRecentAgentFiles: boolean
+  setHideRecentAgentFiles: (hide: boolean) => void
   show: (mode: ProjectSearchOpenMode, query?: string) => void
   close: () => void
   keep: (query: string, regex?: boolean) => void
@@ -35,6 +37,8 @@ export const useProjectSearchStore = create<ProjectSearchState>()(
       lastRegex: false,
       history: { file: [], content: [] },
       regexHistory: { file: [], content: [] },
+      hideRecentAgentFiles: false,
+      setHideRecentAgentFiles: hideRecentAgentFiles => set({ hideRecentAgentFiles }),
       show: (mode, query = '') => set(state => ({ open: { mode, query: query || state.lastQuery, regex: !query && state.lastRegex, at: Date.now() } })),
       close: () => set({ open: null }),
       keep: (query, regex = false) => set({ lastQuery: query, lastRegex: regex }),
@@ -49,11 +53,15 @@ export const useProjectSearchStore = create<ProjectSearchState>()(
     }),
     {
       name: 'ezshell.projectSearch',
-      partialize: ({ history, regexHistory }) => ({ history, ...(regexHistory.file.length || regexHistory.content.length ? { regexHistory } : {}) }),
-      // A stored value from an older or edited file: only lists of single-line text are taken
+      partialize: ({ history, regexHistory, hideRecentAgentFiles }) => ({
+        history,
+        ...(hideRecentAgentFiles ? { hideRecentAgentFiles } : {}),
+        ...(regexHistory.file.length || regexHistory.content.length ? { regexHistory } : {})
+      }),
       merge: (stored, current) => {
-        const lists = stored as Partial<Record<'history' | 'regexHistory', Partial<Record<ProjectSearchMode, unknown>>>> | undefined
-        return { ...current, history: validHistory(lists?.history), regexHistory: validHistory(lists?.regexHistory) }
+        const saved = stored as Partial<Pick<ProjectSearchState, 'history' | 'regexHistory' | 'hideRecentAgentFiles'>> | undefined
+        return { ...current, history: validHistory(saved?.history), regexHistory: validHistory(saved?.regexHistory),
+          hideRecentAgentFiles: saved?.hideRecentAgentFiles === true }
       }
     }
   )

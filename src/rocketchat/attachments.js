@@ -1,5 +1,11 @@
 'use strict'
 
+const fs = require('node:fs/promises')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { Readable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+
 const MAX_FILES = 10
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024
@@ -50,4 +56,40 @@ async function readUpload(response, limit) {
   }
 }
 
-module.exports = { uploadUrl, readUpload, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES }
+function imagePreviewType(bytes) {
+  if (bytes.length < 12) return null
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png'
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg'
+  if (/^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6))) return 'image/gif'
+  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  if (/^ftypavi[fs]$/.test(bytes.toString('ascii', 4, 12))) return 'image/avif'
+  return null
+}
+
+function downloadFileName(url) {
+  const name = decodeURIComponent(url.pathname.split('/').at(-1))
+    .replace(/[<>:"/\\|?*\p{Cc}\p{Cf}]/gu, '_').trim().replace(/[. ]+$/, '')
+  if (!name) return 'attachment'
+  return /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(name) ? '_' + name : name
+}
+
+async function saveUpload(response, destination, signal, canSave) {
+  const temporary = path.join(path.dirname(destination), '.ezshell-' + randomUUID() + '.part')
+  let file
+  try {
+    signal.throwIfAborted()
+    file = await fs.open(temporary, 'wx', 0o600)
+    await pipeline(Readable.fromWeb(response.body), file.createWriteStream(), { signal })
+    signal.throwIfAborted()
+    if (!canSave()) throw new Error('attachment-changed')
+    await fs.rename(temporary, destination)
+  } finally {
+    if (file) {
+      await file.close().catch(() => {})
+      await fs.unlink(temporary).catch(() => {})
+    }
+    if (response.body && !response.body.locked) await response.body.cancel().catch(() => {})
+  }
+}
+
+module.exports = { uploadUrl, readUpload, saveUpload, imagePreviewType, downloadFileName, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES }

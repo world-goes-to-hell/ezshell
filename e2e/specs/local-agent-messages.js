@@ -379,7 +379,7 @@ async function run() {
     await js(`${foldWorktree}.click()`)
     check('folded worktree shows activity on its own border', await until(runningTrace(worktree)))
     await js(`${project}.click()`)
-    check('folded project shows activity on its header', await until(runningTrace(project)))
+    check('folded project shows activity on its header', await until(runningTrace(q('.local-project-head'))))
     await js(`${localList}.click()`)
     check('collapsed local work list shows activity on its toggle', await until(runningTrace(localList)))
     await driver.move(430, 235)
@@ -1152,8 +1152,13 @@ async function run() {
     }
     const beforeCopy = await js(`window.electronAPI.agentMessagesSnapshot().then(state => state.messages.length)`)
     const canceledText = await openCopiedDraft()
-    check('the copy toast opens the exact copied text and waits for a recipient', Boolean(canceledText?.includes('\n')) &&
-      await until(`${draft}?.value === ${JSON.stringify(canceledText.replace(/\r\n?/g, '\n'))} && ${sendButton}.disabled`))
+    check('the copy toast opens the exact copied text and starts with no chosen recipient', Boolean(canceledText?.includes('\n')) &&
+      await until(`${draft}?.value === ${JSON.stringify(canceledText.replace(/\r\n?/g, '\n'))} && !${copiedDialog}?.querySelector('.agent-target-agent[aria-pressed="true"]')`))
+    await js(`${sendButton}.click()`)
+    check('sending copied text without a recipient shows how to choose one and leaves the draft open', await until(`
+      ${copiedDialog}?.querySelector('[role="alert"]')?.textContent.includes('받을 에이전트를 선택해 주세요') &&
+      document.activeElement?.classList.contains('agent-target-agent') && !${sendButton}.disabled
+    `) && await js(`window.electronAPI.agentMessagesSnapshot().then(state => state.messages.length === ${beforeCopy})`))
     await js(`${copiedDialog}.querySelector('.modal-actions button[type=button]').click()`)
     check('canceling the copied text draft leaves the inboxes alone', await until(`!${copiedDialog}`) &&
       await js(`window.electronAPI.agentMessagesSnapshot().then(state => state.messages.length === ${beforeCopy})`))

@@ -148,9 +148,9 @@ async function readInbox(id) {
     check('folding the left sidebar keeps both previews and the Rocket.Chat tab stays on the right', await until(
       '!' + q('.rail-summary .rocketchat-count') + ' && document.querySelectorAll(".rail-group[data-peek-target]").length === 2 && !!' + q(room)))
     await press(room)
-    check('the picker shows the most recent page, hides system messages and renders attachments as text', await until(
+    check('the picker shows the most recent page, hides system messages and offers attachment downloads', await until(
       'document.querySelectorAll(".rocketchat-message").length === 49 && ' +
-      q(picker) + '.textContent.includes("[첨부: 상태표]") && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
+      q(picker + ' [aria-label="상태표 다운로드"]') + ' && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
     const older = button(picker, '이전 글 불러오기')
     check('opening a room fetches one history page and acknowledges the visible latest messages', await until(
@@ -171,6 +171,14 @@ async function readInbox(id) {
         mine.querySelector('time').getBoundingClientRect().right <= right.left
     })()`))
     await driver.shot('rocketchat-reading')
+    await press('[aria-label="받은 화면.png 이미지 보기"]')
+    check('another participant’s image opens in the chat on request', await until(
+      q('.rocketchat-image-preview img[alt="받은 화면.png"]') + '?.naturalWidth === 1 && !!' +
+      q('.rocketchat-image-preview [aria-label="받은 화면.png 다운로드"]')))
+    await driver.shot('rocketchat-received-image')
+    await press('.rocketchat-image-preview [aria-label="이미지 보기 닫기"]')
+    check('closing the attachment returns to the same conversation', await until(
+      '!' + q('.rocketchat-image-preview') + ' && ' + countIs(49)))
     const chatInput = '.rocketchat-composer textarea'
     const chatSend = '.rocketchat-composer button[type=submit]'
     const inputSize = q(chatInput) + '.clientHeight'
@@ -274,7 +282,13 @@ async function readInbox(id) {
       q(draft + ' textarea') + '?.value.includes("password: ***") && ' +
       q(draft + ' textarea') + '.value.includes("먼저 원인을 분석") && ' +
       q(draft + ' textarea') + '.value.includes("[첨부: 상태표]") && !' +
-      q(draft + ' textarea') + '.value.includes("fixture-private") && ' + q(draft + ' button[type=submit]') + '.disabled'))
+      q(draft + ' textarea') + '.value.includes("fixture-private")'))
+    const sendDraft = q(draft + ' button[type=submit]')
+    const recipientAlert = q(draft + ' [role=alert]')
+    await js(sendDraft + '.click()')
+    check('trying to send without any agents explains how to proceed and leaves the draft open', await until(
+      recipientAlert + '?.textContent.includes("에이전트를 연 뒤 다시 시도해 주세요") && ' + q(draft + ' textarea') + '.value.includes("먼저 원인을 분석")') &&
+      server.calls.downloads.length === 0)
     await js(button(draft, '취소') + '.click()')
     await until('!' + q(draft))
     check('previewing and cancelling the draft never downloads its files', server.calls.downloads.length === 0)
@@ -303,6 +317,12 @@ async function readInbox(id) {
     await setArea(draft + ' textarea', edited)
     const agent = q(draft + ' .agent-target-agent[data-agent-id="' + id + '"]')
     if (!await until('!!' + agent, 10000)) throw new Error('the draft did not list the local agent')
+    await js(sendDraft + '.click()')
+    check('pressing send before choosing an agent identifies the missing selection and focuses the agent', await until(
+      recipientAlert + '?.textContent.includes("받을 에이전트를 선택해 주세요") && document.activeElement === ' + agent +
+      ' && ' + agent + '.getAttribute("aria-pressed") === "false" && ' + q(draft + ' textarea') + '.value === ' + JSON.stringify(edited)) &&
+      server.calls.downloads.length === 0)
+    await driver.shot('rocketchat-agent-required')
     const layoutView = button(draft + ' .agent-target-view', '레이아웃')
     const listView = button(draft + ' .agent-target-view', '목록')
     await js(layoutView + '.click()')
@@ -318,7 +338,7 @@ async function readInbox(id) {
     await js(listView + '.click()')
     check('switching views keeps the recipient and draft selected without sending', await until(
       agent + '?.getAttribute("aria-pressed") === "true" && !' + q(draft + ' .agent-target-panes') + ' && !' +
-      q(draft + ' button[type=submit]') + '.disabled') && (await js(q(draft + ' textarea') + '.value')) === edited)
+      q(draft + ' button[type=submit]') + '.disabled && !' + recipientAlert) && (await js(q(draft + ' textarea') + '.value')) === edited)
     await js(layoutView + '.click()')
     check('original files are selected by default and can be excluded individually', await until(
       fileBoxes + '.length === 2 && ' + fileBoxes + '.every(input => input.checked)'))
@@ -334,8 +354,13 @@ async function readInbox(id) {
       fileReceived?.name === '상태표.bin' && fileReceived.size === server.attachment.length &&
       fs.readFileSync(fileReceived.path).equals(server.attachment))
 
+    const discussionDot = q('.rocketchat-rooms [aria-label="토론"] .rocketchat-room-alert')
+    server.updateSubscription('discussion1', { alert: true, tunread: ['discussionMsg0'], unread: 0, userMentions: 0 })
+    check('a discussion with only an unread thread shows the new-message dot', await until('!!' + discussionDot))
     await press('.rocketchat-rooms [aria-label="토론"] .rocketchat-room')
     await until(countIs(50))
+    check('reading the latest discussion messages clears the thread-only dot on the server', await until('!' + discussionDot) &&
+      server.calls.reads.includes('discussion1'))
     const firstDiscussionRead = server.calls.history
     for (let batchEnd = 100; batchEnd <= 550; batchEnd += 50) {
       await js(transcript + '.scrollTop = 0')
@@ -523,10 +548,10 @@ async function readInbox(id) {
       q('.rocketchat-draft-files') + '?.textContent.includes("첨부 메모.txt") && !' +
       q('.rocketchat-draft-files') + '?.textContent.includes("붙여넣은 이미지.png") && ' +
       q(chatInput) + '?.value === "" && ' + lastRow + '?.hasAttribute("data-mine") && ' +
-      lastRow + '.textContent.includes("[첨부: 붙여넣은 이미지.png]")'))
+      '!!' + lastRow + '.querySelector(\'[aria-label="붙여넣은 이미지.png 이미지 보기"]\')'))
     await press(chatSend)
     check('the remaining file sends without text, and the two originals arrive once in the reply thread', await until(
-      '!' + q('.rocketchat-draft-files') + ' && ' + q('.rocketchat-messages') + '?.textContent.includes("[첨부: 첨부 메모.txt]")') &&
+      '!' + q('.rocketchat-draft-files') + ' && !!' + q('.rocketchat-messages [aria-label="첨부 메모.txt 다운로드"]')) &&
       server.uploads.size === 2 &&
       [...server.uploads.values()].some(file => file.name === '붙여넣은 이미지.png' && file.type === 'image/png' && file.data.equals(imageBytes)) &&
       [...server.uploads.values()].some(file => file.name === '첨부 메모.txt' && file.data.equals(noteBytes)) &&
@@ -538,18 +563,40 @@ async function readInbox(id) {
     await until(atBottom)
     const regularSyncCalls = server.calls.sync
     const connectedStreams = server.calls.socketReady
+    const typingStatus = q('.rocketchat-typing[role=status]')
+    const composer = q('.rocketchat-composer')
+    const typingLayout = `JSON.stringify([${transcript}, ${typingStatus}, ${composer}, ${lastRow}].map(element => {
+      const bounds = element?.getBoundingClientRect()
+      return bounds && [bounds.top, bounds.bottom]
+    }))`
+    const idleTypingLayout = JSON.stringify(await js(typingLayout))
+    check('a blank typing status line is reserved before anyone starts typing', await js(
+      typingStatus + '?.textContent === "" && ' + typingStatus + '.offsetHeight > 0'))
     server.setPresence('hana', 1)
     server.setTyping('hana', true)
     check('presence and typing are delivered through WebSocket', await until(
       q('.rocketchat-room-presence') + '?.textContent === "온라인" && ' +
-      q('.rocketchat-composer-status') + '?.textContent.includes("hana님이 입력 중")', 2500))
+      typingStatus + '?.textContent.includes("hana님이 입력 중")', 2500))
+    check('showing the typing status above the composer keeps the transcript, latest message and composer in place', await until(`(() => {
+      const status = ${typingStatus}
+      if (!status) return false
+      const bar = status.getBoundingClientRect()
+      const history = ${transcript}.getBoundingClientRect()
+      const input = ${composer}.getBoundingClientRect()
+      return bar.height > 0 && Math.abs(bar.top - history.bottom) < 1 &&
+        Math.abs(bar.bottom - input.top) < 1 && ${atBottom} && ${typingLayout} === ${idleTypingLayout}
+    })()`, 2500))
+    await driver.shot('rocketchat-typing')
     server.setTyping('hana', false)
-    check('typing clears when the typing activity stops', await until(
-      '!' + q('.rocketchat-composer-status') + '?.textContent.includes("입력 중")', 2500))
+    check('when typing stops, the text clears and the reserved area stays in place', await until(
+      `${typingStatus}?.textContent === "" && ${typingLayout} === ${idleTypingLayout}`, 2500))
+    await js(transcript + '.scrollTop = 150')
     server.setTyping('hana', true, true)
-    check('the legacy typing event also shows the typing indicator', await until(
-      q('.rocketchat-composer-status') + '?.textContent.includes("hana님이 입력 중")', 2500))
+    check('legacy typing events also show the status and keep the position while reading older messages', await until(
+      typingStatus + '?.textContent.includes("hana님이 입력 중") && ' + transcript + '.scrollTop === 150', 2500))
     server.setTyping('hana', false, true)
+    await until(typingStatus + '?.textContent === ""', 2500)
+    await js(transcript + '.scrollTop = ' + transcript + '.scrollHeight')
     const previousTyping = server.calls.typing.length
     await setArea(chatInput, '입력 표시 테스트')
     await setArea(chatInput, '입력 표시 테스트 두 번째 글자')
