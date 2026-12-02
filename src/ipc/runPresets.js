@@ -18,7 +18,7 @@ const { MAX_PROPOSALS, STALE_PROPOSAL, prepareProposal, proposalStillCurrent, ap
 const { prepareHotReload, prepareTomcatReload, javaRunWithOptions, startHotReload, reloadLog, RESULTS: RELOAD_RESULTS } = require('./hotReload.js')
 const { planTomcat, stageTomcat, webDirectory, antTargets, webappCandidates, validContextPath, vmOptionTokens, workspaceVmArguments, tomcatJars, bundledTomcatDtd } = require('./tomcatRun.js')
 const { createWorkspaceAccess, workspaceServers } = require('./workspaceServers.js')
-const { importTomcatIde } = require('./tomcatIdeImport.js')
+const { importTomcatIde, inspectMavenRepository } = require('./tomcatIdeImport.js')
 const { javaVersionProbe, javaLogOptions } = require('./developmentEncoding.js')
 const { loadEclipseProject } = require('./eclipseProject.js')
 const { buildEclipse } = require('./eclipseBuild.js')
@@ -974,9 +974,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     return { ok: true }
   }
 
-  async function save(project, input, allowed, acceptedSetup) {
+  async function save(project, input, allowed, { acceptedSetup, mavenRepositoryUrl } = {}) {
     const id = input?.id ?? randomUUID()
-    // Execute-time Maven settings come from accepted setup proposals or applied diagnoses.
+    // Ignore mirrored URLs from the form. A POM selection only identifies the source URL to check again.
     const draft = input && typeof input === 'object' && !Array.isArray(input)
       ? { ...input, mavenMirrors: undefined, mavenUserSettings: undefined } : input
     const next = validatePreset(draft, id)
@@ -987,6 +987,12 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     }
     if (next.kind === 'tomcat' && !next.prepare) await webDirectory(project.worktree, next.webapp)
     if (next.contextXml) next.contextXml = (await workspaceAccess.contextFile(project, next.contextXml)).reference
+    let repository
+    if (mavenRepositoryUrl !== undefined) {
+      if (!usesMaven(next) || next.mavenSource === 'pinned') throw new Error('온라인 Maven 실행 구성에서 미러를 선택해 주세요.')
+      repository = await inspectMavenRepository(cwd, allowed)
+      if (!repository || repository.previousUrl !== mavenRepositoryUrl) throw new Error('pom.xml의 저장소 설정이 바뀌었습니다. 실행 구성을 다시 열어 확인해 주세요.')
+    }
     ensureAllowed(allowed)
     const current = store.list(project.key)
     const previous = input?.id === undefined ? null : find(project, id)
@@ -996,7 +1002,10 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       if (next.webapp !== previous.webapp || next.tomcat !== previous.tomcat || next.prepare?.tool === 'eclipse') delete next.bundledDtd
     }
     if (current.some(item => item.name === next.name && item.id !== id)) throw new Error('같은 이름의 실행 구성이 있습니다.')
-    Object.assign(next, mavenFields({ ...next, mavenMirrors: acceptedSetup?.mavenMirrors ?? previous?.mavenMirrors,
+    let mirrors = acceptedSetup?.mavenMirrors ?? previous?.mavenMirrors
+    if (repository) mirrors = [...(mirrors ?? []).filter(mirror => mirror.repositoryId !== repository.repositoryId),
+      { repositoryId: repository.repositoryId, url: repository.url }]
+    Object.assign(next, mavenFields({ ...next, mavenMirrors: mirrors,
       mavenUserSettings: previous?.mavenUserSettings }))
     const approval = presetApproval(next)
     if (approval && (acceptedSetup || previous?.confirmedHash === approval.hash)) next.confirmedHash = approval.hash
@@ -1059,7 +1068,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       throw new Error('프로젝트 또는 개발 도구가 바뀌었습니다. 갱신된 실행 구성을 확인해 주세요.')
     }
     if (plan.proposal.missing.length) throw new Error('제안에 표시된 개발 도구를 준비해 주세요.')
-    const result = await save(project, plan.input, current, { mavenMirrors: plan.mavenMirrors })
+    const result = await save(project, plan.input, current, { acceptedSetup: { mavenMirrors: plan.mavenMirrors } })
     if (setups.get(project.worktreeKey) === entry) publishSetup(project, null)
     return { ok: true, ...result }
   }
@@ -1290,10 +1299,14 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
         batch: batches.get(project.worktreeKey)?.state ?? null,
         states: Object.fromEntries(presets.map(preset => [preset.id, getRun(project, preset.id)?.state ?? idle()])) }
     },
-    async candidates(project, relative) {
+    async candidates(project, relative, allowed) {
       const cwd = await directoryInProject(project.worktree, relative)
-      const { tasks } = await inspectDevelopmentTasks(cwd, process.platform, { rootOnly: true })
-      return { candidates: tasks.map(({ id, name, command }) => ({ taskId: id, name, command })) }
+      const [{ tasks }, mavenRepository] = await Promise.all([
+        inspectDevelopmentTasks(cwd, process.platform, { rootOnly: true }),
+        inspectMavenRepository(cwd, allowed)
+      ])
+      return { candidates: tasks.map(({ id, name, command }) => ({ taskId: id, name, command })),
+        ...(mavenRepository && { mavenRepository }) }
     },
     async antTargets(project, relative) { return { ok: true, targets: await antTargets(await directoryInProject(project.worktree, relative)) } },
     async webapps(project) { return { ok: true, folders: await webappCandidates(project.worktree) } },
@@ -1407,7 +1420,7 @@ function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, o
     const chosen = await chooseSetupJdk(project.worktree)
     return chosen ? controller.refreshSetup(project, id, allowed, chosen) : { ok: false, cancelled: true }
   })
-  handle('run-presets-candidates', (project, _allowed, _frame, relative) => controller.candidates(project, relative))
+  handle('run-presets-candidates', (project, allowed, _frame, relative) => controller.candidates(project, relative, allowed))
   handle('run-preset-ant-targets', (project, _allowed, _frame, relative) => controller.antTargets(project, relative))
   handle('run-preset-webapps', project => controller.webapps(project))
   handle('run-preset-ide-servers', async (project, allowed, _frame, relative, pickFile) => {
@@ -1428,7 +1441,7 @@ function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, o
     return chosen ? controller.chooseFolder(project, chosen, allowed) : { ok: false, cancelled: true }
   })
   handle('run-preset-eclipse-import', (project, _allowed, _frame, relative) => controller.eclipseImport(project, relative))
-  handle('run-presets-save', (project, allowed, _frame, preset) => controller.save(project, preset, allowed))
+  handle('run-presets-save', (project, allowed, _frame, preset, mavenRepositoryUrl) => controller.save(project, preset, allowed, { mavenRepositoryUrl }))
   handle('run-presets-delete', (project, allowed, _frame, id) => controller.remove(project, id, allowed))
   handle('run-presets-reorder', (project, _allowed, _frame, ids) => controller.reorder(project, ids))
   handle('run-start-order-save', (project, allowed, _frame, input, knownIds) => controller.saveOrder(project, input, allowed, knownIds))

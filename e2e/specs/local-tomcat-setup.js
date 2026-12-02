@@ -33,7 +33,7 @@ function fixture() {
   fs.writeFileSync(path.join(tomcat, 'home/bin/catalina.sh'), '#!/bin/sh\nexec node server.cjs\n', { mode: 0o755 })
   fs.writeFileSync(path.join(project, 'pom.xml'), `<project><artifactId>portal</artifactId><packaging>war</packaging><version>1</version>
     <properties><maven.compiler.source>1.7</maven.compiler.source></properties>
-    <repositories><repository><id>egovframe</id><url>http://maven.egovframe.kr:8080/maven/</url></repository></repositories></project>`)
+    <repositories><repository><id>egovframe</id><url>https://maven.egovframe.kr/maven/</url></repository></repositories></project>`)
   fs.writeFileSync(path.join(project, 'mvnw.cmd'), '@echo off\r\nnode build.cjs %*\r\n')
   fs.writeFileSync(path.join(project, 'mvnw'), '#!/bin/sh\nexec node build.cjs "$@"\n', { mode: 0o755 })
   fs.writeFileSync(path.join(project, 'build.cjs'), `
@@ -66,6 +66,43 @@ async function run() {
     await unlock(driver)
     await js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([project]))});
       window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
+    const list = `window.electronAPI.runPresetsList(${folder})`
+    const add = 'document.querySelector(".run-presets-row-add")'
+    if (!await until('!!' + add)) throw new Error('The add preset button is missing')
+    await js(add + '.click()')
+    const form = 'document.querySelector(".run-preset-form")'
+    if (!await until('!!' + form)) throw new Error('The preset editor did not open')
+    await js(`${form}.querySelector('input[name="run-preset-kind"][value="tomcat"]').click()`)
+    await js(`${form}.querySelector('input[name="run-preset-prepare"][value="maven"]').click()`)
+    await js(`(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      for (const [selector, value] of [['#run-preset-webapp', 'target/portal-1'], ['input[aria-label="Maven 목표"]', 'package']]) {
+        const input = document.querySelector(selector);
+        setValue.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    })()`)
+    const preflight = 'document.querySelector(".run-preset-pom-mirror")'
+    const seen = await until(`${preflight}?.textContent.includes('https://maven.egovframe.kr/maven/') &&
+      ${preflight}?.textContent.includes('https://maven.egovframe.go.kr/maven/') && ${preflight}?.querySelector('input')?.checked === false`)
+    check('a manual Maven preset shows the old and official repository URLs before running', seen)
+    if (!seen) throw new Error('The POM migration was not shown')
+    await driver.shot('maven-repository-preflight')
+    const submit = 'document.querySelector(".run-preset-dialog button[type=submit]")'
+    if (!await until(`${submit}?.disabled === false`)) throw new Error('The manual Tomcat preset cannot be saved')
+    await js(`${preflight}.querySelector('input').click()`)
+    await js(`${submit}.click()`)
+    const saved = await until(`(async () => {
+      const value = await ${list};
+      return !${form} && value.presets.some(preset => preset.mavenMirrors?.some(mirror =>
+        mirror.repositoryId === 'egovframe' && mirror.url === 'https://maven.egovframe.go.kr/maven/'));
+    })()`)
+    check('checking the Maven mirror and saving applies it to the preset before a build', saved)
+    if (!saved) throw new Error('The official Maven mirror was not saved: ' +
+      await js(`document.querySelector('.run-preset-error')?.textContent ?? JSON.stringify((await ${list}).presets)`))
+    const manual = (await js(list)).presets[0]
+    await js(`window.electronAPI.runPresetsDelete(${folder}, ${JSON.stringify(manual.id)})`)
+
     const shell = await js(`window.electronAPI.localShellOpen({ cwd: ${folder}, cols: 80, rows: 24 })`)
     if (!shell?.success) throw new Error('Could not open the agent shell')
     shellId = shell.id
@@ -80,7 +117,6 @@ async function run() {
     const deadline = Date.now() + 45_000
     while (!status() && Date.now() < deadline) await sleep(150)
     if (status()?.status !== 'pending') throw new Error(JSON.stringify(status()) + '\n' + (await backlog()).slice(-600))
-    const list = `window.electronAPI.runPresetsList(${folder})`
     check('the agent proposes a Tomcat setup without creating a preset', status().java === 7 && await js(`(async () => {
       const value = await ${list}; return value.presets.length === 0 && value.setup?.id === ${JSON.stringify(status().id)};
     })()`))

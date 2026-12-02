@@ -13,6 +13,7 @@ const MAX_BYTES = 256 * 1024
 const MAX_CONFIGS = 24
 const CONTROL = /[\p{Cc}\p{Cf}\p{Cs}]/u
 const SMART_TOMCAT = 'com.poratu.idea.plugins.tomcat'
+const LEGACY_EGOV_REPOSITORY = /^(?:https?:\/\/maven\.egovframe\.(?:kr(?::443|:8080)?|go\.kr:8080)|http:\/\/(?:maven|www)\.egovframe\.go\.kr)\/maven\/?$/i
 const IDEA_TOMCAT = new Set(['#com.intellij.j2ee.web.tomcat.TomcatRunConfigurationFactory',
   'com.intellij.j2ee.web.tomcat.TomcatRunConfigurationFactory', 'TomcatRunConfiguration'])
 const RSP_TOMCAT = /^org\.jboss\.ide\.eclipse\.as\.server\.tomcat\.\d+$/
@@ -244,6 +245,25 @@ async function mavenWar(root, cwd, allowed, parsed) {
     prepare: { tool: 'maven', goals: 'package' }, deploymentNotice }
 }
 
+function mavenRepositoryNotice(pom) {
+  const repositories = [
+    ...children(child(pom, 'repositories'), 'repository'),
+    ...children(child(pom, 'pluginRepositories'), 'pluginRepository')
+  ]
+  for (const repo of repositories) {
+    const repositoryId = child(repo, 'id')?.text
+    const previousUrl = child(repo, 'url')?.text
+    if (repositoryId === 'egovframe' && LEGACY_EGOV_REPOSITORY.test(previousUrl ?? '')) {
+      return { repositoryId, previousUrl, url: 'https://maven.egovframe.go.kr/maven/' }
+    }
+  }
+}
+
+async function inspectMavenRepository(cwd, allowed) {
+  const pom = await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
+  return pom?.name === 'project' ? mavenRepositoryNotice(pom) : undefined
+}
+
 // The agent setup reads the same WAR layout as IDE import and adds the hints it can verify in the POM.
 async function mavenWarSetup(root, cwd, allowed) {
   const pom = await readConfiguration(path.join(cwd, 'pom.xml'), allowed).catch(() => null)
@@ -264,11 +284,9 @@ async function mavenWarSetup(root, cwd, allowed) {
     }).find(Boolean) ?? null
   const jakarta = children(child(pom, 'dependencies'), 'dependency')
     .some(item => child(item, 'groupId')?.text === 'jakarta.servlet' && child(item, 'artifactId')?.text === 'jakarta.servlet-api')
-  const egovHttp = children(child(pom, 'repositories'), 'repository').some(repo =>
-    child(repo, 'id')?.text === 'egovframe' &&
-    /^http:\/\/maven\.egovframe\.(?:kr|go\.kr)(?::8080)?\/maven\/?$/i.test(child(repo, 'url')?.text ?? ''))
   const pomHash = createHash('sha256').update(JSON.stringify(pom)).digest('hex')
-  return { ...war, contextXml: (await deployContext(root, war.webapp, war.contextFile, allowed)).contextXml, javaFeature, jakarta, egovHttp, pomHash }
+  return { ...war, contextXml: (await deployContext(root, war.webapp, war.contextFile, allowed)).contextXml,
+    javaFeature, jakarta, repositoryNotice: mavenRepositoryNotice(pom), pomHash }
 }
 
 async function deployContext(root, webapp, source, allowed) {
@@ -363,4 +381,4 @@ async function importTomcatIde(root, cwd, file, allowed = () => true) {
   return { servers: [...servers.values()], notes: [...notes] }
 }
 
-module.exports = { importTomcatIde, mavenWarSetup }
+module.exports = { importTomcatIde, inspectMavenRepository, mavenWarSetup }

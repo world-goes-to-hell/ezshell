@@ -25,6 +25,7 @@ export function suggestionTitle(item: RunSuggestion): string {
     case 'mavenRepositoryUnavailable':
       return item.reason === 'unknownHost' ? `저장소 주소를 찾을 수 없음${repo(item)}`
         : item.reason === 'notFound' ? `저장소에서 찾지 못함 (404)${repo(item)}`
+        : item.reason === 'timeout' ? `저장소 연결 시간 초과${repo(item)}`
         : `저장소에 접속할 수 없음${repo(item)}`
     case 'mavenUnauthorized': return `저장소 인증 실패 (401)${repo(item)}`
     case 'mavenTls': return `저장소 TLS 연결 실패${repo(item)}`

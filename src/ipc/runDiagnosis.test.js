@@ -223,6 +223,17 @@ describe('Maven 3.6, 3.8 and 3.9 failure diagnosis', () => {
     expect(diagnoseRun({ lines })).toMatchObject([{ kind: 'mavenHttpBlocked', repositoryId: 'legacy' }])
   })
 
+  it('recognizes an eGovFrame transfer timeout on either port as a Maven repository failure', () => {
+    const lines = [8080, 443].map(port => {
+      const repository = `https://maven.egovframe.kr${port === 443 ? '' : ':8080'}/maven/`
+      return `[ERROR] Caused by: Could not transfer artifact egovframework.rte:egovframework.rte.ptl.mvc:pom:3.1.0 from/to egovframe (${repository}): Connect to maven.egovframe.kr:${port} failed: Connect timed out`
+    })
+    expect(diagnoseRun({ lines })).toMatchObject([
+      { kind: 'mavenRepositoryUnavailable', repositoryId: 'egovframe', reason: 'timeout' }
+    ])
+    expect(describeRunFailure({ lines, exitCode: 1, maven: true })).toBe('Maven 저장소 점검 · 연결 시간 초과')
+  })
+
   it('treats Maven 3.9.16 (absent) with a 401 as authentication, not a missing artifact', () => {
     const lines = [
       '[FATAL] Non-resolvable parent POM: The following artifacts could not be resolved: org.ezshell.fixture:demo-parent:pom:1.0 (absent): Could not transfer artifact org.ezshell.fixture:demo-parent:pom:1.0 from/to legacy (http://127.0.0.1:8081/unauthorized/): status code: 401, reason phrase: Unauthorized (401)',

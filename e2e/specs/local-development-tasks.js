@@ -52,7 +52,8 @@ function fixture(backendPort, frontendPort) {
   fs.mkdirSync(path.join(module, '.vscode'))
   fs.mkdirSync(path.join(module, 'tomcat', 'conf'), { recursive: true })
   fs.writeFileSync(path.join(module, 'pom.xml'),
-    '<project><artifactId>shop</artifactId><version>1.0</version><packaging>war</packaging></project>')
+    '<project><artifactId>shop</artifactId><version>1.0</version><packaging>war</packaging>' +
+    '<repositories><repository><id>egovframe</id><url>https://maven.egovframe.kr/maven/</url></repository></repositories></project>')
   fs.writeFileSync(path.join(module, '.run', 'Tomcat.run.xml'), `
     <component name="ProjectRunConfigurationManager">
       <configuration name="IDEA 로컬 서버" type="#com.intellij.j2ee.web.tomcat.TomcatRunConfigurationFactory" factoryName="Local">
@@ -491,6 +492,12 @@ function fixture(backendPort, frontendPort) {
       document.querySelector('input[name="run-preset-prepare"]:checked').value === 'maven' &&
       document.querySelector('input[aria-label="Maven 목표"]').value === 'package'
     `))
+    const repositoryNotice = 'document.querySelector(".run-preset-pom-mirror")'
+    check('the POM shows a known Maven repository migration before building and leaves the mirror opt-in', await until(`
+      ${repositoryNotice}?.textContent.includes('https://maven.egovframe.kr/maven/') &&
+      ${repositoryNotice}?.textContent.includes('https://maven.egovframe.go.kr/maven/') &&
+      ${repositoryNotice}?.querySelector('input')?.checked === false
+    `))
     await shot('local-run-preset-idea-maven-war')
     const verifyDeployment = `[...document.querySelectorAll('.run-preset-import-result button')].find(button => button.textContent.trim() === '배포 설정 확인')`
     await js(`${verifyDeployment}.click()`)
@@ -509,6 +516,7 @@ function fixture(backendPort, frontendPort) {
     await shot('local-run-preset-ide-import')
     await setValue('#run-preset-folder', '.')
     await js(`document.querySelector('input[name="run-preset-prepare"][value="maven"]').click()`)
+    check('changing folders clears the Maven notice for the previous POM', await until(`!${repositoryNotice}`))
     check('a build before the server is warned about as a command that runs', await until(`
       !!document.querySelector('.run-preset-tomcat [aria-label="Maven 목표"]') &&
       document.querySelector('.run-preset-confirm-note')?.textContent.includes('처음 실행할 때')`))

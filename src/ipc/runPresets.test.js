@@ -90,6 +90,36 @@ async function mavenFixtureJdk(root, name, version) {
 }
 
 describe('saved project runs', () => {
+  it('shows a known repository migration before a Maven run and saves only the official mirror the user selected', async () => {
+    const f = await fixture()
+    const pomFile = path.join(f.subfolder, 'pom.xml')
+    const originalUrl = 'https://maven.egovframe.kr/maven/'
+    const officialUrl = 'https://maven.egovframe.go.kr/maven/'
+    const oldPom = `<project><repositories><repository><id>egovframe</id><url>${originalUrl}</url></repository></repositories></project>`
+    await writeFile(pomFile, oldPom)
+    expect(await f.invoke('run-presets-candidates', 'sub')).toMatchObject({
+      mavenRepository: { repositoryId: 'egovframe', previousUrl: originalUrl, url: officialUrl }
+    })
+    expect(await f.invokeCheckout('run-presets-candidates', 'sub')).not.toHaveProperty('mavenRepository')
+
+    const input = { name: 'Portal', kind: 'tomcat', relative: 'sub', tomcat: 'tomcat-7.0.109', webapp: 'sub/target/portal',
+      prepare: { tool: 'maven', goals: 'package' }, mavenMirrors: [{ repositoryId: 'egovframe', url: 'https://untrusted.test/' }] }
+    const plain = await f.invoke('run-presets-save', input)
+    expect(plain).toMatchObject({ preset: { kind: 'tomcat' } })
+    expect(plain.preset).not.toHaveProperty('mavenMirrors')
+    const saved = await f.invoke('run-presets-save', { ...input, id: plain.preset.id }, originalUrl)
+    expect(saved).toMatchObject({ preset: { mavenMirrors: [{ repositoryId: 'egovframe', url: officialUrl }] } })
+    expect((await f.invoke('run-preset-start', saved.preset.id)).needsConfirm.command).toContain(officialUrl)
+    expect(await readFile(pomFile, 'utf8')).toBe(oldPom)
+    expect(f.operations).toEqual([])
+
+    await writeFile(pomFile, oldPom.replace(originalUrl, officialUrl))
+    expect(await f.invoke('run-presets-candidates', 'sub')).not.toHaveProperty('mavenRepository')
+    expect(await f.invoke('run-presets-save', { ...input, id: plain.preset.id }, originalUrl)).toMatchObject({
+      ok: false, error: expect.stringContaining('저장소 설정이 바뀌었습니다')
+    })
+  })
+
   it('lets an authorized agent prepare a WAR and only applies the reviewed revision from the main window', async () => {
     const runner = await mavenFixtureJdk(base, 'maven-jdk-17', '17.0.14')
     const java7 = await mavenFixtureJdk(base, 'user-selected-jdk-7', '1.7.0_352')

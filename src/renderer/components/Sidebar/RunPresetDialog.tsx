@@ -16,7 +16,7 @@ import {
 import { draftKey, dropDraft, keepDraft, reloadProjectPresets, runPresetAction, runPresetApi, takeDraft, worktreeRuns } from '../../stores/runPresetStore'
 import { JdkRequirementNotice } from '../Settings/JdkSettings'
 import { openSettingsTab, type OpenSettings } from '../../lib/settingsNavigation'
-import type { ApacheToolRuntime, HotswapAgentStatus, JdkRuntime, LogEncoding } from '../../types'
+import type { ApacheToolRuntime, HotswapAgentStatus, JdkRuntime, LogEncoding, RunMavenRepositoryNotice } from '../../types'
 
 const HOT_RELOAD_OPTIONS: Array<{ value: HotReload; label: string; detail?: string }> = [
   { value: 'off', label: '끄기' },
@@ -50,6 +50,9 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
   const close = () => { dropDraft(keyOfDraft); onClose() }
   const [folders, setFolders] = useState<string[]>([])
   const [candidates, setCandidates] = useState<RunCandidate[] | null>(null)
+  const [pomRepository, setPomRepository] = useState<{
+    folder: string; relative: string; notice: RunMavenRepositoryNotice; useMirror: boolean
+  } | null>(null)
   const [jdks, setJdks] = useState<JdkRuntime[]>([])
   const [hotswapAgent, setHotswapAgent] = useState<HotswapAgentStatus | undefined>(undefined)
   const [tomcats, setTomcats] = useState<ApacheToolRuntime[] | null | 'error'>(null)
@@ -114,17 +117,23 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
 
   // The ways main finds in the chosen folder (0.3s after typing stops)
   const relative = draft.relative.trim() || '.'
+  const repository = usesMaven(draft) && draft.mavenSource !== 'pinned' &&
+    pomRepository?.folder === folder && pomRepository.relative === relative ? pomRepository : null
+  const savedPomMirror = repository && preset?.mavenMirrors?.some(mirror =>
+    mirror.repositoryId === repository.notice.repositoryId && mirror.url === repository.notice.url)
   const tomcatImports = useTomcatImports(folder, relative, set)
   useEffect(() => {
     const ask = runPresetApi().runPresetsCandidates
     if (!ask) return
     let active = true
     setCandidates(null)
+    setPomRepository(null)
     const timer = window.setTimeout(() => {
       void ask(folder, relative).then(result => {
         if (!active) return
         const list = Array.isArray(result?.candidates) ? result.candidates : []
         setCandidates(list)
+        if (result?.mavenRepository) setPomRepository({ folder, relative, notice: result.mavenRepository, useMirror: false })
         setDraft(current => current.kind === 'task' && !list.some(item => item.taskId === current.taskId)
           ? { ...current, taskId: list[0]?.taskId } : current)
         if (result?.ok === false && result.error) setError(result.error)
@@ -203,7 +212,7 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
     setSaving(true)
     setError(null)
     try {
-      const result = await save(folder, made.preset)
+      const result = await save(folder, made.preset, repository?.useMirror ? repository.notice.previousUrl : undefined)
       if (result?.ok === false || !result?.preset) {
         failSave(result?.error || '구성을 저장하지 못했습니다.')
         return
@@ -272,6 +281,22 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
                 </label>
               ))}
             </div>
+            {repository && (
+              <section className="run-preset-pom-mirror" aria-label="Maven 저장소 점검">
+                <strong className={savedPomMirror ? undefined : 'run-preset-warn'}>pom.xml의 구형 Maven 저장소 · {repository.notice.repositoryId}</strong>
+                <dl>
+                  <dt>현재 주소</dt><dd><code>{repository.notice.previousUrl}</code></dd>
+                  <dt>공식 미러</dt><dd><code>{repository.notice.url}</code></dd>
+                </dl>
+                {savedPomMirror ? <span className="run-preset-hint">이 실행 구성에 공식 미러 적용됨</span> : (
+                  <label>
+                    <input type="checkbox" checked={repository.useMirror}
+                      onChange={event => setPomRepository({ ...repository, useMirror: event.target.checked })} />
+                    저장할 때 이 실행 구성에 공식 미러 적용
+                  </label>
+                )}
+              </section>
+            )}
             {!isTomcat && projectFolderField}
             {draft.kind === 'task' && (
               <div className="form-group" role="radiogroup" aria-label="찾은 실행 방법">

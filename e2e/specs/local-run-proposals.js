@@ -21,7 +21,7 @@ function fixture() {
     console.log('[INFO] Downloaded from central: https://repo1.maven.org/maven2/com/google/zxing/javase/3.1.0/javase-3.1.0.jar (39 kB)');
     console.error('[ERROR] Could not find artifact javase:javase:jar:1.0.0 at specified path ' + ${JSON.stringify(localJar)});
     console.error('[ERROR] Could not find artifact company:vendor:jar:1 at specified path ' + ${JSON.stringify(vendorJar)});
-    console.error('[ERROR] Could not transfer artifact sample:demo:jar:1 from/to maven-default-http-blocker (http://0.0.0.0/): Blocked mirror for repositories: [legacy (http://legacy.invalid/maven/, default)] password=fixture-maven-secret');
+    console.error('[ERROR] Could not transfer artifact sample:demo:jar:1 from/to legacy (https://legacy.invalid/maven/): Connect to legacy.invalid:443 failed: Connect timed out password=fixture-maven-secret');
     process.exitCode = 1;
   `)
   const git = (...args) => execFileSync('git', args, { cwd: project, stdio: 'pipe', windowsHide: true })
@@ -55,8 +55,8 @@ async function run() {
     }
     const diagnose = `window.electronAPI.runPresetDiagnosis(${args})`
     if (!await until(`(async () => (await ${diagnose}).suggestions?.some(item =>
-      item.kind === 'mavenHttpBlocked' && item.repositoryId === 'legacy' && item.apply === 'mavenMirror'))()`, 15000)) {
-      throw new Error('The app did not diagnose the fixture Maven HTTP blocker')
+      item.kind === 'mavenRepositoryUnavailable' && item.reason === 'timeout' && item.repositoryId === 'legacy' && item.apply === 'mavenMirror'))()`, 15000)) {
+      throw new Error('The app did not offer a mirror for the Maven repository timeout')
     }
 
     // Use the ordinary shell and the authenticated MCP bridge from a Node fixture.
@@ -97,6 +97,7 @@ async function run() {
 
     await js(`(${view}).click()`)
     const dialog = `document.querySelector('.run-suggestions-dialog')`
+    check('the Maven timeout is identified in the diagnosis', await until(`${dialog}?.textContent.includes('저장소 연결 시간 초과 (legacy)')`))
     const guide = `${dialog}?.querySelectorAll('[data-kind="mavenSystemJarMissing"]')`
     check('a missing system JAR has its exact path and a verified download candidate while an unknown JAR has an original-source hint', await until(`(() => {
       const guides = [...(${guide} ?? [])];

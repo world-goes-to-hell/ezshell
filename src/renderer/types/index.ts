@@ -1415,6 +1415,12 @@ export interface RunPresetResult {
   needsDependencies?: string[]
 }
 
+export interface RunMavenRepositoryNotice {
+  repositoryId: string
+  previousUrl: string
+  url: string
+}
+
 export interface RunTomcatSetupProposal {
   id: string
   revision: string
@@ -1922,8 +1928,8 @@ declare global {
       runSetupDiscard?: (folder: string, id: string) => Promise<RunPresetResult>
       runSetupApply?: (folder: string, id: string, revision: string) => Promise<RunPresetResult & { preset?: RunPreset }>
       runSetupChooseJdk?: (folder: string, id: string) => Promise<RunPresetResult & { cancelled?: true }>
-      runPresetsCandidates?: (projectFolder: string, relative: string) => Promise<RunPresetResult & { candidates: RunCandidate[] }>
-      runPresetsSave?: (projectFolder: string, preset: Partial<RunPreset>) => Promise<RunPresetResult & { preset?: RunPreset }>
+      runPresetsCandidates?: (projectFolder: string, relative: string) => Promise<RunPresetResult & { candidates: RunCandidate[]; mavenRepository?: RunMavenRepositoryNotice }>
+      runPresetsSave?: (projectFolder: string, preset: Partial<RunPreset>, mavenRepositoryUrl?: string) => Promise<RunPresetResult & { preset?: RunPreset }>
       runPresetsDelete?: (projectFolder: string, id: string) => Promise<RunPresetResult>
       runPresetsReorder?: (projectFolder: string, ids: string[]) => Promise<RunPresetResult>
       runStartOrderSave?: (folder: string, order: RunStartOrder, knownIds?: string[]) => Promise<RunPresetResult>

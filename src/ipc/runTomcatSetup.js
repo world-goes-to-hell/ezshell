@@ -7,7 +7,6 @@ const { loadEclipseProject } = require('./eclipseProject.js')
 const { mavenWarSetup } = require('./tomcatIdeImport.js')
 const { validContextPath, planTomcat } = require('./tomcatRun.js')
 
-const EGOV_MIRROR = { repositoryId: 'egovframe', url: 'https://maven.egovframe.go.kr/maven/' }
 const local = file => resolveLocalPreviewPath(file).catch(() => null)
 
 async function localMaven(cwd, options) {
@@ -46,7 +45,7 @@ async function makeTomcatSetup(project, { relative, pickedJdk }, options, allowe
   const explicit = projectJdk && projectJdk.home === pickedJdk
   const runner = java < 17 ? await selectMavenJdk({ jdks, javaHomeOf: options.javaHomeOf }) : null
   const contextPath = validContextPath(eclipse?.draft.contextPath) ? eclipse.draft.contextPath : '/'
-  const mavenMirrors = war.egovHttp ? [EGOV_MIRROR] : []
+  const mavenMirrors = war.repositoryNotice ? [{ repositoryId: war.repositoryNotice.repositoryId, url: war.repositoryNotice.url }] : []
   const input = {
     name: 'Tomcat', kind: 'tomcat', relative, tomcat: tomcat?.id, webapp: war.webapp, port: 8080, contextPath,
     jdk: explicit ? 'system' : candidate?.id,

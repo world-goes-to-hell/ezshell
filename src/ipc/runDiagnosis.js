@@ -154,7 +154,8 @@ function inspectMaven(line, nearby, transferContext, add) {
   const context = nearby.find(row => MAVEN_BUILD.test(row) && MAVEN_TRANSFER.test(row))
     ?? (TRANSFER_CAUSE.test(line) ? transferContext : undefined)
   if (context) {
-    const id = repositoryId(line) ?? repositoryId(context)
+    const lineRepository = repositoryId(line)
+    const id = lineRepository ?? repositoryId(context)
     const repository = id ? { repositoryId: id } : {}
     if (/\b(?:status(?: code)?|return code is)\s*[:=]?\s*401\b|\b401\s+Unauthorized\b|\bUnauthorized\s*\(401\)/i.test(line)) {
       add('mavenUnauthorized', repository)
@@ -162,6 +163,8 @@ function inspectMaven(line, nearby, transferContext, add) {
       add('mavenRepositoryUnavailable', { ...repository, reason: 'unknownHost' })
     } else if (/\b(?:status(?: code)?|return code is)\s*[:=]?\s*404\b|\b404\s+Not Found\b/i.test(line)) {
       add('mavenRepositoryUnavailable', { ...repository, reason: 'notFound' })
+    } else if (lineRepository && CONNECTION_TIMEOUT.test(line)) {
+      add('mavenRepositoryUnavailable', { ...repository, reason: 'timeout' })
     } else if (/\bPKIX\b|\bSunCertPathBuilderException\b|\bSSLHandshakeException\b|\bhandshake_failure\b|\bprotocol_version\b/i.test(line)) {
       add('mavenTls', repository)
     } else {
@@ -281,7 +284,8 @@ const FAILURE_REASONS = {
   sourceEncoding: () => '빌드 설정 점검 · 소스 인코딩 불일치',
   mavenHttpBlocked: () => 'Maven 저장소 점검 · HTTP 접속 차단',
   mavenRepositoryUnavailable: ({ reason }) => reason === 'unknownHost'
-    ? 'Maven 저장소 점검 · 호스트 이름 조회 실패' : 'Maven 저장소 점검 · 저장소 주소를 찾을 수 없음',
+    ? 'Maven 저장소 점검 · 호스트 이름 조회 실패'
+    : reason === 'timeout' ? 'Maven 저장소 점검 · 연결 시간 초과' : 'Maven 저장소 점검 · 저장소 주소를 찾을 수 없음',
   mavenUnauthorized: () => 'Maven 저장소 점검 · 인증 실패',
   mavenTls: () => 'Maven 저장소 점검 · TLS 연결 실패',
   mavenArtifactMissing: ({ artifact }) => `Maven 의존성 점검 · ${artifact} 없음`,

@@ -231,7 +231,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   runPresetChooseContextXml: folder => ipcRenderer.invoke('run-preset-choose-context-xml', folder),
   // The run preset's folder from a folder dialog at the worktree; main returns it relative, checked inside the worktree
   runPresetChooseFolder: (folder, relative) => ipcRenderer.invoke('run-preset-choose-folder', folder, relative),
-  runPresetsSave: (folder, preset) => ipcRenderer.invoke('run-presets-save', folder, preset),
+  runPresetsSave: (folder, preset, mavenRepositoryUrl) => ipcRenderer.invoke('run-presets-save', folder, preset, mavenRepositoryUrl),
   runPresetsDelete: (folder, id) => ipcRenderer.invoke('run-presets-delete', folder, id),
   runPresetsReorder: (folder, ids) => ipcRenderer.invoke('run-presets-reorder', folder, ids),
   runStartOrderSave: (folder, order, knownIds) => ipcRenderer.invoke('run-start-order-save', folder, order, knownIds),
