@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { RiChat3Line, RiFileLine } from 'react-icons/ri'
+import { useEffect, useRef, useState } from 'react'
+import { RiArrowDownSLine, RiArrowRightSLine, RiArrowUpSLine, RiChat3Line, RiDraggable, RiFileLine, RiStarFill, RiStarLine } from 'react-icons/ri'
 import type { RocketChatAgentDraft, RocketChatRoom, RocketChatUnread } from '../../types'
 import { CopiedTextAgentDialog } from '../Toast/CopiedTextAgentDialog'
 import { RocketChatPicker, rocketRoomName } from './RocketChatPicker'
@@ -53,6 +53,32 @@ function RocketChatAgentSend({ draft, onClose }: { draft: RocketChatAgentDraft; 
   />
 }
 
+const SECTION_LABELS = { direct: '채팅방', discussion: '토론', channel: '채널' } as const
+type RoomSection = keyof typeof SECTION_LABELS
+const SECTION_ORDER: RoomSection[] = ['direct', 'discussion', 'channel']
+type RoomPreferences = { order: RoomSection[]; collapsed: RoomSection[]; favorites: string[] }
+
+function readRoomSections(value: unknown): RoomSection[] {
+  return Array.isArray(value) ? value.filter((id): id is RoomSection =>
+    SECTION_ORDER.some(section => section === id)) : []
+}
+
+function readRoomPreferences(storageKey?: string): RoomPreferences {
+  try {
+    if (storageKey) {
+      const saved = JSON.parse(localStorage.getItem(storageKey) ?? '{}')
+      const favorites = Array.isArray(saved?.favorites) ? saved.favorites.filter((id: unknown): id is string =>
+        typeof id === 'string' && id.length > 0) : []
+      return {
+        order: [...new Set([...readRoomSections(saved?.order), ...SECTION_ORDER])],
+        collapsed: [...new Set(readRoomSections(saved?.collapsed))],
+        favorites: [...new Set<string>(favorites)]
+      }
+    }
+  } catch { /* Use the defaults if storage is unavailable. */ }
+  return { order: SECTION_ORDER, collapsed: [], favorites: [] }
+}
+
 export function useRocketChatUnread() {
   const [snapshot, setSnapshot] = useState<RocketChatUnread>(EMPTY)
   useEffect(() => {
@@ -64,34 +90,129 @@ export function useRocketChatUnread() {
   return snapshot
 }
 
-function RocketChatConversations({ rooms }: { rooms: RocketChatRoom[] }) {
+function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[]; accountKey?: string }) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [draft, setDraft] = useState<RocketChatAgentDraft | null>(null)
+  const storageKey = accountKey && 'ezshell.rocketchat.room-preferences.' + accountKey
+  const [preferences, setPreferences] = useState(() => readRoomPreferences(storageKey))
+  const dragged = useRef<RoomSection | null>(null)
+  const [dropTarget, setDropTarget] = useState<RoomSection | null>(null)
+
+  useEffect(() => {
+    try { if (storageKey) localStorage.setItem(storageKey, JSON.stringify(preferences)) } catch { /* Keep this window's preferences. */ }
+  }, [storageKey, preferences])
+
   const activeRoom = rooms.find(room => room.id === activeId)
-  const groups = { '채팅방': [] as RocketChatRoom[], '토론': [] as RocketChatRoom[], '채널': [] as RocketChatRoom[] }
-  for (const room of rooms) groups[room.parentId ? '토론' : room.type === 'd' ? '채팅방' : '채널'].push(room)
+  const favorites = new Set(preferences.favorites)
+  const groups: Record<RoomSection, RocketChatRoom[]> = { direct: [], discussion: [], channel: [] }
+  for (const room of rooms) groups[room.parentId ? 'discussion' : room.type === 'd' ? 'direct' : 'channel'].push(room)
+
+  function moveSection(id: RoomSection, to: number) {
+    setPreferences(current => {
+      if (to < 0 || to >= current.order.length || current.order[to] === id) return current
+      const order = current.order.filter(section => section !== id)
+      order.splice(to, 0, id)
+      return { ...current, order }
+    })
+  }
+
+  function toggleFavorite(id: string) {
+    setPreferences(current => ({
+      ...current,
+      favorites: current.favorites.includes(id) ? current.favorites.filter(room => room !== id) : [...current.favorites, id]
+    }))
+  }
+
+  function toggleSection(id: RoomSection) {
+    setPreferences(current => ({
+      ...current,
+      collapsed: current.collapsed.includes(id) ? current.collapsed.filter(section => section !== id) : [...current.collapsed, id]
+    }))
+  }
+
+  function endDrag() {
+    dragged.current = null
+    setDropTarget(null)
+  }
 
   return <>
-    {rooms.length ? (
-      <div className="rocketchat-rooms">
-        {Object.entries(groups).filter(([, entries]) => entries.length).map(([label, entries]) => (
-          <section key={label} aria-label={label}>
-            <h3 className="rocketchat-room-group">{label} <span>{entries.length}</span></h3>
-            <ul>
-              {entries.map(room => (
-                <li key={room.id}>
+    <div className="rocketchat-rooms">
+      {preferences.order.map((id, index) => {
+        const label = SECTION_LABELS[id]
+        const entries = groups[id]
+        const collapsed = preferences.collapsed.includes(id)
+        const listId = 'rocketchat-room-list-' + id
+        const Chevron = collapsed ? RiArrowRightSLine : RiArrowDownSLine
+        const sourceIndex = dragged.current === null ? -1 : preferences.order.indexOf(dragged.current)
+        const dropEdge = dropTarget === id && sourceIndex !== -1 && sourceIndex !== index
+          ? sourceIndex < index ? 'bottom' : 'top' : undefined
+        return (
+          <section key={id} aria-label={label}>
+            <div className="rocketchat-room-group" data-drop-edge={dropEdge}
+              onDragOver={event => {
+                if (!dragged.current || dragged.current === id) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                setDropTarget(id)
+              }}
+              onDragLeave={event => {
+                const next = event.relatedTarget
+                if (!(next instanceof Node && event.currentTarget.contains(next))) setDropTarget(null)
+              }}
+              onDrop={event => {
+                if (!dragged.current) return
+                event.preventDefault()
+                moveSection(dragged.current, index)
+                endDrag()
+              }}>
+              <span className="rocketchat-room-group-grip" draggable title="끌어서 섹션 순서 변경" aria-hidden="true"
+                onDragStart={event => {
+                  dragged.current = id
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('application/x-ezshell-rocketchat-section', id)
+                }}
+                onDragEnd={endDrag}>
+                <RiDraggable size={14} />
+              </span>
+              <h3 className="rocketchat-room-group-heading">
+                <button type="button" className="rocketchat-room-group-title" aria-expanded={!collapsed} aria-controls={listId}
+                  title={label + (collapsed ? ' 펼치기' : ' 접기')} onClick={() => toggleSection(id)}>
+                  <Chevron size={14} aria-hidden="true" />
+                  {label} <span>{entries.length}</span>
+                </button>
+              </h3>
+              <button type="button" className="rocketchat-list-action" aria-label={label + ' 위로 이동'} title="위로 이동"
+                disabled={index === 0} onClick={() => moveSection(id, index - 1)}>
+                <RiArrowUpSLine size={15} aria-hidden="true" />
+              </button>
+              <button type="button" className="rocketchat-list-action" aria-label={label + ' 아래로 이동'} title="아래로 이동"
+                disabled={index === preferences.order.length - 1} onClick={() => moveSection(id, index + 1)}>
+                <RiArrowDownSLine size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <ul id={listId} hidden={collapsed}>
+              {!collapsed && entries.sort((a, b) => Number(favorites.has(b.id)) - Number(favorites.has(a.id))).map(room => {
+                const name = rocketRoomName(room)
+                const favorite = favorites.has(room.id)
+                const Star = favorite ? RiStarFill : RiStarLine
+                return <li key={room.id} className="rocketchat-room-row">
                   <button type="button" className="rocketchat-room" onClick={() => setActiveId(room.id)}>
-                    <span className="rocketchat-room-name" title={rocketRoomName(room)}>{rocketRoomName(room)}</span>
+                    <span className="rocketchat-room-name" title={name}>{name}</span>
                     {room.mentions > 0 && <span className="rocketchat-mentions" aria-label={'멘션 ' + room.mentions}>@{room.mentions}</span>}
                     {room.unread > 0 && <span className="rocketchat-count" aria-label={'안 읽음 ' + room.unread}>{room.unread}</span>}
                   </button>
+                  <button type="button" className="rocketchat-list-action" aria-pressed={favorite} aria-label={name + ' 즐겨찾기'}
+                    title={favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={() => toggleFavorite(room.id)}>
+                    <Star size={14} aria-hidden="true" />
+                  </button>
                 </li>
-              ))}
+              })}
             </ul>
           </section>
-        ))}
-      </div>
-    ) : <p className="workspace-note">표시할 대화가 없습니다.</p>}
+        )
+      })}
+      {rooms.length === 0 && <p className="workspace-note">표시할 대화가 없습니다.</p>}
+    </div>
     {activeRoom && <RocketChatPicker room={activeRoom} onClose={() => setActiveId(null)}
       onCompose={value => { setActiveId(null); setDraft(value) }} />}
     {draft && <RocketChatAgentSend key={draft.id} draft={draft} onClose={() => setDraft(null)} />}
@@ -106,7 +227,7 @@ export function RocketChatWorkspace({ snapshot }: { snapshot: RocketChatUnread }
         로켓챗
       </div>
       {snapshot.needsToken ? <p className="workspace-note" role="status">설정에서 토큰을 확인해 주세요.</p>
-        : snapshot.roomsLoaded ? <RocketChatConversations rooms={snapshot.rooms} />
+        : snapshot.roomsLoaded ? <RocketChatConversations key={snapshot.accountKey} accountKey={snapshot.accountKey} rooms={snapshot.rooms} />
         : <p className="workspace-note" role="status">대화 목록을 불러오는 중…</p>}
     </>
   )

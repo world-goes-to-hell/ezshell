@@ -58,6 +58,10 @@ async function readInbox(id) {
   const tab = '#workspace-tab-rocketchat'
   const badge = tab + ' .rocketchat-tab-count'
   const room = '.workspace-panel .rocketchat-room'
+  const section = label => '.rocketchat-rooms > section[aria-label="' + label + '"]'
+  const sectionOrder = 'Array.from(document.querySelectorAll(".rocketchat-rooms > section"), node => node.getAttribute("aria-label")).join(",")'
+  const favorite = (label, name) => section(label) + ' [aria-label="' + name + ' 즐겨찾기"]'
+  const firstRoom = label => q(section(label) + ' .rocketchat-room-name') + '?.textContent'
   const openSettings = async () => {
     await press('.title-bar-btn[title="설정"]')
     const tab = button('.settings-tabs-list', '로켓챗')
@@ -96,8 +100,45 @@ async function readInbox(id) {
       q(room) + '?.textContent.includes("하나") && ' + q(room) + '.textContent.includes("@1") && ' +
       q('.rocketchat-rooms [aria-label="토론"]') + '?.textContent.includes("검토 토론") && ' +
       q('.rocketchat-rooms [aria-label="채널"]') + '?.textContent.includes("일반") && ' +
-      'document.querySelectorAll(".workspace-panel .rocketchat-room").length === 3') && server.calls.history === 0)
+      'document.querySelectorAll(".workspace-panel .rocketchat-room").length === 6') && server.calls.history === 0)
     await driver.shot('rocketchat-workspace')
+    await press('[aria-label="채널 위로 이동"]')
+    check('a section can move with its arrow button', await until(sectionOrder + ' === "채팅방,채널,토론"'))
+    await js(`(() => {
+      const handle = ${q(section('토론') + ' .rocketchat-room-group-grip')}
+      const target = ${q(section('채팅방') + ' .rocketchat-room-group')}
+      const event = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() }
+      handle.dispatchEvent(new DragEvent('dragstart', event))
+      target.dispatchEvent(new DragEvent('dragover', event))
+      target.dispatchEvent(new DragEvent('drop', event))
+      handle.dispatchEvent(new DragEvent('dragend', event))
+    })()`)
+    check('dragging a section grip updates the order', await until(sectionOrder + ' === "토론,채팅방,채널"'))
+    const starred = [['채팅방', '둘'], ['토론', '추가 토론'], ['채널', '자료']]
+    for (const [label, name] of starred) await press(favorite(label, name))
+    check('a favorite rises to the top of its own section without opening any room', await until(starred.map(([label, name]) =>
+      firstRoom(label) + ' === ' + JSON.stringify(name) + ' && ' + q(favorite(label, name)) + '?.getAttribute("aria-pressed") === "true"').join(' && ')) &&
+      server.calls.history === 0 && server.calls.writes === 0)
+    const discussionTitle = section('토론') + ' .rocketchat-room-group-title'
+    await press(discussionTitle)
+    const discussionCollapsed = q(discussionTitle) + '?.getAttribute("aria-expanded") === "false" && ' +
+      q(section('토론') + ' ul') + '?.hidden && ' + firstRoom('채팅방') + ' === "둘"'
+    check('a section title independently collapses its rooms and keeps its count', await until(discussionCollapsed + ' && ' +
+      q(discussionTitle + ' span') + '?.textContent === "2"'))
+    await press('#workspace-tab-history')
+    await until('!' + q('.rocketchat-rooms'))
+    await press(tab)
+    check('reopening the tab restores section order, collapsed state and favorites', await until(
+      sectionOrder + ' === "토론,채팅방,채널" && ' + discussionCollapsed + ' && ' + firstRoom('채널') + ' === "자료"'))
+    await driver.shot('rocketchat-room-preferences')
+    await press(discussionTitle)
+    check('expanding the section brings back its pinned room', await until(firstRoom('토론') + ' === "추가 토론"'))
+    for (const [label, name] of starred) await press(favorite(label, name))
+    check('unfavoriting restores the ordinary ordering and keeps the unread badge', await until(
+      firstRoom('채팅방') + ' === "하나" && ' + firstRoom('토론') + ' === "검토 토론" && ' + firstRoom('채널') + ' === "일반" && ' +
+      q(badge) + '?.textContent === "2"'))
+    await press('[aria-label="채팅방 위로 이동"]')
+    await until(sectionOrder + ' === "채팅방,토론,채널"')
     await press('.sidebar-toggle')
     check('folding the left sidebar keeps both previews and the Rocket.Chat tab stays on the right', await until(
       '!' + q('.rail-summary .rocketchat-count') + ' && document.querySelectorAll(".rail-group[data-peek-target]").length === 2 && !!' + q(room)))

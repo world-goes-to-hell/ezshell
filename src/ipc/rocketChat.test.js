@@ -79,6 +79,24 @@ describe('Rocket.Chat IPC', () => {
     expect(await rejected.ask('settings-get')).toMatchObject({ enabled: false, hasToken: false })
   })
 
+  it('keeps the room preferences key across token changes and gives a different server its own key', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const key = () => f.notify.mock.lastCall?.[1].accountKey
+    await f.ask('settings-save', settingsInput)
+    expect(key()).toBeUndefined()
+    await f.ask('rooms')
+    const first = key()
+    expect(first).toMatch(/^[0-9a-f]{64}$/)
+    await f.ask('settings-save', { ...settingsInput, token: 'updated-test-token' })
+    await f.ask('rooms')
+    expect(key()).toBe(first)
+    await f.ask('settings-save', { ...settingsInput, baseUrl: 'https://other.example.com' })
+    await f.ask('rooms')
+    expect(key()).toMatch(/^[0-9a-f]{64}$/)
+    expect(key()).not.toBe(first)
+  })
+
   it('composes only messages main has read in that room and strips attachment links', async () => {
     const f = fixture()
     await f.ask('settings-save', settingsInput)

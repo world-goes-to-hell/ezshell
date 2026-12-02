@@ -1119,6 +1119,7 @@ export interface RocketChatUnread {
   enabled: boolean
   roomsLoaded: boolean
   needsToken?: boolean
+  accountKey?: string
 }
 
 export interface WorkspaceGitCommit {

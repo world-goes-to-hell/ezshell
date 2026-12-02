@@ -112,9 +112,12 @@ function startRocketChatServer() {
       if (url.pathname === '/api/v1/subscriptions.get') {
         calls.rooms++
         return json({ update: [
-          { rid: 'channel1', t: 'c', name: '일반', unread: 0 },
-          { rid: 'discussion1', t: 'p', prid: 'channel1', fname: '검토 토론', open: false, unread: 0 },
-          { rid: 'room1', t: 'd', name: 'hana', fname: '하나', unread: 2, userMentions: 1 }
+          { rid: 'channel1', t: 'c', name: '일반', _updatedAt: '2026-12-01T09:00:00.000Z', unread: 0 },
+          { rid: 'discussion1', t: 'p', prid: 'channel1', fname: '검토 토론', _updatedAt: '2026-12-01T09:00:00.000Z', open: false, unread: 0 },
+          { rid: 'room1', t: 'd', name: 'hana', fname: '하나', unread: 2, userMentions: 1 },
+          { rid: 'channel2', t: 'c', name: '자료', unread: 0 },
+          { rid: 'discussion2', t: 'p', prid: 'channel1', fname: '추가 토론', unread: 0 },
+          { rid: 'room2', t: 'd', name: 'two', fname: '둘', unread: 0 }
         ] })
       }
       const roomId = url.searchParams.get('roomId')

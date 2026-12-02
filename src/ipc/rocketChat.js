@@ -75,9 +75,11 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   function publish() {
     if (isLocked()) return
     const list = [...rooms.values()]
+    const { enabled, baseUrl, userId } = settings.get()
     notify('rocketchat-unread', {
       rooms: list, unread: list.reduce((total, room) => total + room.unread, 0),
-      enabled: settings.get().enabled, needsToken, roomsLoaded
+      enabled, needsToken, roomsLoaded,
+      ...(roomsLoaded && { accountKey: createHash('sha256').update(JSON.stringify([baseUrl, userId])).digest('hex') })
     })
   }
 

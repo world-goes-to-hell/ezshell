@@ -28,19 +28,73 @@
 .rocketchat-rooms { min-height: 0; overflow-y: auto; }
 .rocketchat-room-group {
   display: flex;
-  gap: 6px;
-  margin: 0;
-  padding: 6px 10px;
+  align-items: center;
+  padding-inline: 6px 4px;
   border-block-end: 1px solid var(--border);
   background: var(--bg-tertiary);
   color: var(--text-secondary);
-  font-size: 12px;
 }
-.rocketchat-room {
+
+.rocketchat-room-group[data-drop-edge="top"] { box-shadow: inset 0 2px var(--accent); }
+.rocketchat-room-group[data-drop-edge="bottom"] { box-shadow: inset 0 -2px var(--accent); }
+
+.rocketchat-room-group-grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  min-height: 24px;
+  cursor: grab;
+  user-select: none;
+}
+
+.rocketchat-room-group-grip:active { cursor: grabbing; }
+
+.rocketchat-room-group-heading { flex: 1; min-width: 0; margin: 0; }
+.rocketchat-room-group-title {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
+  padding: 6px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rocketchat-room-group-title:is(:hover, :focus-visible) { background: var(--bg-modifier-hover); color: var(--text-primary); }
+
+.rocketchat-list-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.rocketchat-list-action:disabled { opacity: 0.35; cursor: default; }
+.rocketchat-list-action:not(:disabled):is(:hover, :focus-visible) { background: var(--bg-modifier-hover); color: var(--text-primary); }
+.rocketchat-list-action[aria-pressed="true"] { color: var(--accent); }
+
+.rocketchat-room-row { display: flex; align-items: center; padding-inline-end: 4px; }
+.rocketchat-room-row:is(:hover, :focus-within) { background: var(--bg-modifier-hover); }
+
+.rocketchat-room {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   min-height: 29px;
   padding: 4px 8px 4px 12px;
   border: 0;
@@ -51,7 +105,6 @@
   cursor: pointer;
 }
 
-.rocketchat-room:is(:hover, :focus-visible) { background: var(--bg-modifier-hover); }
 .rocketchat-room-name {
   flex: 1;
   overflow: hidden;
