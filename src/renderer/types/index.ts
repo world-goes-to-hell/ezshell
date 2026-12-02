@@ -1098,6 +1098,7 @@ export interface RocketChatMessage {
   ts: string
   user: string
   name: string
+  mine: boolean
   text: string
   system: string | null
   threadId: string | null
@@ -1781,6 +1782,9 @@ declare global {
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
       onRocketChatRoomSync: (callback: (change: RocketChatRoomSync) => void) => () => void
       rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
+      rocketChatSendAttachments: (input: { roomId: string; viewId: string; text: string; replyToId?: string;
+        files: { id: string; name: string; type: string; data: ArrayBuffer }[] }) =>
+        Promise<RocketChatResult<{ sent: { id: string; message: RocketChatMessage }[]; error?: string }>>
       rocketChatReact: (input: { roomId: string; viewId: string; messageId: string; emoji: string; shouldReact: boolean }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
       rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<RocketChatAgentDraft>>
       rocketChatSendToAgent: (input: { draftId: string; to: string; text: string; folder?: string; attachmentIds: string[] }) => Promise<RocketChatResult>

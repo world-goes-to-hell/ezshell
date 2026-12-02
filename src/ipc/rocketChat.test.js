@@ -68,6 +68,22 @@ describe('Rocket.Chat IPC', () => {
     expect(f.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('only accepts bounded attachment bytes in the open room of the unlocked main frame', async () => {
+    const f = fixture()
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const file = { id: viewId, name: '메모.txt', type: 'text/plain', data: new ArrayBuffer(1) }
+    const input = { ...roomView, text: '', files: [file] }
+    expect((await f.ask('send-attachments', input)).success).toBe(false)
+    await f.ask('history', { ...roomView, start: true })
+    expect((await f.ask('send-attachments', input, { ...event, senderFrame: {} })).success).toBe(false)
+    expect((await f.ask('send-attachments', { ...input, files: [file, file] })).success).toBe(false)
+    expect((await f.ask('send-attachments', { ...input, files: [{ ...file, name: '../outside.txt' }] })).success).toBe(false)
+    expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: '/outside.txt' }] })).success).toBe(false)
+    expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: new ArrayBuffer(20 * 1024 * 1024 + 1) }] })).success).toBe(false)
+    expect(f.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname.includes('/rooms.media/'))).toBe(false)
+  })
+
   it('requires the configured account and does not reuse its token for a different server', async () => {
     const f = fixture()
     expect(await f.ask('settings-save', settingsInput)).toEqual({ success: true, username: 'tester' })

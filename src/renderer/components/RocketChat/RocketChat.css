@@ -68,6 +68,20 @@
 
 .rocketchat-room-group-title:is(:hover, :focus-visible) { background: var(--bg-modifier-hover); color: var(--text-primary); }
 
+.rocketchat-section-count {
+  flex: none;
+  min-width: 16px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  text-align: center;
+}
+
 .rocketchat-list-action {
   display: grid;
   place-items: center;
@@ -172,6 +186,25 @@
 .rocketchat-room-presence[data-presence="online"] { color: var(--success); }
 .rocketchat-room-alert { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
+.rocketchat-theme-swatch {
+  display: grid;
+  flex: none;
+  place-items: center end;
+  width: 23px;
+  height: 16px;
+  padding-inline-end: 3px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.rocketchat-theme-swatch::after {
+  content: '';
+  width: 9px;
+  height: 6px;
+  background: currentColor;
+  border-radius: var(--radius-sm);
+}
+
 .rocketchat-history-bar {
   flex-wrap: wrap;
   justify-content: space-between;
@@ -230,7 +263,7 @@
 
 .rocketchat-message {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 28px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
   padding: 4px 6px;
@@ -239,17 +272,47 @@
 
 .rocketchat-message[data-group-start] { margin-block-start: 7px; }
 .rocketchat-message:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.rocketchat-message-content { grid-column: 2; display: grid; gap: 4px; min-width: 0; }
-.rocketchat-message-time { grid-column: 3; }
+.rocketchat-message-content {
+  grid-column: 2;
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rocketchat-message[data-mine] .rocketchat-message-content { justify-items: end; }
+
+.rocketchat-message-line {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.rocketchat-message[data-mine] .rocketchat-message-line { flex-direction: row-reverse; }
+
+.rocketchat-message-bubble {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.rocketchat-message[data-mine] .rocketchat-message-bubble {
+  background: var(--chat-outgoing, var(--accent-muted));
+}
 
 .rocketchat-message[data-selecting] {
-  grid-template-columns: 18px 28px minmax(0, 1fr) auto;
+  grid-template-columns: 18px 28px minmax(0, 1fr);
   cursor: pointer;
 }
 
 .rocketchat-message[data-selecting] .rocketchat-avatar { grid-column: 2; }
 .rocketchat-message[data-selecting] .rocketchat-message-content { grid-column: 3; }
-.rocketchat-message[data-selecting] .rocketchat-message-time { grid-column: 4; }
 .rocketchat-message[data-selecting] > input { grid-column: 1; margin: 4px 0 0; accent-color: var(--accent); }
 .rocketchat-message[data-selecting]:hover { background: var(--bg-hover); }
 .rocketchat-message[data-selected], .rocketchat-message[data-selected]:hover {
@@ -272,7 +335,8 @@
 
 .rocketchat-author { color: var(--text-primary); overflow-wrap: anywhere; font-size: 13px; }
 .rocketchat-message-time {
-  margin-block-start: 3px;
+  flex: none;
+  padding-block-end: 2px;
   color: var(--text-secondary);
   font-size: 11px;
   white-space: nowrap;
@@ -315,6 +379,8 @@
   flex-wrap: wrap;
   gap: 4px;
 }
+
+.rocketchat-message[data-mine] .rocketchat-reactions { justify-content: flex-end; }
 
 .rocketchat-quick-reactions,
 .rocketchat-reaction-grid {
@@ -401,15 +467,23 @@ button.rocketchat-reaction:enabled:hover { background: var(--bg-hover); }
 .rocketchat-composer {
   flex: none;
   margin: 0;
-  padding: 10px 16px;
+  padding: 10px 16px 12px;
   border-block-start: 1px solid var(--border);
 }
+
+.rocketchat-compose-box {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+}
+
+.rocketchat-compose-box:focus-within { border-color: var(--chat-focus, var(--accent)); }
 
 .rocketchat-reply {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-block-end: 8px;
+  margin: 6px 6px 0;
   padding: 4px 6px 4px 8px;
   border-inline-start: 2px solid var(--accent);
   border-radius: var(--radius-sm);
@@ -424,39 +498,117 @@ button.rocketchat-reaction:enabled:hover { background: var(--bg-hover); }
 .rocketchat-reply :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rocketchat-reply .modal-close-btn { position: static; flex: none; width: 26px; height: 26px; }
 
-.rocketchat-compose-row {
+.rocketchat-draft-files {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 118px;
+  overflow: auto;
+  margin: 6px 10px 0;
+  padding: 0;
+  list-style: none;
 }
 
-.rocketchat-compose-row > textarea {
-  flex: 1;
+.rocketchat-draft-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  max-width: 100%;
   min-width: 0;
-  max-height: 180px;
-  padding: 8px 10px;
-  resize: vertical;
+  padding: 4px 5px 4px 7px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-primary);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.rocketchat-draft-file > :is(svg, small) { flex: none; }
+.rocketchat-draft-file > img { flex: none; width: 32px; height: 32px; object-fit: contain; }
+.rocketchat-draft-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rocketchat-draft-file .modal-close-btn { position: static; flex: none; width: 26px; height: 26px; }
+
+.rocketchat-compose-box > textarea {
+  display: block;
+  inline-size: 100%;
+  field-sizing: content;
+  min-block-size: calc(1lh + 18px);
+  max-block-size: calc(6lh + 18px);
+  padding: 9px 12px;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  background: transparent;
   color: var(--text-primary);
   font: inherit;
   line-height: 1.5;
 }
 
-.rocketchat-post {
+.rocketchat-compose-box > textarea::placeholder { color: var(--text-secondary); }
+.rocketchat-compose-box > textarea:focus { outline: none; }
+
+.rocketchat-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 0 6px 6px;
+}
+
+.rocketchat-compose-actions > button {
   display: inline-flex;
   flex: none;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 10px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
-.rocketchat-composer-status {
-  margin-block-start: 5px;
+.rocketchat-compose-actions .rocketchat-attach {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.rocketchat-compose-actions .rocketchat-attach:enabled:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.rocketchat-compose-actions .rocketchat-post { margin-inline-start: auto; }
+.rocketchat-compose-actions > button:disabled {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  cursor: default;
+}
+.rocketchat-compose-actions .rocketchat-attach:disabled { opacity: 0.6; }
+
+.rocketchat-compose-shortcuts {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px 10px;
   color: var(--text-secondary);
   font-size: 11px;
 }
+.rocketchat-compose-shortcuts > span { white-space: nowrap; }
+.rocketchat-compose-shortcuts kbd {
+  display: inline-block;
+  padding-inline: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font: inherit;
+}
+
+.rocketchat-composer-notice { color: var(--text-secondary); font-size: 12px; }
+.rocketchat-composer-error { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+
 .copied-text-extra-fields {
   min-width: 0;
   padding: 0;

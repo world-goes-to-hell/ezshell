@@ -7,6 +7,8 @@ import './RocketChat.css'
 
 const EMPTY: RocketChatUnread = { enabled: false, rooms: [], unread: 0, roomsLoaded: false }
 const MIB = 1024 * 1024
+const ROOM_LIST_REFRESH_MS = 5000
+const ROOM_LIST_MAX_BACKOFF_MS = 60_000
 
 function fileSize(size: number) {
   if (size < 1024) return `${size} B`
@@ -178,7 +180,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                 <button type="button" className="rocketchat-room-group-title" aria-expanded={!collapsed} aria-controls={listId}
                   title={label + (collapsed ? ' 펼치기' : ' 접기')} onClick={() => toggleSection(id)}>
                   <Chevron size={14} aria-hidden="true" />
-                  {label} <span>{entries.length}</span>
+                  {label} <span className="rocketchat-section-count">{entries.length}</span>
                 </button>
               </h3>
               <button type="button" className="rocketchat-list-action" aria-label={label + ' 위로 이동'} title="위로 이동"
@@ -221,6 +223,40 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
 }
 
 export function RocketChatWorkspace({ snapshot }: { snapshot: RocketChatUnread }) {
+  useEffect(() => {
+    if (!snapshot.enabled || snapshot.needsToken) return
+    let stopped = false
+    let refreshing = false
+    let timer: number | undefined
+    let delay = ROOM_LIST_REFRESH_MS
+
+    async function refresh() {
+      if (stopped || refreshing || document.hidden) return
+      window.clearTimeout(timer)
+      refreshing = true
+      const result = await window.electronAPI.rocketChatRooms().catch(() => null)
+      refreshing = false
+      if (stopped || document.hidden) return
+      delay = result?.success ? ROOM_LIST_REFRESH_MS : Math.min(delay * 2, ROOM_LIST_MAX_BACKOFF_MS)
+      timer = window.setTimeout(refresh, delay)
+    }
+
+    function onVisibilityChange() {
+      if (document.hidden) window.clearTimeout(timer)
+      else void refresh()
+    }
+
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    void refresh()
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [snapshot.enabled, snapshot.needsToken])
+
   return (
     <>
       <div className="workspace-browser-header">

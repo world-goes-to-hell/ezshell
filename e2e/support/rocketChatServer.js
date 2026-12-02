@@ -18,6 +18,7 @@ function startRocketChatServer() {
   const subscriptions = new Map()
   const roomStreams = new Set()
   const accountStreams = new Set()
+  let accountOffline = false
   const rooms = [
     { rid: 'channel1', t: 'c', name: '일반', _updatedAt: '2026-12-01T09:00:00.000Z', unread: 0 },
     { rid: 'discussion1', t: 'p', prid: 'channel1', fname: '검토 토론', _updatedAt: '2026-12-01T09:00:00.000Z', open: false, unread: 0 },
@@ -36,6 +37,8 @@ function startRocketChatServer() {
   const emitMessage = message => emit('stream-room-messages', message.rid, {
     ...message, ts: { $date: Date.parse(message.ts) }, _updatedAt: { $date: Date.parse(message._updatedAt) }
   })
+  const uploads = new Map()
+  let rejectUploadName = ''
   const start = Date.parse('2026-12-01T01:00:00.000Z')
   const dmStart = Date.parse('2026-11-30T14:30:00.000Z')
   const recentText = {
@@ -51,7 +54,8 @@ function startRocketChatServer() {
     _id: 'message' + index, rid: 'room1',
     ts: new Date(dmStart + index * 60_000).toISOString(),
     msg: recentText[index] ?? '테스트 메시지 ' + index,
-    u: index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
+    u: index === 54 ? { _id: 'user1', username: 'fixture-account', name: '테스트 계정' }
+      : index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
     ...(index === 59 && { tmid: 'message56', attachments: [...files].map(([link, data]) => ({
       title: link.includes('/fixturefile/') ? '상태표' : 'notes.txt',
@@ -107,7 +111,45 @@ function startRocketChatServer() {
         if (request.method !== 'POST') return json({ success: false }, 405)
         const chunks = []
         for await (const chunk of request) chunks.push(chunk)
-        const body = JSON.parse(Buffer.concat(chunks))
+        const bytes = Buffer.concat(chunks)
+        const upload = /^\/api\/v1\/rooms\.media\/(room1|channel1|discussion1)$/.exec(url.pathname)
+        if (upload) {
+          try {
+            const form = await new Response(bytes, { headers: { 'Content-Type': request.headers['content-type'] } }).formData()
+            const file = form.get('file')
+            if (!file || typeof file === 'string') return json({ success: false }, 400)
+            const id = 'upload' + (uploads.size + 1)
+            uploads.set(id, { roomId: upload[1], name: file.name, type: file.type, data: Buffer.from(await file.arrayBuffer()) })
+            return json({ success: true, file: { _id: id, url: '/file-upload/' + id + '/' + encodeURIComponent(file.name) } })
+          } catch {
+            return json({ success: false }, 400)
+          }
+        }
+        const body = JSON.parse(bytes)
+        const confirm = /^\/api\/v1\/rooms\.mediaConfirm\/([^/]+)\/([^/]+)$/.exec(url.pathname)
+        if (confirm) {
+          const [, roomId, fileId] = confirm
+          const uploaded = uploads.get(fileId)
+          if (!uploaded || uploaded.roomId !== roomId || (body.tmid && findMessage(body.tmid)?.rid !== roomId)) {
+            return json({ success: false }, 400)
+          }
+          if (uploaded.name === rejectUploadName) {
+            rejectUploadName = ''
+            return json({ success: false, errorType: 'error-invalid-file-type' }, 415)
+          }
+          const link = '/file-upload/' + fileId + '/' + encodeURIComponent(uploaded.name)
+          const saved = {
+            _id: 'filemessage' + posted.size, rid: roomId, msg: body.msg ?? '', ts: new Date().toISOString(),
+            u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' },
+            file: { _id: fileId, name: uploaded.name, type: uploaded.type },
+            attachments: [{ title: uploaded.name, title_link: link, ...(uploaded.type.startsWith('image/') && { image_url: link }) }],
+            ...(body.tmid && { tmid: body.tmid })
+          }
+          saved._updatedAt = saved.ts
+          posted.set(saved._id, saved)
+          emitMessage(saved)
+          return json({ success: true, message: saved })
+        }
         if (url.pathname === '/api/v1/chat.react') {
           const { messageId, emoji, shouldReact } = body
           const message = findMessage(messageId)
@@ -222,6 +264,7 @@ function startRocketChatServer() {
           if (frame.name === 'stream-room-messages') roomStreams.add(socket)
           if (roomStreams.has(socket) && frame.id === 'deletions') calls.socketReady++
           if (frame.id === 'rooms-changed') {
+            if (accountOffline) return socket.terminate()
             accountStreams.add(socket)
             calls.accountReady++
           }
@@ -230,7 +273,13 @@ function startRocketChatServer() {
       })
     })
     server.listen(0, '127.0.0.1', () => resolve({
-      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage, attachment, addIncoming, editIncoming, deleteIncoming,
+      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage, attachment, uploads, addIncoming, editIncoming, deleteIncoming,
+      rejectNextUploadOf: name => { rejectUploadName = name },
+      disableAccountStream: () => {
+        accountOffline = true
+        for (const socket of accountStreams) socket.terminate()
+      },
+      setDirectSubscription: (unread, userMentions) => { Object.assign(rooms.find(room => room.rid === 'room1'), { unread, userMentions }) },
       startSendLimit: () => { sendWindow = { used: 0, resetAt: Date.now() + 60_000 } },
       limitNextSync: () => { limitNextSync = true },
       disconnectStreams: () => { for (const socket of roomStreams) socket.terminate() },

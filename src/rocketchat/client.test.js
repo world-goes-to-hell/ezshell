@@ -50,6 +50,64 @@ function historyServer(seen = []) {
 }
 
 const credentials = { userId: 'uid1', token: 'tok-secret-1' }
+const uploadRoom = { id: 'room1', type: 'c' }
+const uploadFixture = { name: '화면 캡처.png', type: 'image/png', data: Buffer.from([137, 80, 255, 0]) }
+const uploadMessage = {
+  _id: 'posted1', rid: 'room1', ts: '2026-12-01T09:00:00.000Z', msg: '확인해 주세요',
+  tmid: 'root1', u: { _id: credentials.userId, username: 'tester' },
+  file: { _id: 'upload1' }, attachments: [{ title: '화면 캡처.png', image_type: 'image/png' }]
+}
+
+it('uploads original bytes and confirms the caption and reply in the same room', async () => {
+  const seen = []
+  const client = createRocketChatClient({ baseUrl: 'https://example.com/rc', ...credentials, fetchImpl: async (url, init) => {
+    seen.push({ url, init })
+    return Response.json(seen.length === 1 ? { success: true, file: { _id: 'upload1' } } : { success: true, message: uploadMessage })
+  } })
+  await expect(client.sendAttachment(uploadRoom, uploadFixture, uploadMessage.msg, 'root1', {})).resolves.toMatchObject({
+    id: 'posted1', mine: true, threadId: 'root1', attachments: [{ title: uploadFixture.name, kind: 'image' }]
+  })
+  expect(seen.map(item => new URL(item.url).pathname)).toEqual(['/rc/api/v1/rooms.media/room1', '/rc/api/v1/rooms.mediaConfirm/room1/upload1'])
+  expect(seen[0].init).toMatchObject({ redirect: 'error', method: 'POST', headers: { 'X-Auth-Token': credentials.token } })
+  expect(seen[0].init.headers).not.toHaveProperty('Content-Type')
+  const blob = seen[0].init.body.get('file')
+  expect({ name: blob.name, type: blob.type, bytes: Buffer.from(await blob.arrayBuffer()) })
+    .toEqual({ name: uploadFixture.name, type: uploadFixture.type, bytes: uploadFixture.data })
+  expect(JSON.parse(seen[1].init.body)).toEqual({ msg: uploadMessage.msg, tmid: 'root1' })
+})
+
+it('uses the older multipart endpoint when the temporary-upload route returns 404', async () => {
+  const posts = []
+  const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, fetchImpl: async (url, init) => {
+    posts.push([new URL(url).pathname, [...init.body.keys()]])
+    if (posts.length === 1) return Response.json({}, { status: 404 })
+    expect(init.body.get('msg')).toBe(uploadMessage.msg)
+    expect(init.body.get('tmid')).toBe('root1')
+    return Response.json({ success: true, message: uploadMessage })
+  } })
+  await expect(client.sendAttachment(uploadRoom, uploadFixture, uploadMessage.msg, 'root1', {})).resolves.toMatchObject({ id: 'posted1' })
+  expect(posts).toEqual([['/api/v1/rooms.media/room1', ['file']], ['/api/v1/rooms.upload/room1', ['file', 'msg', 'tmid']]])
+})
+
+it('checks the history by uploaded file ID on an ambiguous confirmation without reposting it', async () => {
+  const paths = []
+  let visible = false
+  const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, fetchImpl: async (url, init) => {
+    const path = new URL(url).pathname
+    paths.push(path)
+    if (path.endsWith('rooms.media/room1')) return Response.json({ file: { _id: 'upload1' } })
+    if (path.endsWith('rooms.mediaConfirm/room1/upload1')) throw new Error('response lost')
+    expect(init.method).toBeUndefined()
+    return Response.json({ messages: visible ? [uploadMessage] : [] })
+  } })
+  const delivery = {}
+  await expect(client.sendAttachment(uploadRoom, uploadFixture, uploadMessage.msg, 'root1', delivery)).rejects.toThrow('전송 여부')
+  visible = true
+  await expect(client.sendAttachment(uploadRoom, uploadFixture, uploadMessage.msg, 'root1', delivery)).resolves.toMatchObject({ id: 'posted1' })
+  expect(paths).toEqual([
+    '/api/v1/rooms.media/room1', '/api/v1/rooms.mediaConfirm/room1/upload1', '/api/v1/channels.history', '/api/v1/channels.history'
+  ])
+})
 
 it('reads room changes since the supplied cursor and uses the server date for the next read', async () => {
   const requests = []
@@ -166,8 +224,25 @@ describe('createRocketChatClient', () => {
     expect(messages[0].system).toBe('uj')
     expect(messages[1].attachments).toEqual([{ title: 'error.png', kind: 'image', link: '/file-upload/x/error.png' }])
     expect(messages[2]).toEqual({ id: 'b', ts: '2026-11-01T00:02:00.000Z', user: 'hong', name: '', text: '두번째',
-      system: null, threadId: 'a', attachments: [], reactions: [] })
+      mine: false, system: null, threadId: 'a', attachments: [], reactions: [] })
     expect(JSON.stringify(messages)).not.toContain('drop me')
+  })
+
+  it('identifies the signed-in sender by user ID and uses the account name when the ID is omitted', async () => {
+    const senders = [
+      { _id: credentials.userId, username: 'previous-name' },
+      { _id: 'someoneElse', username: 'tester' },
+      { username: 'tester' },
+      { name: 'tester' }
+    ]
+    const fetchImpl = async () => Response.json({ messages: senders.map((u, index) => ({
+      _id: 'sender' + index, rid: 'room1', ts: '2026-11-01T00:00:00.000Z', msg: '메시지', u
+    })) })
+    const { messages } = await createRocketChatClient({
+      baseUrl: 'https://example.com', ...credentials, username: 'tester', fetchImpl
+    }).history({ id: 'room1', type: 'c' })
+    expect(messages.map(message => message.mine)).toEqual([true, false, true, false])
+    expect(messages[0]).not.toHaveProperty('userId')
   })
 
   it('pages back with latest and reaches every message even when the server caps the count', async () => {

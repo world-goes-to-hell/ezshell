@@ -103,6 +103,9 @@ async function readInbox(id) {
       q('.rocketchat-rooms [aria-label="토론"]') + '?.textContent.includes("검토 토론") && ' +
       q('.rocketchat-rooms [aria-label="채널"]') + '?.textContent.includes("일반") && ' +
       'document.querySelectorAll(".workspace-panel .rocketchat-room").length === 6') && server.calls.history === 0)
+    const sectionCount = label => q(section(label) + ' .rocketchat-section-count')
+    check('all three section headings show their total in a separate badge', await js(
+      ['채팅방', '토론', '채널'].map(label => sectionCount(label) + '?.textContent === "2"').join(' && ')))
     await driver.shot('rocketchat-workspace')
     await press('[aria-label="채널 위로 이동"]')
     check('a section can move with its arrow button', await until(sectionOrder + ' === "채팅방,채널,토론"'))
@@ -126,7 +129,7 @@ async function readInbox(id) {
     const discussionCollapsed = q(discussionTitle) + '?.getAttribute("aria-expanded") === "false" && ' +
       q(section('토론') + ' ul') + '?.hidden && ' + firstRoom('채팅방') + ' === "둘"'
     check('a section title independently collapses its rooms and keeps its count', await until(discussionCollapsed + ' && ' +
-      q(discussionTitle + ' span') + '?.textContent === "2"'))
+      sectionCount('토론') + '?.textContent === "2"'))
     await press('#workspace-tab-history')
     await until('!' + q('.rocketchat-rooms'))
     await press(tab)
@@ -157,7 +160,43 @@ async function readInbox(id) {
       'document.querySelectorAll(".rocketchat-day").length === 2 && ' +
       'document.querySelectorAll(".rocketchat-author").length < 49 && !' +
       q('.rocketchat-message input') + ' && !' + q('.rocketchat-send') + ' && !' + button('.rocketchat-picker-header', '메시지 선택')))
+    check('the account message from history hugs the right side while another sender stays on the left', await js(`(() => {
+      const mine = ${q('.rocketchat-message[data-message-id="message54"][data-mine]')}
+      const other = ${q('.rocketchat-message[data-message-id="message55"]:not([data-mine])')}
+      if (!mine || !other || mine.querySelector('.rocketchat-author')?.textContent !== '나') return false
+      const text = row => row.querySelector('.rocketchat-message-bubble').getBoundingClientRect()
+      const left = text(other)
+      const right = text(mine)
+      const area = mine.getBoundingClientRect()
+      return left.left - area.left < 60 && area.right - right.right < 16 &&
+        mine.querySelector('time').getBoundingClientRect().right <= right.left
+    })()`))
     await driver.shot('rocketchat-reading')
+    const chatInput = '.rocketchat-composer textarea'
+    const chatSend = '.rocketchat-composer button[type=submit]'
+    const inputSize = q(chatInput) + '.clientHeight'
+    const compactHeight = await js(inputSize)
+    check('the compact composer puts attachment and send on one row below the full-width text field', await js(`(() => {
+      const input = ${q(chatInput)}.getBoundingClientRect()
+      const attach = ${q('.rocketchat-attach')}.getBoundingClientRect()
+      const send = ${q(chatSend)}
+      const action = send.getBoundingClientRect()
+      return send.disabled && attach.top === action.top && attach.bottom === action.bottom &&
+        attach.top >= input.bottom && input.left <= attach.left && action.right <= input.right
+    })()`))
+    await setArea(chatInput, Array.from({ length: 18 }, (_, index) => `입력 높이 확인 ${index + 1}`).join('\n'))
+    check('the input grows to a limited height and leaves the latest message visible', await until(`(() => {
+      const input = ${q(chatInput)}
+      const transcript = ${q('.rocketchat-messages')}
+      return input.clientHeight > ${compactHeight} && input.clientHeight < input.scrollHeight &&
+        transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 3
+    })()`))
+    await setArea(chatInput, '이 조건에서 다시 확인해 볼게요.\n결과는 여기서 공유하겠습니다.')
+    await js(q(chatInput) + '.focus()')
+    await driver.shot('rocketchat-composer-preview')
+    await setArea(chatInput, '')
+    check('clearing the draft restores the compact height and disables send', await until(
+      inputSize + ' === ' + compactHeight + ' && ' + q(chatSend) + '.disabled'))
     const boxes = 'Array.from(document.querySelectorAll(".rocketchat-message input"))'
     await selectMessage(-3)
     check('selecting from the context menu checks the message and enables multi-selection', await until(
@@ -274,8 +313,6 @@ async function readInbox(id) {
     check('opening rooms and forwarding to an agent never posts to Rocket.Chat', server.calls.writes === 0)
 
     await press('.rocketchat-rooms [aria-label="채널"] .rocketchat-room')
-    const chatInput = '.rocketchat-composer textarea'
-    const chatSend = '.rocketchat-composer button[type=submit]'
     await until('!!' + q(chatInput) + ' && !' + q(chatInput) + '.disabled')
     await setArea(chatInput, '전송 거부 테스트')
     await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }))')
@@ -289,7 +326,7 @@ async function readInbox(id) {
     await driver.shot('rocketchat-room-composer')
     await press(chatSend)
     check('sending multiline chat posts once to the currently open channel and appends the message', await until(
-      q('.rocketchat-message-text') + '?.textContent === ' + JSON.stringify(chatText) + ' && ' + q(chatInput) + '.value === ""') &&
+      q('.rocketchat-message[data-mine] .rocketchat-message-text') + '?.textContent === ' + JSON.stringify(chatText) + ' && ' + q(chatInput) + '.value === ""') &&
       server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.writes === 2)
     const lostReply = '전송 응답 유실 테스트'
     await setArea(chatInput, lostReply)
@@ -310,22 +347,33 @@ async function readInbox(id) {
     const themeTrigger = q(picker + ' [aria-label^="채팅 테마"]')
     const themeChoice = label => '[...document.querySelectorAll(".rocketchat-picker [role=menuitemradio]")].find(el => el.textContent.trim() === ' +
       JSON.stringify(label) + ')'
-    const applyTheme = async label => {
-      await driver.click(...await driver.center(themeTrigger))
+    const pickTheme = async label => {
       if (!await until('!!' + themeChoice(label))) throw new Error('the chat theme menu did not open inside the dialog')
+      await js(themeChoice(label) + '.scrollIntoView({ block: "nearest" })')
       await driver.click(...await driver.center(themeChoice(label)))
     }
     const appColor = 'getComputedStyle(document.documentElement).getPropertyValue("--bg-primary")'
     const initialColor = await js(appColor)
-    await applyTheme('밝게')
+    await driver.click(...await driver.center(themeTrigger))
+    check('the palette offers the default and nine chat themes with swatches', await until(
+      'document.querySelectorAll(".rocketchat-picker [role=menuitemradio]").length === 10 && ' +
+      'document.querySelectorAll(".rocketchat-picker .rocketchat-theme-swatch").length === 9'))
+    await driver.shot('rocketchat-theme-options')
+    await pickTheme('종이 노트')
     check('a light chat theme applies only inside the chat dialog', await until(
       q(picker) + '?.dataset.chatTheme === "chat-paper" && getComputedStyle(' + q(picker) +
       ').colorScheme === "light"') && await js(appColor) === initialColor)
-    await applyTheme('어둡게')
+    await until(`[${q(picker)}, ${q(chatSend)}].every(element =>
+      !element.getAnimations().some(animation => animation.playState === 'running'))`)
+    await driver.shot('rocketchat-composer-light')
+    await driver.click(...await driver.center(themeTrigger))
+    await pickTheme('네온 시티')
+    check('a newly offered theme applies as soon as it is chosen', await until(
+      q(picker) + '?.dataset.chatTheme === "chat-neon" && ' + themeTrigger + '?.getAttribute("aria-label").includes("네온 시티")'))
     await press(picker + ' [aria-label="대화 닫기"]')
     await press(room)
     check('the selected dark chat theme is restored on reopening', await until(
-      q(picker) + '?.dataset.chatTheme === "chat-midnight" && getComputedStyle(' + q(picker) +
+      q(picker) + '?.dataset.chatTheme === "chat-neon" && getComputedStyle(' + q(picker) +
       ').colorScheme === "dark" && ' + countIs(49)))
     const lastRow = '[...document.querySelectorAll(".rocketchat-message")].at(-1)'
     const lastMessagePoint = async () => {
@@ -394,9 +442,54 @@ async function readInbox(id) {
     await setArea(chatInput, replyText)
     await press(chatSend)
     check('replying to a reply posts to the parent thread and clears the composer', await until(
-      lastRow + '?.querySelector(".rocketchat-thread")?.textContent === "스레드 답글" && ' +
+      lastRow + '?.hasAttribute("data-mine") && ' +
+      lastRow + '.querySelector(".rocketchat-thread")?.textContent === "스레드 답글" && ' +
       lastRow + '.textContent.includes(' + JSON.stringify(replyText) + ') && !' + reply) &&
       [...server.posted.values()].some(message => message.msg === replyText && message.rid === 'room1' && message.tmid === 'message56'))
+
+    await driver.openSubmenu(...await lastMessagePoint(), '리액션 더 보기')
+    await driver.pick('답글 달기')
+    const imageBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    await js(`(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.items.add(new File([new Uint8Array(${JSON.stringify([...imageBytes])})], '붙여넣은 이미지.png', { type: 'image/png' }))
+      ${q(chatInput)}.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    })()`)
+    const notesFile = path.join(profile, '첨부 메모.txt')
+    const noteBytes = Buffer.from('파일 원본 확인')
+    fs.writeFileSync(notesFile, noteBytes)
+    const { result: { root } } = await driver.send('DOM.getDocument')
+    const { result: { nodeId } } = await driver.send('DOM.querySelector', { nodeId: root.nodeId, selector: picker + ' input[type=file]' })
+    const fileSelection = await driver.send('DOM.setFileInputFiles', { nodeId, files: [notesFile] })
+    if (!fileSelection.result) throw new Error('the file input did not accept the test file')
+    await js(`(() => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File(['discard'], '제거할 파일.txt', { type: 'text/plain' }))
+      ${q('.rocketchat-composer')}.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+    })()`)
+    check('pasting, choosing and dropping files prepare the draft without uploading', await until(
+      'document.querySelectorAll(".rocketchat-draft-file").length === 3 && ' + q('.rocketchat-draft-file img') + '?.naturalWidth === 1') &&
+      server.uploads.size === 0)
+    await press('.rocketchat-draft-file [aria-label="제거할 파일.txt 첨부 제거"]')
+    await setArea(chatInput, '첨부를 확인해 주세요.')
+    await driver.shot('rocketchat-file-draft')
+    server.rejectNextUploadOf('첨부 메모.txt')
+    await press(chatSend)
+    check('after a partial send the confirmed image appears while the rejected file stays in the draft', await until(
+      q('.rocketchat-composer [role=alert]') + '?.textContent.includes("허용하지 않는 파일 형식") && ' +
+      q('.rocketchat-draft-files') + '?.textContent.includes("첨부 메모.txt") && !' +
+      q('.rocketchat-draft-files') + '?.textContent.includes("붙여넣은 이미지.png") && ' +
+      q(chatInput) + '?.value === "" && ' + lastRow + '?.hasAttribute("data-mine") && ' +
+      lastRow + '.textContent.includes("[첨부: 붙여넣은 이미지.png]")'))
+    await press(chatSend)
+    check('the remaining file sends without text, and the two originals arrive once in the reply thread', await until(
+      '!' + q('.rocketchat-draft-files') + ' && ' + q('.rocketchat-messages') + '?.textContent.includes("[첨부: 첨부 메모.txt]")') &&
+      server.uploads.size === 2 &&
+      [...server.uploads.values()].some(file => file.name === '붙여넣은 이미지.png' && file.type === 'image/png' && file.data.equals(imageBytes)) &&
+      [...server.uploads.values()].some(file => file.name === '첨부 메모.txt' && file.data.equals(noteBytes)) &&
+      JSON.stringify([...server.posted.values()].filter(message => message.file).map(({ rid, tmid, msg }) => [rid, tmid, msg])) ===
+        JSON.stringify([['room1', 'message56', '첨부를 확인해 주세요.'], ['room1', 'message56', '']]))
+
     const atBottom = '(' + transcript + '.scrollHeight - ' + transcript + '.scrollTop - ' + transcript + '.clientHeight < 3)'
     const liveRow = id => q('.rocketchat-message[data-message-id="' + id + '"]')
     await until(atBottom)
@@ -466,6 +559,16 @@ async function readInbox(id) {
     check('reconnecting the account stream refreshes the room list once to fill in missed changes',
       await until(q(badge) + '?.textContent === "8"', 8500) &&
       server.calls.rooms === listRequests + 1 && server.calls.accountReady === accountConnections + 1)
+
+    const directRoom = q(section('채팅방') + ' .rocketchat-room-name[title="하나"]') + '?.closest("button")'
+    server.disableAccountStream()
+    server.setDirectSubscription(0, 0)
+    check('a read on the server clears the room unread and mention badges before the background poll', await until(
+      '!' + q(badge) + ' && !!' + directRoom + ' && !' + directRoom + '?.querySelector(".rocketchat-count, .rocketchat-mentions")', 8500))
+    server.setDirectSubscription(1, 0)
+    await js('window.dispatchEvent(new Event("focus"))')
+    check('returning to the app refreshes the badges immediately', await until(
+      q(badge) + '?.textContent === "1" && ' + directRoom + '?.querySelector(".rocketchat-count")?.textContent === "1"', 3000))
 
     await openSettings()
     await press(settings + ' input[role=switch]')

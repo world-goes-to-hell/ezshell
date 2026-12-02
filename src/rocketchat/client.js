@@ -9,6 +9,7 @@ const MAX_PAGE = 100
 const SYNC_OVERLAP_MS = 2000
 const MAX_RETRY_429 = 3
 const MAX_WAIT_MS = 30_000
+const UPLOAD_TIMEOUT_MS = 120_000
 const MAX_TEXT = 65_536
 const HISTORY_ENDPOINTS = { c: 'channels.history', p: 'groups.history', d: 'im.history' }
 const ID_PATTERN = /^[A-Za-z0-9]{1,64}$/
@@ -79,8 +80,8 @@ const hot = room => (room.unread > 0 || room.mentions > 0 || room.alert ? 1 : 0)
 const sortRooms = rooms => rooms.sort((a, b) => hot(b) - hot(a) || b.updatedAt.localeCompare(a.updatedAt) ||
   a.displayName.localeCompare(b.displayName))
 
-function validateMessageText(text) {
-  if (typeof text !== 'string' || !text.trim()) return '보낼 메시지를 입력해 주세요.'
+function validateMessageText(text, { allowEmpty = false } = {}) {
+  if (typeof text !== 'string' || (!allowEmpty && !text.trim())) return '보낼 메시지를 입력해 주세요.'
   if (text.length > MAX_TEXT) return '메시지가 너무 깁니다.'
   return null
 }
@@ -94,6 +95,17 @@ function sendRejection(status, errorType) {
   return null
 }
 
+function attachmentRejection(status, errorType) {
+  if (status === 413 || ['error-file-too-large', 'error-file-too-big'].includes(errorType)) {
+    return '로켓챗 서버의 첨부 용량 한도를 초과했습니다.'
+  }
+  if (status === 415 || errorType === 'error-invalid-file-type') return '로켓챗 서버에서 허용하지 않는 파일 형식입니다.'
+  return sendRejection(status, errorType)
+}
+
+const fileIdOf = message => message?.file?._id ?? message?.files?.[0]?._id
+const ambiguousWrite = error => error.code === 'network' || error.code === 'bad-response' || error.status >= 500
+
 // X-RateLimit-Reset is the epoch ms when the window opens again
 function rateLimitWait(response, nowMs) {
   const reset = Number(response.headers.get('x-ratelimit-reset'))
@@ -105,7 +117,8 @@ function rateLimitWait(response, nowMs) {
 }
 
 // Attachment links stay in main. The renderer sees only a display name and kind.
-function normalizeMessage(raw, username) {
+function normalizeMessage(raw, username, userId) {
+  const sender = raw.u
   const updatedAt = rocketChatTime(raw._updatedAt)
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => ({
@@ -119,8 +132,9 @@ function normalizeMessage(raw, username) {
     id: String(raw._id),
     ts: rocketChatTime(raw.ts),
     ...(updatedAt && { updatedAt }),
-    user: label(raw.u?.username),
-    name: label(raw.u?.name),
+    user: label(sender?.username),
+    name: label(sender?.name),
+    mine: sender?._id ? sender._id === userId : Boolean(username && sender?.username === username),
     text: typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : '',
     system: typeof raw.t === 'string' ? raw.t : null,
     threadId: typeof raw.tmid === 'string' && raw.tmid ? raw.tmid : null,
@@ -146,23 +160,24 @@ function createRocketChatClient({
     throw new RocketChatError('유저 ID와 토큰이 필요합니다.', { code: 'no-credentials' })
   }
 
-  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false } = {}) {
+  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false, requestTimeout = timeoutMs } = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) query.set(key, String(value))
     }
     const url = `${base}/api/v1/${endpoint}${query.size ? `?${query}` : ''}`
     const writing = post !== undefined
+    const multipart = post instanceof FormData
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted()
       const startedAt = trackTime ? now() : 0
       let response
       try {
-        const timeout = AbortSignal.timeout(timeoutMs)
+        const timeout = AbortSignal.timeout(requestTimeout)
         response = await fetchImpl(url, {
           headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'application/json',
-            ...(writing && { 'Content-Type': 'application/json' }) },
-          ...(writing && { method: 'POST', body: JSON.stringify(post) }),
+            ...(writing && !multipart && { 'Content-Type': 'application/json' }) },
+          ...(writing && { method: 'POST', body: multipart ? post : JSON.stringify(post) }),
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           credentials: 'omit',
           cache: 'no-store',
@@ -210,10 +225,68 @@ function createRocketChatClient({
     if (raw.u?._id !== userId || (raw.tmid || null) !== threadId) {
       throw new RocketChatError('보낸 메시지의 응답을 확인하지 못했습니다.', { code: 'bad-response' })
     }
-    return normalizeMessage(raw, username)
+    return normalizeMessage(raw, username, userId)
+  }
+
+  function checkedAttachment(response, room, threadId, fileId) {
+    const raw = response.message
+    const attached = fileIdOf(raw)
+    if (!isRocketChatId(raw?._id) || !isRocketChatId(attached) || (fileId && attached !== fileId)) {
+      throw new RocketChatError('보낸 첨부파일을 확인하지 못했습니다.', { code: 'bad-response' })
+    }
+    return confirmedMessage(checkedMessage(response, room.id, raw._id), threadId)
+  }
+
+  async function recoverAttachment(room, threadId, fileId) {
+    if (fileId) {
+      try {
+        const history = await get(HISTORY_ENDPOINTS[room.type], { roomId: room.id, count: 50, showThreadMessages: true })
+        const found = Array.isArray(history.messages) && history.messages.find(message =>
+          message.rid === room.id && fileIdOf(message) === fileId && message.u?._id === userId && (message.tmid || null) === threadId)
+        if (found) return checkedAttachment({ message: found }, room, threadId, fileId)
+      } catch (error) {
+        if (signal?.aborted || error.status === 401) throw error
+      }
+    }
+    throw new RocketChatError('전송 여부를 확인하지 못했습니다. 대화 기록에서 파일을 확인해 주세요.')
+  }
+
+  async function publishAttachment(endpoint, post, room, threadId, delivery, requestTimeout) {
+    try {
+      const result = await request(endpoint, { post, requestTimeout, rejectWrite: attachmentRejection })
+      return checkedAttachment(result, room, threadId, delivery.fileId)
+    } catch (error) {
+      if (signal?.aborted || !ambiguousWrite(error)) throw error
+      delivery.uncertain = true
+      return recoverAttachment(room, threadId, delivery.fileId)
+    }
   }
 
   return {
+    async sendAttachment(room, file, text, threadId, delivery) {
+      if (delivery.uncertain) return recoverAttachment(room, threadId, delivery.fileId)
+      const roomId = room.id
+      if (!delivery.fileId) {
+        const form = new FormData()
+        form.append('file', new Blob([file.data], { type: file.type }), file.name)
+        try {
+          const result = await request('rooms.media/' + roomId, { post: form, requestTimeout: UPLOAD_TIMEOUT_MS, rejectWrite: attachmentRejection })
+          if (!isRocketChatId(result.file?._id)) {
+            throw new RocketChatError('업로드한 첨부파일을 확인하지 못했습니다.', { code: 'bad-response' })
+          }
+          delivery.fileId = result.file._id
+        } catch (error) {
+          // Older servers use the single-step endpoint. Try it only if the upload route is absent.
+          if (error.status !== 404) throw error
+          if (text.trim()) form.append('msg', text)
+          if (threadId) form.append('tmid', threadId)
+          return publishAttachment('rooms.upload/' + roomId, form, room, threadId, delivery, UPLOAD_TIMEOUT_MS)
+        }
+      }
+      const post = { msg: text, ...(threadId && { tmid: threadId }) }
+      return publishAttachment('rooms.mediaConfirm/' + roomId + '/' + delivery.fileId, post, room, threadId, delivery)
+    },
+
     async downloadAttachment(link, limit = MAX_FILE_BYTES) {
       const url = uploadUrl(base, link)
       if (!url) throw new RocketChatError('로켓챗의 원본 첨부파일 주소를 확인하지 못했습니다.')
@@ -293,7 +366,7 @@ function createRocketChatClient({
           return null
         }
       })
-      return normalizeMessage(await getMessage(roomId, id), username)
+      return normalizeMessage(await getMessage(roomId, id), username, userId)
     },
 
     async syncMessages(roomId, lastUpdate) {
@@ -306,7 +379,7 @@ function createRocketChatClient({
       return {
         syncSince,
         updated: updated.filter(item => item?.rid === roomId && isRocketChatId(item._id) && rocketChatTime(item.ts))
-          .map(item => normalizeMessage(item, username)),
+          .map(item => normalizeMessage(item, username, userId)),
         deleted: deleted.filter(item => isRocketChatId(item?._id) && (item.rid === undefined || item.rid === roomId)).map(item => item._id)
       }
     },
@@ -330,7 +403,7 @@ function createRocketChatClient({
       const boundaryCount = times.filter(timestamp => timestamp === oldestTs).length
       const messages = page
         .filter(item => isRocketChatId(item?._id) && rocketChatTime(item.ts) && (item.rid === undefined || item.rid === room.id))
-        .map(item => normalizeMessage(item, username))
+        .map(item => normalizeMessage(item, username, userId))
         .sort((a, b) => a.ts.localeCompare(b.ts))
       return { messages, oldestTs, boundaryCount, syncSince }
     }
