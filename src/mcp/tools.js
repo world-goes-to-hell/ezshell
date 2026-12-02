@@ -248,7 +248,7 @@ function createToolHandlers({
     if (verdict.level === 'forbidden') {
       writeLog({ ...base, phase: 'end', outcome: 'blocked' })
       const blockedResult = textResult(`차단된 명령입니다 (${verdict.reasons.join(', ')}). 이 명령은 MCP 로 실행할 수 없습니다.`, true)
-      track(() => activity.begin({ ...activityFields(base), cwd: startCwd, state: 'blocked', output: blockedResult.content[0].text }))
+      track(() => activity.begin({ ...activityFields(base, session, getFolders), cwd: startCwd, state: 'blocked', output: blockedResult.content[0].text }))
       return blockedResult
     }
     if (job) {
@@ -273,7 +273,7 @@ function createToolHandlers({
     // An input error like an empty command: nothing ran and nobody was asked, so nothing is logged
     if (askFirst && !purpose) return textResult(PURPOSE_REQUIRED_MESSAGE, true)
     if (!writeLog({ ...base, phase: 'start' })) return textResult(AUDIT_FAILED_MESSAGE, true)
-    track(() => activity.begin({ ...activityFields(base), cwd: startCwd, state: askFirst ? 'waiting' : 'running', ...(job ? { background: true } : {}) }, { cancel: () => stop.abort() }))
+    track(() => activity.begin({ ...activityFields(base, session, getFolders), cwd: startCwd, state: askFirst ? 'waiting' : 'running', ...(job ? { background: true } : {}) }, { cancel: () => stop.abort() }))
     let finished = false
     // `view` goes to the activity view only, never to the audit log.
     const finish = (fields, output, view = {}) => {

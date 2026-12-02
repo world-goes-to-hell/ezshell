@@ -1,16 +1,40 @@
 const http = require('node:http')
+const fs = require('node:fs')
+const path = require('node:path')
 const { WebSocket, WebSocketServer } = require('ws')
+
+function samplePdf() {
+  const content = 'BT /F1 20 Tf 36 160 Td (Rocket.Chat PDF preview) Tj ET\n'
+  const objects = [
+    '<</Type/Catalog/Pages 2 0 R>>',
+    '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 340 230]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>',
+    `<</Length ${content.length}>>\nstream\n${content}endstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets = objects.map((object, index) => {
+    const offset = String(pdf.length).padStart(10, '0')
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+    return `${offset} 00000 n \n`
+  })
+  return Buffer.from(`${pdf}xref\n0 6\n0000000000 65535 f \n${offsets.join('')}trailer\n<</Root 1 0 R/Size 6>>\nstartxref\n${pdf.length}\n%%EOF\n`)
+}
 
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
   const calls = { me: 0, rooms: 0, history: 0, searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
-    sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [] }
+    sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [], changes: [] }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
-  const incomingImage = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const incomingImage = fs.readFileSync(path.join(__dirname, '../../assets/icon.png'))
+  const thumbnail = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
   const incomingImageUrl = '/file-upload/receivedImage/screenshot.png'
+  const thumbnailUrl = '/file-upload/receivedThumb/small.png'
+  const incomingPdf = samplePdf()
+  const incomingPdfUrl = '/file-upload/receivedPdf/report.pdf'
   const files = new Map([
     ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
-    ['/file-upload/secondfile/notes.txt', Buffer.from('second attachment')]
+    ['/file-upload/secondfile/notes.txt', Buffer.from('기관연계 쿼리 요청\n<query>SELECT 1;</query>')]
   ])
   const posted = new Map()
   const deleted = []
@@ -65,7 +89,10 @@ function startRocketChatServer() {
     u: index === 54 ? { _id: 'user1', username: 'fixture-account', name: '테스트 계정' }
       : index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
-    ...(index === 58 && { attachments: [{ title: '받은 화면.png', title_link: incomingImageUrl, image_url: incomingImageUrl }] }),
+    ...(index === 58 && { attachments: [
+      { title: '받은 화면.png', title_link: incomingImageUrl, image_url: thumbnailUrl },
+      { title: '받은 문서.pdf', title_link: incomingPdfUrl }
+    ] }),
     ...(index === 59 && { tmid: 'message56', attachments: [...files].map(([link, data]) => ({
       title: link.includes('/fixturefile/') ? '상태표' : 'notes.txt',
       title_link: link, size: data.length
@@ -101,7 +128,12 @@ function startRocketChatServer() {
     emitMessage(message)
   }
   const deleteIncoming = id => {
-    const [message] = messages.splice(messages.findIndex(item => item._id === id), 1)
+    const message = findMessage(id)
+    if (!message) return
+    if (!posted.delete(id)) {
+      const list = message.rid === 'discussion1' ? discussion : messages
+      list.splice(list.indexOf(message), 1)
+    }
     deleted.push({ _id: id, rid: message.rid, _deletedAt: new Date().toISOString() })
     emit('stream-notify-room', message.rid + '/deleteMessage', { _id: id })
   }
@@ -122,6 +154,14 @@ function startRocketChatServer() {
       if (request.method === 'GET' && url.pathname === incomingImageUrl) {
         response.writeHead(200, { 'content-type': 'image/png', 'content-length': incomingImage.length })
         return response.end(incomingImage)
+      }
+      if (request.method === 'GET' && url.pathname === thumbnailUrl) {
+        response.writeHead(200, { 'content-type': 'image/png', 'content-length': thumbnail.length })
+        return response.end(thumbnail)
+      }
+      if (request.method === 'GET' && url.pathname === incomingPdfUrl) {
+        response.writeHead(200, { 'content-type': 'application/pdf', 'content-length': incomingPdf.length })
+        return response.end(incomingPdf)
       }
       if (request.method === 'GET' && files.has(url.pathname)) {
         const data = files.get(url.pathname)
@@ -182,6 +222,18 @@ function startRocketChatServer() {
           return json({ success: true })
         }
         calls.writes++
+        if (url.pathname === '/api/v1/chat.update' || url.pathname === '/api/v1/chat.delete') {
+          const message = findMessage(body.msgId)
+          if (message?.rid !== body.roomId || message?.u?._id !== 'user1') return json({ success: false, errorType: 'error-action-not-allowed' }, 403)
+          calls.changes.push({ path: url.pathname, ...body })
+          if (url.pathname.endsWith('chat.update')) {
+            if (body.text === '수정 제한 시험') return json({ success: false, errorType: 'error-message-editing-blocked' }, 400)
+            editIncoming(body.msgId, body.text)
+            return json({ success: true, message })
+          }
+          deleteIncoming(body.msgId)
+          return json({ success: true, _id: body.msgId })
+        }
         if (url.pathname === '/api/v1/chat.react') {
           const { messageId, emoji, shouldReact } = body
           const message = findMessage(messageId)

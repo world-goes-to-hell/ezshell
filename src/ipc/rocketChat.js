@@ -7,7 +7,8 @@ const { createRocketChatClient, normalizeMessage, normalizeRoom, sortRooms, isRo
 const { openRocketChatAccountStream, openRocketChatRoomStream } = require('../rocketchat/realtime.js')
 const { createRocketChatSettings } = require('../rocketchat/settings.js')
 const { DEFAULT_PREFACE, formatForAgent } = require('../rocketchat/format.js')
-const { uploadUrl, imagePreviewType, downloadFileName, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('../rocketchat/attachments.js')
+const { uploadUrl, imagePreviewType, downloadFileName, documentPreviewKind, textPreview,
+  MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('../rocketchat/attachments.js')
 const { isLocalFilePath } = require('../localKeyPath.js')
 
 const MAX_SELECTION = 200
@@ -33,7 +34,8 @@ const DRAFT_EXPIRED = '원본 메시지를 다시 선택해 주세요.'
 const DRAFT_LIFETIME_MS = 15 * 60_000
 const SAVE_DRAFT_MS = 250
 const MAX_SEARCH_LENGTH = 200
-const MAX_IMAGE_PREVIEW_BYTES = 10 * 1024 * 1024
+const MAX_MEDIA_PREVIEW_BYTES = 10 * 1024 * 1024
+const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
 const fail = error => ({ success: false, error })
 
 const uploadId = url => url.pathname.split('/').at(-2)
@@ -132,6 +134,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   let socketSendUnavailable = false
   const sendAttempts = new Map()
   const historyViews = new Map()
+  const changingMessages = new Set()
   const drafts = new Map()
   let timer = null
   let pollDelay = POLL_MS
@@ -187,7 +190,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const room = rooms.get(view.roomId)
     return { ...message, attachments: message.attachments.map(({ title, kind, link, size }) => {
       const url = room && !room.encrypted ? uploadUrl(view.baseUrl, link) : null
-      return url ? { title: title || downloadFileName(url), kind, id: uploadId(url), ...(size !== undefined && { size }) }
+      const previewKind = url && kind === 'file' ? documentPreviewKind(url) : null
+      return url ? { title: title || downloadFileName(url), kind, id: uploadId(url),
+        ...(previewKind && { previewKind }), ...(size !== undefined && { size }) }
         : { title, kind }
     }) }
   }
@@ -714,22 +719,43 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const view = historyFor(event, viewId)
     if (!view?.ready || view.roomId !== roomId || view.id !== viewId || !rooms.has(roomId)) return fail(CLOSED)
     const file = openedAttachment(view, messageId, attachmentId)
-    if (!file || (preview && file.kind !== 'image')) return fail('이 대화의 첨부파일을 다시 선택해 주세요.')
+    if (!file) return fail('이 대화의 첨부파일을 다시 선택해 주세요.')
+    const kind = file.kind === 'image' ? 'image' : documentPreviewKind(file.original)
+    if (preview && !kind) return fail('미리보기를 지원하지 않는 파일입니다. 다운로드해서 확인해 주세요.')
     const credentials = settings.credentials()
     if (!credentials) return fail(UNAVAILABLE)
     const signal = view.abort.signal
     const canRead = () => current(signal, event) && openedAttachment(view, messageId, attachmentId)?.original.href === file.original.href
     const pending = preview ? 'previewingAttachment' : 'savingAttachment'
-    if (view[pending]) return fail(preview ? '이미지를 불러오는 중입니다.' : '다른 첨부파일을 다운로드하고 있습니다.')
+    if (view[pending]) return fail(preview ? '다른 첨부파일을 불러오는 중입니다.' : '다른 첨부파일을 다운로드하고 있습니다.')
     view[pending] = true
     const api = client(credentials, signal)
     try {
       if (preview) {
-        const thumbnail = uploadUrl(view.baseUrl, file.previewLink)
-        const data = await api.downloadAttachment((thumbnail ?? file.original).href, MAX_IMAGE_PREVIEW_BYTES)
+        const thumbnail = kind === 'image' ? uploadUrl(view.baseUrl, file.previewLink) : null
+        const limit = kind === 'text' ? MAX_TEXT_PREVIEW_BYTES : MAX_MEDIA_PREVIEW_BYTES
+        let data
+        // Zooming a thumbnail loses the details in an uploaded screenshot. Use it if the original cannot be previewed.
+        if (thumbnail && thumbnail.href !== file.original.href && !(file.size > limit)) {
+          try {
+            const original = await api.downloadAttachment(file.original.href, limit)
+            if (imagePreviewType(original)) data = original
+          } catch (error) {
+            if (!canRead() || error.status === 401) throw error
+          }
+          if (!canRead()) return fail(CLOSED)
+        }
+        data ??= await api.downloadAttachment((thumbnail ?? file.original).href, limit)
         if (!canRead()) return fail(CLOSED)
-        const type = imagePreviewType(data)
-        if (!type) return fail('미리보기를 지원하지 않는 이미지입니다. 다운로드해서 확인해 주세요.')
+        if (kind === 'text') {
+          const text = textPreview(data)
+          if (text === null) return fail('텍스트로 읽을 수 없는 파일입니다. 다운로드해서 확인해 주세요.')
+          return { success: true, type: 'text/plain', text }
+        }
+        const type = kind === 'pdf'
+          ? data.subarray(0, 5).toString() === '%PDF-' && 'application/pdf'
+          : imagePreviewType(data)
+        if (!type) return fail('파일 형식을 확인할 수 없습니다. 다운로드해서 확인해 주세요.')
         return { success: true, type, data: Uint8Array.from(data).buffer }
       }
       const destination = await chooseAttachmentSavePath?.(downloadFileName(file.original), event.sender)
@@ -740,7 +766,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       return { success: true }
     } catch (error) {
       if (!canRead()) return fail(CLOSED)
-      if (preview && error.code === 'too-large') return fail('이미지가 커서 미리볼 수 없습니다. 다운로드해서 확인해 주세요.')
+      if (preview && error.code === 'too-large') return fail('첨부파일이 커서 미리볼 수 없습니다. 다운로드해서 확인해 주세요.')
       return fail(error instanceof RocketChatError ? error.message
         : '첨부파일을 다운로드하지 못했습니다. 저장 위치와 서버 연결을 확인해 주세요.')
     } finally {
@@ -992,6 +1018,50 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   }
   register('send-message', postToRoom)
   register('send-attachments', (event, input) => postToRoom(event, input, true))
+  register('change-message', async (event, { roomId, viewId, messageId, kind, text, originalText } = {}) => {
+    const room = rooms.get(roomId)
+    if (!room) return fail(UNKNOWN_ROOM)
+    const view = historyFor(event, viewId)
+    if (!view?.ready || view.id !== viewId || view.roomId !== roomId) return fail(CLOSED)
+    if (room.encrypted || room.archived) return fail('이 방에서는 메시지를 수정하거나 삭제할 수 없습니다.')
+    const target = view.byId.get(messageId)
+    if (!isRocketChatId(messageId) || !target?.mine || target.system) return fail('이 대화에서 내가 보낸 메시지를 다시 선택해 주세요.')
+    if (kind !== 'edit' && kind !== 'delete') return fail('메시지 작업을 다시 선택해 주세요.')
+    if (kind === 'edit') {
+      const invalid = validateMessageText(text, { allowEmpty: target.attachments.length > 0 })
+      if (invalid) return fail(invalid)
+      if (originalText !== target.text) return fail('다른 곳에서 메시지가 변경되었습니다. 수정 창을 다시 열어 주세요.')
+      if (text === target.text) return { success: true }
+    }
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    const key = JSON.stringify([credentials.baseUrl, credentials.userId, roomId, messageId])
+    if (changingMessages.has(key)) return fail('이 메시지의 변경을 처리하는 중입니다.')
+    const signal = AbortSignal.any([generation.signal, view.abort.signal])
+    changingMessages.add(key)
+    try {
+      const api = client(credentials, signal)
+      const changes = { updated: [], deleted: [] }
+      if (kind === 'edit') changes.updated.push(await api.editMessage(roomId, messageId, text))
+      else {
+        await api.deleteMessage(roomId, messageId)
+        changes.deleted.push(messageId)
+      }
+      if (!current(signal, event)) return fail(CHANGED)
+      for (const opened of historyViews.values()) {
+        if (!opened.ready || opened.roomId !== roomId) continue
+        opened.writeRevision++
+        applyRoomChanges(opened, changes)
+      }
+      return { success: true }
+    } catch (error) {
+      if (!current(signal, event)) return fail(CHANGED)
+      if (error instanceof RocketChatError && error.status === 401) requireToken(signal)
+      throw error
+    } finally {
+      changingMessages.delete(key)
+    }
+  })
   register('react', async (event, { roomId, viewId, messageId, emoji, shouldReact } = {}) => {
     const room = rooms.get(roomId)
     if (!room) return fail(UNKNOWN_ROOM)

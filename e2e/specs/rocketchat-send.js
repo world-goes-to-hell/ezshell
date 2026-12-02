@@ -136,6 +136,22 @@ async function readInbox(id) {
     check('reopening the tab restores section order, collapsed state and favorites', await until(
       sectionOrder + ' === "토론,채팅방,채널" && ' + discussionCollapsed + ' && ' + firstRoom('채널') + ' === "자료"'))
     await driver.shot('rocketchat-room-preferences')
+    const collapsedBadge = badge => q(discussionTitle + ' ' + badge)
+    const collapsedUnread = collapsedBadge('.rocketchat-count')
+    const collapsedMention = collapsedBadge('.rocketchat-mentions')
+    const collapsedAlert = collapsedBadge('.rocketchat-room-alert')
+    server.updateSubscription('discussion1', { alert: true, tunread: ['discussionMsg0'] })
+    check('a collapsed section shows a new-message dot for an unread thread', await until('!!' + collapsedAlert))
+    server.updateSubscription('discussion1', { unread: 3, userMentions: 1 })
+    server.updateSubscription('discussion2', { unread: 2 })
+    check('a collapsed section adds the unread messages from its rooms and shows mentions separately', await until(
+      collapsedUnread + '?.textContent === "5" && ' + collapsedMention + '?.textContent === "@1" && !' + collapsedAlert +
+      ' && ' + sectionCount('토론') + '?.textContent === "2" && ' + discussionCollapsed))
+    await driver.shot('rocketchat-collapsed-unread')
+    server.updateSubscription('discussion1', { unread: 0, userMentions: 0, alert: false, tunread: [] })
+    server.updateSubscription('discussion2', { unread: 0 })
+    check('updates from the server clear all unread badges while the section stays collapsed', await until(
+      '!' + collapsedUnread + ' && !' + collapsedMention + ' && !' + collapsedAlert + ' && ' + discussionCollapsed))
     await press(discussionTitle)
     check('expanding the section brings back its pinned room', await until(firstRoom('토론') + ' === "추가 토론"'))
     for (const [label, name] of starred) await press(favorite(label, name))
@@ -172,13 +188,46 @@ async function readInbox(id) {
     })()`))
     await driver.shot('rocketchat-reading')
     await press('[aria-label="받은 화면.png 이미지 보기"]')
+    const attachmentPreview = '.rocketchat-attachment-preview'
+    const image = q(attachmentPreview + ' img[alt="받은 화면.png"]')
     check('another participant’s image opens in the chat on request', await until(
-      q('.rocketchat-image-preview img[alt="받은 화면.png"]') + '?.naturalWidth === 1 && !!' +
-      q('.rocketchat-image-preview [aria-label="받은 화면.png 다운로드"]')))
+      image + '?.naturalWidth === 256 && !!' + q(attachmentPreview + ' [aria-label="받은 화면.png 다운로드"]')))
+    const stage = q('.rocketchat-image-stage')
+    const fitWidth = await js(image + '.getBoundingClientRect().width')
+    for (let i = 0; i < 12; i++) await press('[aria-label="이미지 확대"]')
+    check('image zoom enlarges the bitmap in a scrollable view', await until(`
+      ${image}.getBoundingClientRect().width >= ${fitWidth * 3.9} && ${stage}.scrollHeight > ${stage}.clientHeight &&
+      ${q('[aria-label="화면에 맞추기 (400%)"]')}?.textContent === '400%'`))
+    await press('[aria-label="이미지 축소"]')
+    check('zooming out and fitting restore the preview size', await until(`!!${q('[aria-label="화면에 맞추기 (375%)"]')}`))
+    await press('[aria-label="화면에 맞추기 (375%)"]')
+    check('fit resets the image and clears its overflow', await until(`
+      Math.abs(${image}.getBoundingClientRect().width - ${fitWidth}) < 1 && ${stage}.scrollHeight === ${stage}.clientHeight`))
     await driver.shot('rocketchat-received-image')
-    await press('.rocketchat-image-preview [aria-label="이미지 보기 닫기"]')
+    await press(attachmentPreview + ' [aria-label="이미지 보기 닫기"]')
     check('closing the attachment returns to the same conversation', await until(
-      '!' + q('.rocketchat-image-preview') + ' && ' + countIs(49)))
+      '!' + q(attachmentPreview) + ' && ' + countIs(49)))
+    await press('[aria-label="받은 문서.pdf 미리보기"]')
+    const pdfFrame = q(attachmentPreview + ' iframe[title="받은 문서.pdf"]')
+    check('the received PDF opens in an embedded document viewer', await until(`
+      ${pdfFrame}?.src.startsWith('blob:') && !!${q(attachmentPreview + ' [aria-label="받은 문서.pdf 다운로드"]')}`))
+    await sleep(1200)
+    const pdfTree = (await driver.send('Page.getFrameTree')).result?.frameTree
+    check('the PDF blob loads in its own frame', pdfTree?.childFrames?.some(node => node.frame.url.startsWith('blob:')))
+    await driver.shot('rocketchat-received-pdf')
+    await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
+    check('binary attachments offer downloading without a preview', await js('!' + q('[aria-label="상태표 미리보기"]')))
+    await press('[aria-label="notes.txt 미리보기"]')
+    const previewText = q(attachmentPreview + ' pre')
+    check('the received text attachment opens with its original line breaks and literal angle brackets', await until(
+      `${previewText}?.textContent === ${JSON.stringify('기관연계 쿼리 요청\n<query>SELECT 1;</query>')} &&
+        !${previewText}.children.length && !!${q(attachmentPreview + ' [aria-label="notes.txt 다운로드"]')}`) &&
+      server.calls.downloads.join() === 'secondfile')
+    await driver.shot('rocketchat-received-text')
+    await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
+    check('closing a text preview leaves the conversation and its attachment actions available', await until(
+      '!' + q(attachmentPreview) + ' && ' + countIs(49) + ' && !!' + q('[aria-label="notes.txt 미리보기"]')))
+    server.calls.downloads.length = 0
     const chatInput = '.rocketchat-composer textarea'
     const chatSend = '.rocketchat-composer button[type=submit]'
     const inputSize = q(chatInput) + '.clientHeight'

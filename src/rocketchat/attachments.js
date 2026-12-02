@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream/promises')
 const MAX_FILES = 10
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024
+const TEXT_EXTENSIONS = new Set(['.txt', '.log', '.md', '.csv', '.tsv', '.json', '.xml', '.yaml', '.yml', '.ini', '.conf', '.sql'])
 
 // The account headers belong only on this workspace's upload route. Raw links never leave main.
 function uploadUrl(base, link) {
@@ -73,6 +74,24 @@ function downloadFileName(url) {
   return /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i.test(name) ? '_' + name : name
 }
 
+function documentPreviewKind(url) {
+  const extension = path.extname(downloadFileName(url)).toLowerCase()
+  if (extension === '.pdf') return 'pdf'
+  return TEXT_EXTENSIONS.has(extension) ? 'text' : null
+}
+
+function textPreview(bytes) {
+  const encodings = bytes[0] === 0xff && bytes[1] === 0xfe ? ['utf-16le']
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? ['utf-16be'] : ['utf-8', 'euc-kr']
+  for (const encoding of encodings) {
+    try {
+      const text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+      return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text) ? null : text
+    } catch { /* Try the fallback encoding when the bytes do not decode. */ }
+  }
+  return null
+}
+
 async function saveUpload(response, destination, signal, canSave) {
   const temporary = path.join(path.dirname(destination), '.ezshell-' + randomUUID() + '.part')
   let file
@@ -92,4 +111,5 @@ async function saveUpload(response, destination, signal, canSave) {
   }
 }
 
-module.exports = { uploadUrl, readUpload, saveUpload, imagePreviewType, downloadFileName, MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES }
+module.exports = { uploadUrl, readUpload, saveUpload, imagePreviewType, downloadFileName, documentPreviewKind, textPreview,
+  MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES }

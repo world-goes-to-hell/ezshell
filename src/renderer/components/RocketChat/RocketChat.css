@@ -482,7 +482,8 @@
   padding: 3px 5px 3px 8px;
 }
 
-.rocketchat-attachment-name, .rocketchat-attachment-view, .rocketchat-attachment-download, .rocketchat-image-close {
+.rocketchat-attachment-name, .rocketchat-attachment-view, .rocketchat-attachment-download, .rocketchat-attachment-close,
+.rocketchat-image-zoom button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -491,7 +492,7 @@
 
 .rocketchat-attachment-name > svg, .rocketchat-attachment-view > svg { flex: none; }
 .rocketchat-attachment-card small { color: var(--text-muted); }
-.rocketchat-attachment-view, .rocketchat-attachment-download, .rocketchat-image-close {
+.rocketchat-attachment-view, .rocketchat-attachment-download, .rocketchat-attachment-close, .rocketchat-image-zoom button {
   padding: 4px 6px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -502,12 +503,28 @@
   cursor: pointer;
 }
 .rocketchat-attachment-view { padding-inline: 0 4px; color: var(--accent); }
-.rocketchat-attachment-download, .rocketchat-image-close { flex: none; }
-.rocketchat-attachment-view:hover, .rocketchat-attachment-download:enabled:hover, .rocketchat-image-close:hover { background: var(--bg-hover); }
-.rocketchat-attachment-download:disabled { color: var(--text-muted); cursor: default; }
+.rocketchat-attachment-download, .rocketchat-attachment-close { flex: none; }
+.rocketchat-attachment-view:hover, .rocketchat-attachment-download:enabled:hover, .rocketchat-attachment-close:hover,
+.rocketchat-image-zoom button:enabled:hover { background: var(--bg-hover); }
+.rocketchat-attachment-download:disabled, .rocketchat-image-zoom button:disabled { color: var(--text-muted); cursor: default; }
 
-.rocketchat-image-overlay { z-index: 220; }
-.modal-content.rocketchat-image-preview {
+.rocketchat-attachment-overlay { z-index: 220; }
+.rocketchat-message-change-overlay { z-index: 220; }
+.modal-content.rocketchat-message-change { z-index: 221; width: min(480px, calc(100vw - 32px)); }
+.rocketchat-message-change > p { margin: 8px 0 12px; color: var(--text-secondary); }
+.rocketchat-message-change textarea, .rocketchat-message-change-quote {
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+.rocketchat-message-change textarea { max-height: 45vh; resize: vertical; }
+.rocketchat-message-change-quote { max-height: 24vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.modal-content.rocketchat-attachment-preview {
   z-index: 221;
   display: grid;
   gap: 12px;
@@ -516,9 +533,31 @@
   max-width: min(980px, calc(100vw - 32px));
   overflow: auto;
 }
-.rocketchat-image-preview > header { display: flex; align-items: center; gap: 6px; }
-.rocketchat-image-preview .modal-title { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.rocketchat-image-preview > img { display: block; max-width: 100%; max-height: min(70vh, 720px); margin-inline: auto; object-fit: contain; }
+.rocketchat-attachment-preview > header { display: flex; align-items: center; gap: 6px; }
+.rocketchat-attachment-preview .modal-title { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.rocketchat-attachment-preview:is([data-kind="image"], [data-kind="pdf"]) { width: min(880px, calc(100vw - 32px)); }
+.rocketchat-image-body { display: grid; min-width: 0; gap: 6px; }
+.rocketchat-image-zoom { display: flex; justify-content: center; }
+.rocketchat-image-zoom-value { justify-content: center; min-width: 54px; font-variant-numeric: tabular-nums; }
+.rocketchat-image-stage { container-type: inline-size; min-height: 0; max-height: min(65vh, 640px); overflow: auto; }
+.rocketchat-image-stage > img { display: block; height: auto; margin-inline: auto; }
+.rocketchat-attachment-preview > iframe { display: block; width: 100%; height: min(68vh, 760px); border: 0; }
+.rocketchat-attachment-preview[data-kind="text"] { width: min(720px, calc(100vw - 32px)); }
+.rocketchat-attachment-preview > pre {
+  min-width: 0;
+  max-height: min(65vh, 600px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 
 .rocketchat-reactions {
   display: flex;

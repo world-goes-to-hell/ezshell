@@ -83,6 +83,10 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
         if (pending.current !== request) return
         pending.current = null
         if (result) {
+          if (document.querySelector(OPEN_DIALOG)) {
+            window.electronAPI.hideWorkOverview()
+            return
+          }
           const backdropUrl = result.backdrop ? URL.createObjectURL(new Blob([result.backdrop], { type: 'image/jpeg' })) : null
           setOverview({ backdropUrl })
         }
@@ -97,9 +101,13 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
       if (pending.current || document.querySelector(OPEN_DIALOG)) return
       open(document.activeElement instanceof HTMLElement ? document.activeElement : null, requestId)
     })
+    const stopApprovals = window.electronAPI.onMcpApprovalRequest?.(() => {
+      if (pending.current) window.electronAPI.hideWorkOverview()
+    })
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       stopRequests?.()
+      stopApprovals?.()
       window.removeEventListener('keydown', onKeyDown, true)
     }
   }, [overview, overviewKeys])
@@ -154,12 +162,14 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
   const paneTabs = useAgentMessagesStore(state => state.panes)
   const [request, setRequest] = useState<PreviewRequest | null>(null)
   const [position, setPosition] = useState<CSSProperties>()
+  const content = useRef<HTMLDivElement>(null)
   const previewPanel = useRef<HTMLElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const pressedTarget = useRef<EventTarget | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const jumping = useRef(false)
   const clearTimer = useCallback(() => window.clearTimeout(timer.current), [])
+  const covered = useCallback(() => content.current?.getAttribute('aria-hidden') === 'true', [])
   useEffect(() => clearTimer, [clearTimer])
   useLayoutEffect(() => {
     if (!request) return
@@ -210,12 +220,15 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
   }
   const leavePreview = useCallback(() => {
     clearTimer()
+    // A modal on top takes the pointer and focus. Keep the preview in place until it closes.
+    if (covered()) return
     timer.current = window.setTimeout(() => {
+      if (covered()) return
       const panel = previewPanel.current
       if (panel && (panel.matches(':hover') || panel.contains(document.activeElement))) return
       setRequest(null)
     }, PREVIEW_CLOSE_MS)
-  }, [clearTimer])
+  }, [clearTimer, covered])
 
   const previewOpen = Boolean(preview)
   useLayoutEffect(() => {
@@ -253,7 +266,9 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
             clearTimer()
             if (previewPanel.current?.contains(document.activeElement)) return
             const anchor = event.currentTarget
-            timer.current = window.setTimeout(() => setRequest({ id: agent.id, focus: false, anchor }), PREVIEW_OPEN_MS)
+            timer.current = window.setTimeout(() => {
+              if (!covered()) setRequest({ id: agent.id, focus: false, anchor })
+            }, PREVIEW_OPEN_MS)
           }}
           onPointerLeave={event => { if (event.pointerType !== 'touch') leavePreview() }}
           onKeyDown={event => {
@@ -277,7 +292,7 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
       <Dialog.Overlay className="work-overview-backdrop">
         {backdropUrl && <img src={backdropUrl} alt="" className="work-overview-monitor" />}
       </Dialog.Overlay>
-      <Dialog.Content className="work-overview" aria-describedby={undefined}
+      <Dialog.Content ref={content} className="work-overview" aria-describedby={undefined}
         onPointerDownCapture={event => { pressedTarget.current = event.target }}
         onClick={event => {
           const target = event.target

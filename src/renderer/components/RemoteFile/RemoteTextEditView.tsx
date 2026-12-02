@@ -9,8 +9,10 @@ import { RemoteBackupPanel } from './RemoteBackupPanel'
 import { RemoteCompareView } from './RemoteCompareView'
 import { useBackupEntries } from './useBackupEntries'
 import { MarkdownPreview } from './MarkdownPreview'
-import { MarkdownDivider, MarkdownViewSwitch, useMarkdownView } from './markdownView'
+import { CsvPreview } from './CsvPreview'
+import { FilePreviewDivider, FilePreviewSwitch, useFilePreview } from './markdownView'
 import { isMarkdownFile } from '../../lib/markdownRender'
+import { isCsvFile } from '../../lib/csvPreview'
 import { LINE_ENDING_LABELS, detectLineEnding, fileNameOf, fromEditorText, toEditorText, type LineEnding } from '../../lib/remoteFileText'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
@@ -276,19 +278,18 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
   }
 
   const name = fileNameOf(file.path, file.local)
-  // Markdown files: the editor, the document, or both side by side (markdownView.tsx)
-  const isMarkdown = isMarkdownFile(name)
-  const markdown = useMarkdownView(editorRef, isMarkdown, isComparing)
+  const format = isMarkdownFile(name) ? 'markdown' : isCsvFile(name) ? 'csv' : null
+  const preview = useFilePreview(editorRef, Boolean(format) && !isComparing)
   // Fixed for the editor's life: side by side, the document follows the typing
-  const markdownExtensions = useMemo(() => [
-    markdown.followTyping,
+  const extensions = useMemo(() => [
+    preview.followTyping,
     placeholderLinks(hit => void findRef.current(hit)),
     revealedLine
-  ], [markdown.followTyping])
-  const editorHidden = isComparing || markdown.mode === 'markdown'
+  ], [preview.followTyping])
+  const editorHidden = isComparing || preview.mode === 'preview'
   const actions = (
     <>
-      {isMarkdown && <MarkdownViewSwitch mode={markdown.mode} onMode={markdown.setMode} />}
+      {format && <FilePreviewSwitch format={format} mode={preview.mode} onMode={preview.setMode} />}
       <button type="button" className="title-bar-btn popout-title-action" onClick={() => void reloadFromFile()} title={reloadLabel} aria-label={reloadLabel}>
         <RiRefreshLine size={16} />
       </button>
@@ -305,9 +306,9 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
     <div className="remote-file-window">
       {active && header && createPortal(<PopoutTitleBar icon={<RiFileEditLine size={16} />} title={`${isDirty ? '● ' : ''}${name}`} subtitle={`${file.sessionName} · ${file.path}`} actions={actions} />, header)}
       {!canWrite && <div className="remote-file-banner">읽기 전용 · {readOnlyMessage}</div>}
-      <div className="remote-file-body" ref={markdown.bodyRef} data-markdown-mode={markdown.mode}>
+      <div className="remote-file-body" ref={preview.bodyRef} data-file-preview-mode={preview.mode}>
         {/* Kept mounted while comparing: it holds the text, the undo history and the unsaved state */}
-        <div className="remote-edit-pane" hidden={editorHidden} style={markdown.mode === 'split' ? { flex: `0 0 ${markdown.split * 100}%` } : undefined}>
+        <div className="remote-edit-pane" hidden={editorHidden} style={preview.mode === 'split' ? { flex: `0 0 ${preview.split * 100}%` } : undefined}>
           <CodeEditor
             ref={editorRef}
             initialText={toEditorText(file.content)}
@@ -318,7 +319,7 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
             onDirtyChange={reportDirty}
             onSave={() => void startSave()}
             onCursor={setCursor}
-            extensions={markdownExtensions}
+            extensions={extensions}
           />
         </div>
         {active && definition && (
@@ -332,8 +333,8 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
             onClose={() => { findRequest.current++; setDefinition(null) }}
           />
         )}
-        {markdown.mode === 'split' && <MarkdownDivider onPointerDown={markdown.startDrag} onReset={markdown.resetSplit} />}
-        {markdown.mode !== 'code' && <MarkdownPreview text={markdown.text} />}
+        {format && preview.mode === 'split' && <FilePreviewDivider format={format} onPointerDown={preview.startDrag} onReset={preview.resetSplit} />}
+        {preview.mode !== 'code' && (format === 'csv' ? <CsvPreview text={preview.text} /> : <MarkdownPreview text={preview.text} />)}
         {isComparing && selectedBackup && backups.entries && (!wantsHead || backups.entries.some(entry => entryKey(entry) === HEAD_KEY)) && (
           <RemoteCompareView
             docId={docId}

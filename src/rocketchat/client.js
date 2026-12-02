@@ -108,6 +108,17 @@ function attachmentRejection(status, errorType) {
   return sendRejection(status, errorType)
 }
 
+function messageChangeRejection(action, status, errorType) {
+  if (status === 429) return '메시지 요청이 제한되었습니다. 잠시 후 다시 시도해 주세요.'
+  if (errorType === 'error-message-editing-blocked') return '서버에서 정한 메시지 수정 시간이 지났습니다.'
+  if (errorType === 'error-message-size-exceeded') return '로켓챗 서버가 허용하는 메시지 길이를 초과했습니다.'
+  if (status === 403 || ['error-action-not-allowed', 'error-not-allowed', 'error-room-archived', 'error-user-muted'].includes(errorType)) {
+    return `서버의 메시지 ${action} 설정 또는 권한을 확인해 주세요.`
+  }
+  if (errorType === 'error-app-prevented-deleting') return '로켓챗 앱이 메시지 삭제를 차단했습니다.'
+  return null
+}
+
 const fileIdOf = message => message?.file?._id ?? message?.files?.[0]?._id
 const ambiguousWrite = error => error.code === 'network' || error.code === 'bad-response' || error.status >= 500
 
@@ -433,6 +444,26 @@ function createRocketChatClient({
           throw new RocketChatError('전송 결과를 확인하지 못했습니다. 같은 내용을 다시 보내면 기존 전송도 확인합니다.')
         }
         throw error
+      }
+    },
+
+    async editMessage(roomId, id, text) {
+      const response = await request('chat.update', {
+        post: { roomId, msgId: id, text, previewUrls: [] },
+        rejectWrite: (status, type) => messageChangeRejection('수정', status, type)
+      })
+      const message = normalizeMessage(checkedMessage(response, roomId, id), username, userId)
+      if (!message.mine || message.system) throw new RocketChatError('수정된 메시지를 확인하지 못했습니다.')
+      return message
+    },
+
+    async deleteMessage(roomId, id) {
+      const response = await request('chat.delete', {
+        post: { roomId, msgId: id },
+        rejectWrite: (status, type) => messageChangeRejection('삭제', status, type)
+      })
+      if (response.success !== true || (response._id !== undefined && response._id !== id)) {
+        throw new RocketChatError('메시지 삭제 결과를 확인하지 못했습니다.')
       }
     },
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { effectiveColor } from './toolShared.js'
+import { activityFields, effectiveColor } from './toolShared.js'
 
 describe('effectiveColor (the colour the approval dialog shows for a session)', () => {
   const folders = [
@@ -33,5 +33,13 @@ describe('effectiveColor (the colour the approval dialog shows for a session)', 
       { id: 'b', name: 'B', parentId: 'a' }
     ]
     expect(effectiveColor({ folderId: 'a' }, cyclic)).toBeNull()
+  })
+
+  it('publishes the effective colour but still records activity if folders are unreadable', () => {
+    const base = { requestId: 'request', sessionId: 'server', sessionName: '서버' }
+    const unavailable = () => { throw new Error('folders unavailable') }
+    expect(activityFields(base, { folderId: 'mid' }, () => folders)).toMatchObject({ id: 'request', sessionColor: '#2f6fed' })
+    expect(activityFields(base, { folderId: 'mid' }, unavailable)).toMatchObject({ id: 'request', sessionColor: null })
+    expect(activityFields(base, { folderId: 'mid', backgroundColor: '#3fb950' }, unavailable)).toMatchObject({ sessionColor: '#3fb950' })
   })
 })

@@ -25,6 +25,9 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'page.js'), 'document.body.dataset.preview = "ready"')
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#085c93"/></svg>')
   fs.writeFileSync(path.join(repo, 'README.md'), '# Hello\n\n- **item** <script>alert(1)</script>\n')
+  const csvName = 'metrics.CSV'
+  fs.writeFileSync(path.join(repo, csvName), '이름,시각,코드,값\r\n"서울, 서버",1796184936308511600,007,=1+1\r\n' +
+    Array.from({ length: 240 }, (_, index) => `서버 ${index + 1},${index},000,값\r\n`).join(''))
   fs.writeFileSync(path.join(repo, 'application.properties'), '# comment\nserver.port=8080\n')
   fs.writeFileSync(path.join(repo, 'src', 'app.txt'), 'one\n')
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Files Test', '-c', 'user.email=files@example.invalid', ...args], { cwd: repo, stdio: 'pipe', windowsHide: true, encoding: 'utf8' })
@@ -335,6 +338,39 @@ const { check, finish } = createChecks()
       const problems = await pageProblems(readme.page)
       check('the Markdown view has no console errors or CSP refusals', problems.length === 0, problems.join(' || '))
       await closeFile(readme)
+    }
+
+    // ---- CSV: source and an Excel-style table in the same editor ----
+    const csv = await openFile(csvName)
+    check('a CSV file has text, side-by-side and table modes', !!csv && await csv.page.until(`
+      [...document.querySelectorAll('.remote-view-option')].map(button => button.textContent).join('|') ===
+        '텍스트로 보기|나란히 보기|엑셀 형식으로 보기' && !document.querySelector('.remote-edit-pane').hidden`))
+    if (csv) {
+      const mode = value => `document.querySelector('.remote-view-option[data-mode="${value}"]')`
+      await csv.page.js(`${mode('table')}.click()`)
+      check('the table keeps long numbers, leading zeros, formulas and quoted commas verbatim', await csv.page.until(`
+        document.querySelector('.remote-edit-pane').hidden && document.querySelector('.csv-grid thead').textContent === '#ABCD' &&
+        [...document.querySelectorAll('.csv-grid tbody [data-list-row]')][1]?.textContent === '2서울, 서버1796184936308511600007=1+1'`))
+      await csv.page.js(`const grid = document.querySelector('.csv-grid-scroll'); grid.scrollTop = grid.scrollHeight`)
+      check('the table scrolls to the end without rendering every row', await csv.page.until(`
+        document.querySelector('.csv-grid tbody').textContent.includes('서버 240') &&
+        document.querySelectorAll('.csv-grid tbody [data-list-row]').length < 100`))
+      await csv.page.js(`${mode('split')}.click(); document.querySelector('.csv-grid-scroll').scrollTop = 0`)
+      check('CSV split mode shows the editor and an adjustable table', await csv.page.until(`
+        !document.querySelector('.remote-edit-pane').hidden && !!document.querySelector('.csv-grid') &&
+        !!document.querySelector('.markdown-split-divider') && document.querySelector('.csv-grid tbody').textContent.includes('이름')`))
+      await csv.page.send('Page.bringToFront')
+      await csv.page.js(`const content = document.querySelector('.cm-content'); content.focus(); getSelection().collapse(content.querySelector('.cm-line'), 0)`)
+      await csv.page.type('변경 ')
+      check('the table follows text edits in the split view', await csv.page.until(`document.querySelector('.csv-grid tbody td')?.textContent === '변경 이름'`))
+      await csv.page.shot('local-workspace-files-csv-split')
+      await csv.page.js(`${mode('table')}.click(); ${mode('code')}.click(); document.querySelector('.cm-content').focus()`)
+      check('switching modes keeps the unsaved CSV text', await csv.page.until(`document.querySelector('.cm-content').textContent.includes('변경 이름')`))
+      const csvUndo = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: process.platform === 'darwin' ? 4 : 2 }
+      await csv.page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...csvUndo })
+      await csv.page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...csvUndo })
+      check('switching modes also keeps the editor undo history', await csv.page.until(`!document.querySelector('.cm-content').textContent.includes('변경 이름')`))
+      await closeFile(csv)
     }
 
     // ---- A .properties file: comment, key and value in different colours ----

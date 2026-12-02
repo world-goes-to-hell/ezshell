@@ -154,6 +154,13 @@ describe('groupBySession', () => {
     expect(lane.sessionName).toBe('web-new')
   })
 
+  it('takes the colour from the latest request, including when a session no longer has a colour', () => {
+    const old = { ...on('web', 'a', 1), sessionColor: '#3fb950' }
+    const newRequest = { ...on('web', 'b', 2), sessionColor: '#2f6fed' }
+    expect(groupBySession([newRequest, old])[0].sessionColor).toBe('#2f6fed')
+    expect(groupBySession([newRequest, { ...on('web', 'c', 3), sessionColor: null }, old])[0].sessionColor).toBeNull()
+  })
+
   it('counts waiting and running requests per lane', () => {
     const lanes = groupBySession([on('web', 'c', 3, 'running'), on('web', 'b', 2, 'waiting'), on('db', 'a', 1)])
     expect(lanes.find(lane => lane.sessionId === 'web')).toMatchObject({ waiting: 1, running: 1 })

@@ -144,6 +144,8 @@
   min-height: 0;
 }
 
+.remote-log-body[hidden] { display: none; }
+
 .remote-file-editor {
   flex: 1;
   min-width: 0;

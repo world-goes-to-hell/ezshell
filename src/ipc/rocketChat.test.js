@@ -132,7 +132,10 @@ describe('Rocket.Chat IPC', () => {
   it('previews and saves another user’s attachments with room-scoped IDs and atomically replaces a chosen file', async () => {
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
     const original = Buffer.alloc(21 * 1024 * 1024, 121)
+    const text = '한글 요청\r\n<기록>'
+    const pdf = Buffer.from('%PDF-1.4\n')
     let interrupted = false
+    let oversizedImage = false
     const choose = vi.fn((_name, folder) => path.join(folder, 'download.bin'))
     const f = fixture(async (raw, options) => {
       const url = new URL(raw)
@@ -142,6 +145,13 @@ describe('Rocket.Chat IPC', () => {
         expect(options).toMatchObject({ redirect: 'error', headers: { 'X-User-Id': 'user1', 'X-Auth-Token': 'test-access-token' } })
         expect(url.search).toBe('')
         if (url.pathname.includes('/thumb/')) return new Response(png)
+        if (url.pathname.includes('/image/')) return new Response(oversizedImage ? original : png)
+        if (url.pathname.includes('/text/')) return new Response(Buffer.from('\ufeff' + text))
+        if (url.pathname.includes('/legacy/')) return new Response(Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]))
+        if (url.pathname.includes('/utf16/')) return new Response(Buffer.from('\ufeff' + text, 'utf16le'))
+        if (url.pathname.includes('/binary/')) return new Response(Buffer.from([65, 0, 66]))
+        if (url.pathname.includes('/pdf/')) return new Response(pdf)
+        if (url.pathname.includes('/fakepdf/')) return new Response('<p>A document</p>')
         if (!interrupted) return new Response(original)
         return new Response(new ReadableStream({ start(controller) { controller.error(new Error('connection closed')) } }))
       }
@@ -149,6 +159,13 @@ describe('Rocket.Chat IPC', () => {
         attachments: [
           { title: '화면.png', title_link: '/file-upload/image/preview.png?token=hidden', image_url: '/file-upload/thumb/small.png' },
           { title: '보고서', title_link: '/file-upload/document/report.bin', size: original.length },
+          { title: '요청', title_link: '/file-upload/text/Query%20Request.TXT' },
+          { title: '기존 메모', title_link: '/file-upload/legacy/notes.md' },
+          { title: '유니코드 메모', title_link: '/file-upload/utf16/memo.txt' },
+          { title: '확장자가 잘못된 파일', title_link: '/file-upload/binary/file.txt' },
+          { title: '큰 로그', title_link: '/file-upload/large/history.log' },
+          { title: '결과.pdf', title_link: '/file-upload/pdf/result.pdf' },
+          { title: '다른 형식', title_link: '/file-upload/fakepdf/not-a-pdf.pdf' },
           { title: '외부 파일', title_link: 'https://outside.test/file-upload/out/other.txt' }
         ] }] })
     }, null, null, choose)
@@ -157,6 +174,13 @@ describe('Rocket.Chat IPC', () => {
     const page = await f.ask('history', { ...roomView, start: true })
     expect(page.messages[0].attachments).toEqual([
       { id: 'image', kind: 'image', title: '화면.png' }, { id: 'document', kind: 'file', title: '보고서', size: original.length },
+      { id: 'text', kind: 'file', title: '요청', previewKind: 'text' },
+      { id: 'legacy', kind: 'file', title: '기존 메모', previewKind: 'text' },
+      { id: 'utf16', kind: 'file', title: '유니코드 메모', previewKind: 'text' },
+      { id: 'binary', kind: 'file', title: '확장자가 잘못된 파일', previewKind: 'text' },
+      { id: 'large', kind: 'file', title: '큰 로그', previewKind: 'text' },
+      { id: 'pdf', kind: 'file', title: '결과.pdf', previewKind: 'pdf' },
+      { id: 'fakepdf', kind: 'file', title: '다른 형식', previewKind: 'pdf' },
       { kind: 'file', title: '외부 파일' }
     ])
     const input = { ...roomView, messageId: 'received' }
@@ -165,6 +189,20 @@ describe('Rocket.Chat IPC', () => {
     const preview = await f.ask('attachment-preview', { ...input, attachmentId: 'image' })
     expect(preview).toMatchObject({ success: true, type: 'image/png' })
     expect(Buffer.from(preview.data)).toEqual(png)
+    expect(new URL(f.fetchImpl.mock.lastCall[0]).pathname).toBe('/file-upload/image/preview.png')
+    oversizedImage = true
+    expect(await f.ask('attachment-preview', { ...input, attachmentId: 'image' })).toMatchObject({ success: true, type: 'image/png' })
+    expect(new URL(f.fetchImpl.mock.lastCall[0]).pathname).toBe('/file-upload/thumb/small.png')
+    const previewFile = id => f.ask('attachment-preview', { ...input, attachmentId: id })
+    await expect(previewFile('text')).resolves.toEqual({ success: true, type: 'text/plain', text })
+    await expect(previewFile('legacy')).resolves.toMatchObject({ success: true, text: '한글' })
+    await expect(previewFile('utf16')).resolves.toMatchObject({ success: true, text })
+    await expect(previewFile('binary')).resolves.toMatchObject({ success: false, error: expect.stringContaining('텍스트로 읽을 수 없는') })
+    await expect(previewFile('large')).resolves.toMatchObject({ success: false, error: expect.stringContaining('첨부파일이 커서') })
+    const pdfPreview = await previewFile('pdf')
+    expect(pdfPreview).toMatchObject({ success: true, type: 'application/pdf' })
+    expect(Buffer.from(pdfPreview.data)).toEqual(pdf)
+    await expect(previewFile('fakepdf')).resolves.toMatchObject({ success: false })
 
     const download = { ...input, attachmentId: 'document' }
     expect(await f.ask('attachment-download', download, { ...event, senderFrame: {} })).toMatchObject({ success: false })
@@ -184,6 +222,52 @@ describe('Rocket.Chat IPC', () => {
     expect(f.fetchImpl).toHaveBeenCalledTimes(requests)
     await f.ask('history-close', roomView.viewId)
     expect((await f.ask('attachment-download', download)).success).toBe(false)
+    expect((await previewFile('text')).success).toBe(false)
+  })
+
+  it('edits and deletes only an owned message from the open room and applies confirmed changes without the socket', async () => {
+    let own = { _id: 'mine', rid: 'room1', ts: sampleTime, msg: '원문', u: { _id: 'user1', username: 'tester' } }
+    const other = { ...own, _id: 'other', u: { _id: 'user2', username: 'colleague' } }
+    const requests = []
+    const f = fixture(async (raw, options) => {
+      const pathname = new URL(raw).pathname
+      if (pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (options.method !== 'POST') return Response.json({ messages: [own, other].filter(Boolean) })
+      const data = JSON.parse(options.body)
+      requests.push({ pathname, data })
+      if (pathname.endsWith('/chat.update')) {
+        if (data.text === '차단') return Response.json({ success: false, errorType: 'error-message-editing-blocked' }, { status: 400 })
+        own = { ...own, msg: data.text, _updatedAt: '2026-12-01T09:01:00.000Z' }
+        return Response.json({ success: true, message: own })
+      }
+      own = null
+      return Response.json({ success: true, _id: data.msgId })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const edit = { ...roomView, messageId: 'mine', kind: 'edit', originalText: '원문', text: '수정한 내용' }
+    const remove = { ...roomView, messageId: 'mine', kind: 'delete' }
+    expect((await f.ask('change-message', edit)).success).toBe(false)
+    await f.ask('history', { ...roomView, start: true })
+    expect((await f.ask('change-message', { ...edit, messageId: 'other' })).success).toBe(false)
+    expect((await f.ask('change-message', { ...remove, messageId: 'other' })).success).toBe(false)
+    expect((await f.ask('change-message', { ...edit, originalText: '다른 본문' })).success).toBe(false)
+    expect((await f.ask('change-message', { ...edit, text: '  ' })).success).toBe(false)
+    expect((await f.ask('change-message', remove, { ...event, senderFrame: {} })).success).toBe(false)
+    expect(requests).toEqual([])
+    expect(await f.ask('change-message', { ...edit, text: '차단' })).toMatchObject({ success: false, error: expect.stringContaining('수정 시간이') })
+    expect(await f.ask('change-message', edit)).toEqual({ success: true })
+    expect(f.notify).toHaveBeenCalledWith('rocketchat-room-sync', expect.objectContaining({
+      viewId, added: [], removed: [], updated: [expect.objectContaining({ id: 'mine', text: edit.text })]
+    }), event.sender)
+    expect(await f.ask('change-message', remove)).toEqual({ success: true })
+    expect(f.notify).toHaveBeenCalledWith('rocketchat-room-sync', { viewId, added: [], removed: ['mine'], updated: [] }, event.sender)
+    expect((await f.ask('change-message', remove)).success).toBe(false)
+    expect(requests.slice(-2)).toEqual([
+      { pathname: '/api/v1/chat.update', data: { roomId: 'room1', msgId: 'mine', text: edit.text, previewUrls: [] } },
+      { pathname: '/api/v1/chat.delete', data: { roomId: 'room1', msgId: 'mine' } }
+    ])
   })
 
   it('requires the configured account and does not reuse its token for a different server', async () => {

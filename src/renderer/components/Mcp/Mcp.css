@@ -306,6 +306,11 @@
   z-index: 20000;
 }
 
+body:has(.work-overview[data-state="open"]) .modal-overlay.mcp-approval-overlay {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .modal-content.mcp-approval {
   z-index: 20001;
   display: grid;

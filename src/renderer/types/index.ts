@@ -309,6 +309,7 @@ export interface McpActivityItem {
   time: string
   sessionId: string
   sessionName: string
+  sessionColor?: string | null
   command: string
   level: McpRiskLevel
   reasons: string[]
@@ -1098,6 +1099,7 @@ export interface RocketChatAttachment {
   kind: 'file' | 'image'
   id?: string
   size?: number
+  previewKind?: 'text' | 'pdf'
 }
 
 export interface RocketChatAttachmentRequest {
@@ -1125,6 +1127,8 @@ export type RocketChatRoomSync = { viewId: string } & (
 )
 
 export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
+
+export type RocketChatMessageChange = { kind: 'edit'; text: string; originalText: string } | { kind: 'delete' }
 export interface RocketChatWindowTabs {
   roomIds: string[]
   activeId: string | null
@@ -1807,7 +1811,8 @@ declare global {
         messages: RocketChatMessage[]; done: boolean; roomDraft?: { id: string; text: string; reply: RocketChatMessage | null; missingReplyId?: string }
       }>>
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
-      rocketChatAttachmentPreview: (input: RocketChatAttachmentRequest) => Promise<RocketChatResult<{ type: string; data: ArrayBuffer }>>
+      rocketChatAttachmentPreview: (input: RocketChatAttachmentRequest) => Promise<
+        RocketChatResult<{ type: string; data: ArrayBuffer } | { type: 'text/plain'; text: string }>>
       rocketChatAttachmentDownload: (input: RocketChatAttachmentRequest) => Promise<RocketChatResult<{ cancelled?: boolean }>>
       rocketChatRoomDraft: (input: { roomId: string; viewId: string; draft: { id: string; text: string; replyToId: string | null } | null }) => Promise<RocketChatResult>
       rocketChatSearch: (input: { roomId: string; viewId: string; query: string; offset: number }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; nextOffset: number | null }>>
@@ -1820,6 +1825,7 @@ declare global {
         files: { id: string; name: string; type: string; data: ArrayBuffer }[] }) =>
         Promise<RocketChatResult<{ sent: { id: string; message: RocketChatMessage }[]; error?: string }> & { retryIn?: number }>
       rocketChatReact: (input: { roomId: string; viewId: string; messageId: string; emoji: string; shouldReact: boolean }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
+      rocketChatChangeMessage: (input: { roomId: string; viewId: string; messageId: string } & RocketChatMessageChange) => Promise<RocketChatResult>
       rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<RocketChatAgentDraft>>
       rocketChatSendToAgent: (input: { draftId: string; to: string; text: string; folder?: string; attachmentIds: string[] }) => Promise<RocketChatResult>
       rocketChatDiscardDraft: (id: string) => Promise<RocketChatResult>

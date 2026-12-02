@@ -24,10 +24,11 @@ interface ApprovalContentProps {
   request: McpApprovalRequest
   now: number
   onRespond: (approved: boolean) => void
+  onCloseAutoFocus: () => void
 }
 
 /** One request. Mounted anew for every request (keyed by id), so its state never carries over. */
-function ApprovalContent({ request, now, onRespond }: ApprovalContentProps) {
+function ApprovalContent({ request, now, onRespond, onCloseAutoFocus }: ApprovalContentProps) {
   const contentRef = useRef<HTMLDivElement>(null)
   const [shownAt] = useState(() => Date.now())
   // The window comes forward by itself without focus; the buttons wait until it has focus for a moment
@@ -98,6 +99,10 @@ function ApprovalContent({ request, now, onRespond }: ApprovalContentProps) {
       onOpenAutoFocus={(event) => {
         event.preventDefault()
         contentRef.current?.focus()
+      }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault()
+        onCloseAutoFocus()
       }}
       // Only the two buttons answer (or the time limit). A stray click outside or Esc leaves it open.
       onEscapeKeyDown={(event) => event.preventDefault()}
@@ -228,11 +233,14 @@ function ApprovalContent({ request, now, onRespond }: ApprovalContentProps) {
 export function McpApprovalDialog() {
   const [request, setRequest] = useState<McpApprovalRequest | null>(null)
   const [now, setNow] = useState(() => Date.now())
+  const overviewFocus = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     const api = window.electronAPI
     if (typeof api?.onMcpApprovalRequest !== 'function') return
     const offRequest = api.onMcpApprovalRequest((next) => {
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && focused.closest('.work-overview')) overviewFocus.current = focused
       setNow(Date.now())
       setRequest(next)
     })
@@ -259,6 +267,15 @@ export function McpApprovalDialog() {
   if (!request) return null
 
   const notifyAlreadyHandled = () => toast.info('MCP 요청', '이미 처리된 요청입니다.')
+  const restoreOverviewFocus = () => {
+    if (document.querySelector('.mcp-approval')) return
+    const focused = overviewFocus.current
+    overviewFocus.current = null
+    const overview = focused?.closest('.work-overview')
+    if (focused?.isConnected && overview && overview.getAttribute('aria-hidden') !== 'true') {
+      focused.focus({ preventScroll: true })
+    }
+  }
 
   const respond = async (approved: boolean) => {
     const { id } = request
@@ -275,8 +292,9 @@ export function McpApprovalDialog() {
     // No onOpenChange: the dialog closes only through the buttons, the time limit or a dismiss from main
     <Dialog.Root open>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-overlay mcp-approval-overlay" />
-        <ApprovalContent key={request.id} request={request} now={now} onRespond={(approved) => void respond(approved)} />
+        <Dialog.Overlay className="modal-overlay mcp-approval-overlay" onMouseDown={event => event.preventDefault()} />
+        <ApprovalContent key={request.id} request={request} now={now} onRespond={(approved) => void respond(approved)}
+          onCloseAutoFocus={restoreOverviewFocus} />
       </Dialog.Portal>
     </Dialog.Root>
   )

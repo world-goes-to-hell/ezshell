@@ -44,7 +44,7 @@ function folderPath(folders, folderId) {
 }
 
 /**
- * The colour shown for a session in the approval dialog: the session's own colour, or the nearest
+ * The colour shown for a session in approvals and activity: the session's own colour, or the nearest
  * ancestor folder's colour when the session has none. Matches the sidebar (getFolderEffectiveColor).
  * Returns null when neither has one.
  */
@@ -75,8 +75,13 @@ function exposedName(session) {
 /** Whether Claude may use this saved session */
 const isAllowedSession = (session) => session.mcpEnabled === true && !session.decryptionFailed && !session.needsMigration
 
-function activityFields(base) {
-  return { id: base.requestId, time: new Date().toISOString(), sessionId: base.sessionId, sessionName: base.sessionName, command: base.command, level: base.level, reasons: base.reasons }
+function activityFields(base, session, getFolders) {
+  let sessionColor = effectiveColor(session, [])
+  if (!sessionColor && session.folderId) {
+    try { sessionColor = effectiveColor(session, getFolders()) } catch { /* The activity still appears without a folder colour. */ }
+  }
+  return { id: base.requestId, time: new Date().toISOString(), sessionId: base.sessionId, sessionName: base.sessionName,
+    sessionColor, command: base.command, level: base.level, reasons: base.reasons }
 }
 
 function activityState(fields) {

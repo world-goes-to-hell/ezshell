@@ -118,8 +118,9 @@ export function countActive(list: McpActivityItem[]): { waiting: number; running
 /** The requests of one session, for the per-server view */
 export interface McpActivityLane {
   sessionId: string
-  /** Name on the most recent request (the session may have been renamed since the first one) */
+  /** Display metadata on the most recent request */
   sessionName: string
+  sessionColor?: string | null
   /** Oldest first, the order the terminal view reads in */
   items: McpActivityItem[]
   waiting: number
@@ -136,12 +137,10 @@ export function groupBySession(list: McpActivityItem[]): McpActivityLane[] {
     (map, item) => new Map(map).set(item.sessionId, [...(map.get(item.sessionId) ?? []), item]),
     new Map()
   )
-  return [...bySession].map(([sessionId, items]) => ({
-    sessionId,
-    sessionName: items[items.length - 1].sessionName,
-    items,
-    ...countActive(items)
-  }))
+  return [...bySession].map(([sessionId, items]) => {
+    const latest = items[items.length - 1]
+    return { sessionId, sessionName: latest.sessionName, sessionColor: latest.sessionColor, items, ...countActive(items) }
+  })
 }
 
 /**

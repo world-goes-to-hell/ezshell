@@ -105,6 +105,14 @@ export function useRocketChatUnread() {
   return snapshot
 }
 
+function RocketChatRoomBadges({ unread, mentions, alert }: Pick<RocketChatRoom, 'unread' | 'mentions' | 'alert'>) {
+  return <>
+    {mentions > 0 && <span className="rocketchat-mentions" aria-label={'멘션 ' + mentions}>@{mentions}</span>}
+    {unread > 0 && <span className="rocketchat-count" aria-label={'안 읽음 ' + unread}>{unread}</span>}
+    {alert && !unread && !mentions && <span className="rocketchat-room-alert" aria-label="새 알림" role="img" />}
+  </>
+}
+
 function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[]; accountKey?: string }) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [draft, setDraft] = useState<RocketChatAgentDraft | null>(null)
@@ -167,6 +175,12 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
         const label = SECTION_LABELS[id]
         const entries = groups[id]
         const collapsed = preferences.collapsed.includes(id)
+        const badges = collapsed ? entries.reduce((total, room) => {
+          total.unread += room.unread
+          total.mentions += room.mentions
+          total.alert ||= room.alert
+          return total
+        }, { unread: 0, mentions: 0, alert: false }) : null
         const listId = 'rocketchat-room-list-' + id
         const Chevron = collapsed ? RiArrowRightSLine : RiArrowDownSLine
         const sourceIndex = dragged.current === null ? -1 : preferences.order.indexOf(dragged.current)
@@ -205,6 +219,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                   title={label + (collapsed ? ' 펼치기' : ' 접기')} onClick={() => toggleSection(id)}>
                   <Chevron size={14} aria-hidden="true" />
                   {label} <span className="rocketchat-section-count">{entries.length}</span>
+                  {badges && <RocketChatRoomBadges {...badges} />}
                 </button>
               </h3>
               <button type="button" className="rocketchat-list-action" aria-label={label + ' 위로 이동'} title="위로 이동"
@@ -224,9 +239,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                 return <li key={room.id} className="rocketchat-room-row">
                   <button type="button" className="rocketchat-room" onClick={() => void openRoom(room.id, true)}>
                     <span className="rocketchat-room-name" title={name}>{name}</span>
-                    {room.mentions > 0 && <span className="rocketchat-mentions" aria-label={'멘션 ' + room.mentions}>@{room.mentions}</span>}
-                    {room.unread > 0 && <span className="rocketchat-count" aria-label={'안 읽음 ' + room.unread}>{room.unread}</span>}
-                    {room.alert && !room.unread && !room.mentions && <span className="rocketchat-room-alert" aria-label="새 알림" role="img" />}
+                    <RocketChatRoomBadges {...room} />
                   </button>
                   <button type="button" className="rocketchat-list-action" aria-label={name + ' 별도 창에서 열기'}
                     title="별도 창에서 열기" onClick={() => void openRoom(room.id, false)}>

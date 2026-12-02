@@ -157,8 +157,9 @@ function createSessionHostClient({ stateFolder, runtime, stateName = STATE_FILE,
       const reply = nextReply('list')
       send({ type: 'list' })
       const kept = await reply
-      adoptable = kept.shells.filter(shell => !shell.exited)
-      keptLayout = adoptable.length ? kept.layout ?? null : null
+      // The shell allocator also needs ended ids so it can skip them and let the host forget them.
+      adoptable = kept.shells
+      keptLayout = adoptable.some(shell => !shell.exited) ? kept.layout ?? null : null
       return true
     } catch {
       connection.destroy()

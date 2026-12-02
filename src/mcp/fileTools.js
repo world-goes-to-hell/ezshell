@@ -87,7 +87,7 @@ function createFileHandlers({ isUnlocked, allowedSessions, findSession, getFolde
     const stop = new AbortController()
     const requestSignal = combineSignals([signal, stop.signal])
     if (!writeLog({ ...base, phase: 'start' })) return textResult(AUDIT_FAILED_MESSAGE, true)
-    track(() => activity.begin({ ...activityFields(base), cwd: knownCwd(session.id), state: 'running' }, { cancel: () => stop.abort() }))
+    track(() => activity.begin({ ...activityFields(base, session, getFolders), cwd: knownCwd(session.id), state: 'running' }, { cancel: () => stop.abort() }))
     let finished = false
     // Audit fields known as the request goes on: the real path, and whether the user said yes
     let trail = {}

@@ -300,7 +300,7 @@ function createTransferHandlers({
     const stop = new AbortController()
     const requestSignal = combineSignals([signal, stop.signal])
     if (!writeLog({ ...base, phase: 'start' })) return textResult(AUDIT_FAILED_MESSAGE, true)
-    track(() => activity.begin({ ...activityFields(base), cwd: null, state: 'running' }, { cancel: () => stop.abort() }))
+    track(() => activity.begin({ ...activityFields(base, session, getFolders), cwd: null, state: 'running' }, { cancel: () => stop.abort() }))
     let finished = false
     // Audit fields known as the request goes on: both real paths, the size, whether the user said yes
     let trail = {}

@@ -19,6 +19,7 @@ fs.writeFileSync(path.join(disk, 'var', 'log', 'app.log'), '2026-11-10 09:00:00 
 fs.writeFileSync(path.join(disk, 'etc', 'hosts'), '127.0.0.1 localhost\n')
 fs.writeFileSync(path.join(disk, 'etc', 'old.txt'), 'different folder\n')
 fs.writeFileSync(path.join(disk, 'var', 'old.txt'), 'old\n')
+fs.writeFileSync(path.join(disk, 'var', 'metrics.csv'), '# OpenTelemetry Metrics report: .csv, 4 fields:\n# NAME, PERIOD_START_NANOS, PERIOD_END_NANOS, VALUE\nworkspace.load,1796184936308511600,1796184988191931600,42\n')
 // A one-page PDF and a 1x1 PNG, for the preview window
 fs.writeFileSync(path.join(disk, 'var', 'doc.pdf'), ['%PDF-1.4', '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj', '2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj', '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj', 'trailer<</Root 1 0 R>>', '%%EOF', ''].join('\n'))
 fs.writeFileSync(path.join(disk, 'var', 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))

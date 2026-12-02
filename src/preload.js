@@ -374,6 +374,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatSendMessage: (input) => ipcRenderer.invoke('rocketchat-send-message', input),
   rocketChatSendAttachments: (input) => ipcRenderer.invoke('rocketchat-send-attachments', input),
   rocketChatReact: (input) => ipcRenderer.invoke('rocketchat-react', input),
+  rocketChatChangeMessage: (input) => ipcRenderer.invoke('rocketchat-change-message', input),
   rocketChatCompose: (input) => ipcRenderer.invoke('rocketchat-compose', input),
   rocketChatSendToAgent: (input) => ipcRenderer.invoke('rocketchat-send-to-agent', input),
   rocketChatDiscardDraft: (id) => ipcRenderer.invoke('rocketchat-discard-draft', id),

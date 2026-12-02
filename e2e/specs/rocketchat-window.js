@@ -40,6 +40,10 @@ const setDraft = (driver, selector, text) => driver.js(`(() => {
     check('the detached chat is a separate window and restores the inline draft', await chat.until(
       active('room1') + ' && ' + q(input('room1')) + '?.value === ' + JSON.stringify(draft)) &&
       await main.until('!' + q('.rocketchat-picker')))
+    await press(chat, '[aria-label="받은 문서.pdf 미리보기"]')
+    check('PDF preview works in the detached chat as well', await chat.until(
+      q('.rocketchat-attachment-preview iframe[title="받은 문서.pdf"]') + '?.src.startsWith("blob:")'))
+    await press(chat, '.rocketchat-attachment-preview [aria-label="미리보기 닫기"]')
 
     const firstHistory = q(panel('room1') + ' .rocketchat-messages')
     await chat.js(firstHistory + '.scrollTop = 150')

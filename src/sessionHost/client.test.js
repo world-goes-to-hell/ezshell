@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createLocalShells } from '../localShell.js'
 import { createSessionHost } from './host.js'
 import { createSessionHostClient, STATE_FILE, DEV_STATE_FILE } from './client.js'
 
@@ -100,6 +101,33 @@ describe.skipIf(process.platform !== 'win32')('the app and its session host', ()
     expect(pty.pid).toBe(500)
     pty.write('more\r')
     await until(() => ptys[0].written.includes('more\r'))
+  })
+
+  it('takes ended shell ids into account when opening a terminal after an update', async () => {
+    const first = client()
+    expect(await first.start()).toBe(true)
+    first.spawn('local:3', 'powershell.exe', [], options)
+    first.spawn('local:4', 'powershell.exe', [], options)
+    await until(() => ptys.length === 2)
+    ptys[1].emit('exit', { exitCode: 0 })
+    expect(await first.keep(120000)).toBe(true)
+    first.release()
+
+    const next = client()
+    try {
+      expect(await next.start()).toBe(true)
+      const shells = createLocalShells({
+        host: next, spawn: () => { throw new Error('expected a hosted shell') }, send: () => {},
+        shell: { file: 'powershell.exe', args: [], name: 'PowerShell' }, cwd: folder, env: options.env
+      })
+      expect(shells.adopt(next.takeAdoptable())).toEqual(['local:3'])
+      expect(shells.open({ cwd: folder }).id).toBe('local:5')
+      await until(() => ptys.length === 3)
+      expect(shells.list().map(shell => shell.id)).toEqual(['local:3', 'local:5'])
+      expect(ptys[0].killed).toBe(false)
+    } finally {
+      next.shutdown()
+    }
   })
 
   it('ends the host on a quit, and the next app starts a new one', async () => {

@@ -1,11 +1,11 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { RiArrowGoBackLine, RiArrowRightSLine, RiCheckboxMultipleLine, RiEmotionLine } from 'react-icons/ri'
+import { RiArrowGoBackLine, RiArrowRightSLine, RiCheckboxMultipleLine, RiDeleteBinLine, RiEditLine, RiEmotionLine } from 'react-icons/ri'
 import type { RocketChatMessage } from '../../types'
 import { PointerMenu } from '../Terminal/TerminalContextMenu'
 import { REACTION_CHOICES, REACTION_GROUPS } from './rocketChatReactions'
 
 export function RocketChatMessageMenu({ message, position, portalContainer, quick, replyingDisabled, reacting,
-  selected, selectionDisabled, onSelectMessage, onReply, onReact, onClose }: {
+  selected, selectionDisabled, changeDisabled, onSelectMessage, onReply, onReact, onChange, onClose }: {
   message: RocketChatMessage
   position: { x: number; y: number }
   portalContainer: HTMLElement | null
@@ -14,9 +14,11 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
   reacting: boolean
   selected: boolean
   selectionDisabled: boolean
+  changeDisabled: boolean
   onSelectMessage: () => void
   onReply: () => void
   onReact: (emoji: string) => void
+  onChange: (kind: 'edit' | 'delete') => void
   onClose: () => void
 }) {
   const mine = new Set(message.reactions.filter(reaction => reaction.mine).map(reaction => reaction.emoji))
@@ -45,6 +47,14 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
       <RiArrowGoBackLine size={15} className="terminal-menu-icon" aria-hidden="true" />
       답글 달기
     </DropdownMenu.Item>
+    {message.mine && <>
+      <DropdownMenu.Item className="terminal-menu-item" disabled={changeDisabled} onSelect={event => { event.preventDefault(); onChange('edit') }}>
+        <RiEditLine size={15} className="terminal-menu-icon" aria-hidden="true" />메시지 수정
+      </DropdownMenu.Item>
+      <DropdownMenu.Item className="terminal-menu-item" disabled={changeDisabled} onSelect={event => { event.preventDefault(); onChange('delete') }}>
+        <RiDeleteBinLine size={15} className="terminal-menu-icon" aria-hidden="true" />메시지 삭제
+      </DropdownMenu.Item>
+    </>}
     <DropdownMenu.Sub>
       <DropdownMenu.SubTrigger className="terminal-menu-item">
         <RiEmotionLine size={15} className="terminal-menu-icon" aria-hidden="true" />

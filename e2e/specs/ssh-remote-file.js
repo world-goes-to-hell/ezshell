@@ -68,6 +68,26 @@ const { check, finish } = createChecks()
   }
   await closeAll()
 
+  // ---- CSV preview ----
+  page = await openFrom('metrics.csv', '미리보기')
+  check('an SFTP CSV opens with the same three preview modes', !!page && await page.until(`
+    document.querySelectorAll('.remote-view-option').length === 3 && document.querySelector('.remote-view-option[data-mode="code"]').getAttribute('aria-pressed') === 'true'`))
+  if (page) {
+    await page.js(`document.querySelector('.remote-view-option[data-mode="table"]').click()`)
+    check('the metrics CSV shows the exported column names and exact timestamps', await page.until(`
+      document.querySelector('.remote-log-body').hidden &&
+      [...document.querySelectorAll('.csv-column-label')].map(column => column.textContent).join(',') === 'NAME,PERIOD_START_NANOS,PERIOD_END_NANOS,VALUE' &&
+      [...document.querySelectorAll('.csv-grid tbody td')].map(cell => cell.textContent).join(',') === 'workspace.load,1796184936308511600,1796184988191931600,42'`))
+    await page.shot('ssh-remote-file-csv-table')
+    await page.js(`document.querySelector('.remote-view-option[data-mode="split"]').click()`)
+    check('the remote CSV source remains read-only beside the grid', await page.until(`
+      !document.querySelector('.remote-log-body').hidden && !!document.querySelector('.csv-grid') &&
+      document.querySelector('.remote-log-follow').textContent.includes('읽기 전용')`))
+    await noProblems(page, 'CSV preview')
+    page.close()
+  }
+  await closeAll()
+
   // ---- Edit ----
   page = await openFrom('old.txt', '편집')
   check('편집 opens a window', !!page)

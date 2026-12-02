@@ -8,8 +8,9 @@ import { CHAT_PRESETS, chatAppearance, FOLLOW_APP_CHAT_THEME } from '../../theme
 import type { RocketChatAgentDraft, RocketChatAttachmentRequest, RocketChatMessage, RocketChatRoom, RocketChatRoomSync } from '../../types'
 import { SelectMenu } from '../ui/SelectMenu'
 import { RocketChatMessageMenu } from './RocketChatMessageMenu'
+import { RocketChatMessageChangeDialog } from './RocketChatMessageChangeDialog'
 import { RocketChatSearch } from './RocketChatSearch'
-import { RocketChatAttachment, RocketChatImagePreview, type AttachmentPreview } from './RocketChatAttachment'
+import { RocketChatAttachment, RocketChatAttachmentPreview, type AttachmentPreview } from './RocketChatAttachment'
 import { REACTION_CHOICES, quickReactions, readReactionUsage, recordReactionUse } from './rocketChatReactions'
 
 const MAX_SELECTION = 200
@@ -218,6 +219,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, onTheme, d
   const searchReturnTop = useRef<number | null>(null)
   const jumpTo = useRef<string | null>(null)
   const [menu, setMenu] = useState<MessageMenu | null>(null)
+  const [messageChange, setMessageChange] = useState<{ kind: 'edit' | 'delete'; message: RocketChatMessage; row: HTMLElement } | null>(null)
   const [reactionUsage, setReactionUsage] = useState(readReactionUsage)
   const [reacting, setReacting] = useState(false)
   const [reactionError, setReactionError] = useState('')
@@ -324,6 +326,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, onTheme, d
     if (active) return
     stopTyping()
     setMenu(null)
+    setMessageChange(null)
     setAttachmentPreview(null)
   }, [active])
 
@@ -819,7 +822,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, onTheme, d
     {searchContext && <MessageTranscript messages={searchContext} list={contextList} selecting={false} selected={selected}
       composing={false} canReact={false} preview highlightedId={highlightedId}
       attachmentScope={attachmentScope} onAttachmentPreview={setAttachmentPreview} />}
-    {active && attachmentPreview && <RocketChatImagePreview preview={attachmentPreview} onClose={() => setAttachmentPreview(null)} />}
+    {active && attachmentPreview && <RocketChatAttachmentPreview preview={attachmentPreview} onClose={() => setAttachmentPreview(null)} />}
     {!showingSearchContext && !selecting && !postBlocked && <div className="rocketchat-typing" role="status">
       {typing.length === 1 ? `${typing[0]}님이 입력 중…` : typing.length > 1 ? `${typing.length}명이 입력 중…` : null}
     </div>}
@@ -827,14 +830,23 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, onTheme, d
       key={`${menu.id}:${menu.x}:${menu.y}`} position={menu} portalContainer={menuContainer}
       message={menuTarget} quick={quickReactions(reactionUsage)}
       reacting={reacting || selecting || Boolean(postBlocked)} replyingDisabled={posting || selecting || Boolean(postBlocked)}
-      selected={selected.has(menuTarget.id)} selectionDisabled={posting || composing}
+      selected={selected.has(menuTarget.id)} selectionDisabled={posting || composing} changeDisabled={!ready || selecting || Boolean(postBlocked)}
       onSelectMessage={() => selectFromMenu(menuTarget)}
+      onChange={kind => { setMenu(null); setMessageChange({ kind, message: menuTarget, row: menu.row }) }}
       onClose={() => {
         setMenu(null)
         const target = menu.row.querySelector('input') ?? menu.row
         target.focus({ preventScroll: true })
       }}
       onReply={() => changeReply(menuTarget)} onReact={emoji => void react(menuTarget, emoji)} />}
+    {active && attachmentScope && messageChange && <RocketChatMessageChangeDialog
+      kind={messageChange.kind} message={messageChange.message} maxLength={MAX_DRAFT_LENGTH}
+      onSave={change => window.electronAPI.rocketChatChangeMessage({ ...attachmentScope, messageId: messageChange.message.id, ...change })}
+      onRestoreFocus={() => {
+        const target = messageChange.row.isConnected ? messageChange.row : list.current
+        if (!target?.closest('[inert]')) target?.focus({ preventScroll: true })
+      }}
+      onClose={() => setMessageChange(null)} />}
     {reactionError && <div className="rocketchat-picker-tools rocketchat-history-error">
       <span className="rocketchat-error" role="alert">{reactionError}</span>
     </div>}

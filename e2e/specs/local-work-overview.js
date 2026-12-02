@@ -123,6 +123,30 @@ const { check, finish } = createChecks()
     ${preview}?.contains(document.activeElement) && ${preview}.contains(${pane('codex-1')})
   `))
 
+  await move(...await center(screen))
+  const overviewBounds = await js('[outerWidth, outerHeight, screenX, screenY].join()')
+  const previewBounds = await js(`JSON.stringify(${preview}.parentElement.getBoundingClientRect())`)
+  fs.writeFileSync(path.join(profile, 'test-mcp-approval'), '')
+  const approval = q('.mcp-approval')
+  const deny = q('.mcp-approval .btn-secondary')
+  if (!await until(`!!${approval} && ${approval}.contains(document.activeElement)`)) throw new Error('MCP approval did not take focus')
+  await esc()
+  await click(...background)
+  await sleep(550)
+  check('MCP approval stays in front without shifting the fullscreen overview or its preview', await js(`
+    ${approval}?.contains(document.activeElement) &&
+    [outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(overviewBounds)} &&
+    ${preview}?.contains(window.overviewTestPane) &&
+    JSON.stringify(${preview}.parentElement.getBoundingClientRect()) === ${JSON.stringify(previewBounds)} &&
+    getComputedStyle(${q('.mcp-approval-overlay')}).backdropFilter === 'none'
+  `))
+  if (!await until(`!!${deny} && !${deny}.disabled`)) throw new Error('MCP deny action did not become available')
+  await click(...await center(deny))
+  check('denying an MCP request returns focus to the same previewed terminal', await until(`
+    !${approval} && ${preview}?.contains(document.activeElement) &&
+    ${preview}.contains(window.overviewTestPane)
+  `))
+
   await esc()
   check('Escape returns the same terminal node to its regular tab and back to the list', await until(`
     ${dialog} && !${preview} && window.overviewTestPane === ${pane('codex-1')} && ${pane('codex-1')}?.closest('.terminal-wrapper') &&

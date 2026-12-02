@@ -409,13 +409,13 @@
   justify-content: space-between;
   gap: 10px;
   padding: 6px 12px 6px 11px;
-  border-left: 3px solid transparent;
+  border-left: 3px solid var(--mcp-session-color, transparent);
   border-bottom: 1px solid var(--border);
   background: var(--bg-secondary);
 }
 
 .mcp-lane.is-active .mcp-lane-header {
-  border-left-color: var(--accent);
+  border-left-color: var(--mcp-session-color, var(--accent));
   background: var(--accent-muted);
 }
 

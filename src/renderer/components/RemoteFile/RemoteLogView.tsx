@@ -20,6 +20,9 @@ import { buildOutline, sameOutline, type LogOutline } from '../../lib/logOutline
 import { trackLogBurst } from '../../lib/logBurst'
 import { readLogViewPrefs, saveLogViewPrefs } from '../../lib/logViewPrefs'
 import { LogOutlinePanel, StepButtons, type ProblemFilter } from './LogOutlinePanel'
+import { CsvPreview } from './CsvPreview'
+import { FilePreviewDivider, FilePreviewSwitch, useFilePreview } from './markdownView'
+import { isCsvFile } from '../../lib/csvPreview'
 import './RemoteLog.css'
 
 export type TextPreviewFile = Extract<RemoteFileLoaded, { kind: 'text'; editable: false }>
@@ -97,6 +100,8 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
   // The answer last shown: main moves on only when a look names its cursor (a dropped answer comes again)
   const followRef = useRef(file.follow)
   const name = fileNameOf(file.path, file.local)
+  const csv = !isTailMode && isCsvFile(name)
+  const preview = useFilePreview(editorRef, csv)
   // Up to 5MB: converted once, the editor reads it only when it is made
   const initialText = useMemo(() => toEditorText(file.content), [file.content])
 
@@ -144,10 +149,11 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
   }, [])
 
   const extensions = useMemo(() => [
+    ...(csv ? [preview.followTyping] : []),
     // Read once: the editor is made once, later changes go through setWrapped
     ...logExtensions({ isWrapped: readLogViewPrefs().isWrapped, selection: () => outlineOptions.current, onNavigate, onState }),
     ...logMarkerExtensions({ onNotice: reportMarkerNotice })
-  ], [onNavigate, onState])
+  ], [csv, preview.followTyping, onNavigate, onState])
 
   // Start at the end when following, and track whether the user left the end
   useEffect(() => {
@@ -329,6 +335,7 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
   const scopeMarker = outline.markers.find(marker => marker.id === afterMarkerId)
   const actions = (
     <>
+      {csv && <FilePreviewSwitch format="csv" mode={preview.mode} onMode={preview.setMode} />}
       {file.follow && <button
         type="button"
         className={`title-bar-btn popout-title-action${isLive ? ' is-active' : ''}`}
@@ -374,8 +381,9 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
       {file.truncated && (
         <div className="remote-file-banner">파일이 커서 ({formatBytes(file.size)}) 마지막 1MB 부터 보여 줍니다. 앞부분은 생략했습니다.</div>
       )}
-      <div className="remote-file-body">
-        <div className="remote-log-body">
+      <div className="remote-file-body" ref={preview.bodyRef} data-file-preview-mode={preview.mode}>
+        <div className="remote-log-body" hidden={preview.mode === 'preview'}
+          style={preview.mode === 'split' ? { flex: `0 0 ${preview.split * 100}%` } : undefined}>
           <CodeEditor ref={editorRef} initialText={initialText} fileName={name} readOnly onCursor={setCursor} extensions={extensions} />
           {(unseenLines > 0 || unreadErrorCount > 0) && (
             <div className="remote-log-arrivals">
@@ -394,7 +402,9 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
             </div>
           )}
         </div>
-        {prefs.isOutlineOpen && (
+        {preview.mode === 'split' && <FilePreviewDivider format="csv" onPointerDown={preview.startDrag} onReset={preview.resetSplit} />}
+        {preview.mode !== 'code' && <CsvPreview text={preview.text} incomplete={file.truncated || isTrimmed} />}
+        {prefs.isOutlineOpen && preview.mode === 'code' && (
           <LogOutlinePanel
             outline={outline}
             filter={filter}

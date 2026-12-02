@@ -10,6 +10,20 @@ const { createFakeAskDialog } = require('./fakeAskDialog.js')
 require('../../out/main/src/testWindows.js').createTestWindows(require('electron'))
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
+if (path.basename(profile).startsWith('ezshell-e2e-local-work-overview-')) {
+  const approval = require('../../out/main/src/mcp/approval.js')
+  const createBroker = approval.createApprovalBroker
+  approval.createApprovalBroker = options => {
+    const broker = createBroker(options)
+    const watcher = fs.watch(profile, (_event, name) => {
+      if (name !== 'test-mcp-approval' || !fs.existsSync(path.join(profile, name))) return
+      watcher.close()
+      void broker.request({ sessionName: 'Screen test', command: 'pwd', cwd: '/tmp', level: 'low', reasons: [] })
+    })
+    app.once('will-quit', () => watcher.close())
+    return broker
+  }
+}
 if (path.basename(profile).startsWith('ezshell-e2e-browser-agent-')) {
   // The hidden window cannot take OS focus. Deliver the native view's focus notification for this spec.
   const watcher = fs.watch(profile, (_event, name) => {

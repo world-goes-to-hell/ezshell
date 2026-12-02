@@ -77,6 +77,7 @@
   font: inherit;
   font-size: 12px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .remote-view-option:hover { color: var(--text-primary); }
@@ -84,8 +85,8 @@
 .remote-view-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* 나란히: the editor (its share set inline), the divider, then the document */
-.remote-file-body[data-markdown-mode="split"] > .remote-edit-pane { min-width: 0; display: flex; }
-.remote-file-body[data-markdown-mode="split"] > .markdown-preview { flex: 1 1 0; min-width: 0; }
+.remote-file-body[data-file-preview-mode="split"] > .remote-edit-pane { min-width: 0; display: flex; }
+.remote-file-body[data-file-preview-mode="split"] > .markdown-preview { flex: 1 1 0; min-width: 0; }
 
 .markdown-split-divider {
   flex: none;

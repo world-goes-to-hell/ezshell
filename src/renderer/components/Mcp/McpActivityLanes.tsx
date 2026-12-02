@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react'
-import type { DragEvent } from 'react'
+import type { CSSProperties, DragEvent } from 'react'
 import { RiCloseLine, RiDraggable } from 'react-icons/ri'
 import type { McpActivityItem } from '../../types'
 import { groupBySession, isActiveState, isLaneHidden, moveLane, orderLanes } from '../../lib/mcpActivity'
@@ -47,7 +47,8 @@ function Lane({ lane, now, onHide, drag }: { lane: McpActivityLane; now: number;
       onDragLeave={drag.onDragLeave}
       onDrop={drag.onDrop}
     >
-      <header className="mcp-lane-header" draggable onDragStart={drag.onDragStart} onDragEnd={drag.onDragEnd} title="끌어서 위치를 바꿀 수 있습니다">
+      <header className="mcp-lane-header" draggable onDragStart={drag.onDragStart} onDragEnd={drag.onDragEnd} title="끌어서 위치를 바꿀 수 있습니다"
+        style={lane.sessionColor ? { '--mcp-session-color': lane.sessionColor } as CSSProperties : undefined}>
         <RiDraggable className="mcp-lane-grip" size={14} aria-hidden="true" />
         <h3 className="mcp-lane-title" id={titleId} title={lane.sessionName}>{lane.sessionName}</h3>
         <span className="mcp-lane-counts">
