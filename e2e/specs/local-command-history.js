@@ -52,8 +52,10 @@ const panel = `document.querySelector('.command-history-panel')`
   await enter()
   check('the recalled command runs when Enter is pressed in the shell', await until(`${rows}.includes('EZSHELL-HISTORY-LOCAL')`))
 
-  await type('echo EZSHELL')
-  check('local history suggests commands while typing', await until(item('.command-suggest-item'), 5000))
+  await type(process.platform === 'win32' ? 'ECHO ezshell' : 'echo EZSHELL')
+  check('local history suggests commands while typing (ignoring case in PowerShell)', await until(item('.command-suggest-item'), 5000))
+  check('the matching text is highlighted with its saved spelling', await until(
+    `[...document.querySelectorAll('.command-suggest-item mark')].some(mark => mark.textContent === 'echo EZSHELL')`))
   await press('ArrowDown', 'ArrowDown', 40)
   check('the arrow key selects the local suggestion', await until(item('.command-suggest-item[aria-selected="true"]'), 3000))
   await enter()
@@ -61,6 +63,17 @@ const panel = `document.querySelector('.command-history-panel')`
     ${rows}.filter(line => line.endsWith(${JSON.stringify(command)})).length === 2 &&
     ${rows}.filter(line => line === 'EZSHELL-HISTORY-LOCAL').length === 1
   `), JSON.stringify(await js(rows)))
+
+  const lateDraft = 'echo EZSHELL-LATE-HISTORY'
+  const lateCommand = lateDraft + '-UPDATE'
+  await press('c', 'KeyC', 67, 2)
+  await type(lateDraft)
+  await until(`${rows}.some(line => line.endsWith(${JSON.stringify(lateDraft)}))`)
+  check('an unmatched draft has no suggestions', await js(`!document.querySelector('.command-suggest-item')`))
+  // A history read or a write in another pane can arrive after the input was already drawn.
+  await js(`window.electronAPI.commandHistoryAdd('local:shell', ${JSON.stringify(lateCommand)})`)
+  check('a newly arrived match appears without typing another key', await until(
+    `[...document.querySelectorAll('.command-suggest-item')].some(item => item.textContent === ${JSON.stringify(lateCommand)})`, 5000))
 
   const historyFile = path.join(process.env.E2E_PROFILE, 'command-history.json')
   const saved = fs.existsSync(historyFile) ? fs.readFileSync(historyFile, 'utf8') : ''

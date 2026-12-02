@@ -29,25 +29,18 @@ const { check, finish } = createChecks()
   await sayInMain('IN-MAIN-WINDOW')
 
   // ================= Terminal to its own window =================
-  // A tab dragged out of the terminal area. CDP pointer input does not start an HTML5 drag, so the
-  // events are sent directly; React needs a moment between them to keep its drag state.
-  await js(`(() => {
-    const tab = document.querySelector('.terminal-tab')
-    window.__dt = new DataTransfer()
-    tab.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: window.__dt }))
+  // Drag straight out from the strip. The source gets dragend even though the pointer never
+  // entered the terminal area. CDP pointer input does not start a native HTML drag.
+  const dragOutside = selector => js(`(() => {
+    const tab = document.querySelector(${JSON.stringify(selector)})
+    const dataTransfer = new DataTransfer()
+    tab.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer }))
+    tab.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer, clientX: innerWidth / 2, clientY: -24 }))
   })()`)
-  await sleep(300)
-  await js(`(() => {
-    const area = document.querySelector('.terminal-area')
-    const r = area.getBoundingClientRect()
-    // Leaving the area by its bottom edge: outside its box
-    area.dispatchEvent(new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: window.__dt, clientX: r.left + r.width / 2, clientY: r.bottom + 200 }))
-  })()`)
-  await sleep(300)
-  await js(`document.querySelector('.terminal-tab').dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: window.__dt }))`)
+  await dragOutside('.terminal-tab')
 
   const terminalPage = await findPage((t) => t.url.includes('terminalMode'), 15000)
-  check('dragging the tab out opens a terminal window', !!terminalPage, JSON.stringify((await pages()).map(p => p.url.split('?')[1] || 'main')))
+  check('dragging the tab straight above the window opens a terminal window', !!terminalPage, JSON.stringify((await pages()).map(p => p.url.split('?')[1] || 'main')))
   if (!terminalPage) return finish()
   check('the tab leaves the main window', await until(`document.querySelectorAll('.terminal-tab').length === 0`, 8000), String(await tabCount()))
 
@@ -184,6 +177,46 @@ const { check, finish } = createChecks()
   check('with the folder listed again', await until(REMOTE_LISTED('.sftp-panel'), 10000), String(await js(REMOTE_TEXT('.sftp-panel'))))
   check('only the main window is left', (await windowCount()) === 1, String(await windowCount()))
   await shot('ssh-detach-3-back')
+
+  // The screen-split strip uses the same outside-drop path. A tab left inside the window stays there.
+  check('a second SSH tab connects for the split-strip test', await connectSsh(main))
+  const secondId = await js(`document.querySelector('.terminal-tab.active').dataset.tabId`)
+  await js(`(() => {
+    const tab = document.querySelector('.terminal-tab.active')
+    const area = document.querySelector('.terminal-area')
+    const dataTransfer = new DataTransfer()
+    const box = area.getBoundingClientRect()
+    window.splitSshTab = { tab, dataTransfer, x: box.right - 12, y: box.top + box.height / 2 }
+    tab.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
+  })()`)
+  await js(`(() => {
+    const { dataTransfer, x, y } = window.splitSshTab
+    document.querySelector('.terminal-area').dispatchEvent(new DragEvent('dragover', {
+      bubbles: true, cancelable: true, dataTransfer, clientX: x, clientY: y
+    }))
+  })()`)
+  await until(`!!document.querySelector('.drop-zone-right.active')`)
+  await js(`(() => {
+    const { tab, dataTransfer, x, y } = window.splitSshTab
+    tab.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer, clientX: x, clientY: y }))
+  })()`)
+  const splitSelector = '.split-pane[data-screen="1"] .split-pane-tab-item'
+  check('the second SSH tab is in the split strip', await until(`document.querySelector(${JSON.stringify(splitSelector)})?.dataset.tabId === ${JSON.stringify(secondId)}`))
+  await js(`(() => {
+    const tab = document.querySelector(${JSON.stringify(splitSelector)})
+    const area = document.querySelector('.terminal-area')
+    const dataTransfer = new DataTransfer()
+    const point = { clientX: innerWidth / 2, clientY: 10 }
+    tab.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }))
+    area.dispatchEvent(new DragEvent('dragleave', { bubbles: true, dataTransfer, ...point }))
+    tab.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer, ...point }))
+  })()`)
+  check('leaving the terminal area but staying in the window keeps the SSH tab',
+    await js(`document.querySelector(${JSON.stringify(splitSelector)})?.dataset.tabId === ${JSON.stringify(secondId)}`) && (await windowCount()) === 1)
+  await dragOutside(splitSelector)
+  const splitWindow = await findPage(target => target.url.includes('terminalMode'), 15000)
+  check('dragging from the split strip detaches the same SSH session', !!splitWindow && new URL(splitWindow.url).searchParams.get('sessionId') === secondId)
+  check('the first SSH tab remains in the main window', await until(`document.querySelectorAll('.terminal-tab').length === 1 && document.querySelector('.terminal-tab').dataset.tabId !== ${JSON.stringify(secondId)}`))
 
   finish()
 })().catch((error) => { console.error(error); process.exit(1) })

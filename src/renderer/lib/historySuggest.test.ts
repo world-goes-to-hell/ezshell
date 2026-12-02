@@ -84,9 +84,19 @@ describe('findSuggestions', () => {
   })
 
   it('is case sensitive like the shell, and caps the list', () => {
-    expect(findSuggestions(entries('LS', 'ls'), 'ls ')).toEqual([])
+    expect(findSuggestions(entries('LS -AL', 'ls'), 'ls ')).toEqual([])
     const many = entries(...Array.from({ length: 12 }, (_, i) => `echo ${i}`))
-    expect(findSuggestions(many, 'echo', 8)).toHaveLength(8)
+    expect(findSuggestions(many, 'echo', { limit: 8 })).toHaveLength(8)
+  })
+
+  it('matches PowerShell history without changing the saved spelling or prefix priority', () => {
+    const list = entries('Write-Output codEx', 'CoDeX resume', 'codex --help', 'CODEX')
+    expect(findSuggestions(list, 'CODEX', { limit: 3, ignoreCase: true })).toEqual(['CoDeX resume', 'codex --help', 'Write-Output codEx'])
+  })
+
+  it('treats shell punctuation as literal text', () => {
+    const list = entries('Get-Item ]*$target', 'Get-Item .*', 'Get-Item draft')
+    expect(findSuggestions(list, 'GET-ITEM ]*$', { ignoreCase: true })).toEqual(['Get-Item ]*$target'])
   })
 })
 

@@ -172,6 +172,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   }, {
     canUse: () => !exit && !isChat && !chatAgentOf(shellId),
     allowInlinePrediction: isPowerShell,
+    ignoreCaseInSuggestions: isPowerShell,
     insertSequence: (command, terminal) => terminal.buffer.active.type === 'normal'
       ? buildLocalInsertSequence(command, terminal.buffer.active, isPowerShell)
       : null

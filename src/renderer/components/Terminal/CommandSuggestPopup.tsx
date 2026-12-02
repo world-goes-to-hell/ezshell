@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { suggestionQuery } from '../../lib/historySuggest'
 import './CommandSuggestPopup.css'
 
 /** Screen position of the input being typed: left edge, and the top / bottom of the cursor row */
@@ -12,6 +13,7 @@ export interface SuggestAnchor {
 interface CommandSuggestPopupProps {
   items: string[]
   typed: string
+  ignoreCase?: boolean
   /** Index of the selected item, or null while nothing is selected */
   selected: number | null
   anchor: SuggestAnchor
@@ -23,14 +25,15 @@ interface CommandSuggestPopupProps {
 const VIEWPORT_MARGIN = 8
 
 /** The command with the typed part emphasized */
-function Highlighted({ command, typed }: { command: string; typed: string }) {
-  const at = command.indexOf(typed)
-  if (at < 0) return <>{command}</>
+function Highlighted({ command, query }: { command: string; query: RegExp }) {
+  const match = query.exec(command)
+  if (!match) return <>{command}</>
+  const at = match.index
   return (
     <>
       {command.slice(0, at)}
-      <mark>{command.slice(at, at + typed.length)}</mark>
-      {command.slice(at + typed.length)}
+      <mark>{match[0]}</mark>
+      {command.slice(at + match[0].length)}
     </>
   )
 }
@@ -40,7 +43,7 @@ function Highlighted({ command, typed }: { command: string; typed: string }) {
  * The terminal keeps focus: keys are handled by the terminal's key handler, and mouse presses
  * here are cancelled so the click does not blur the terminal.
  */
-export function CommandSuggestPopup({ items, typed, selected, anchor, optionId, onPick }: CommandSuggestPopupProps) {
+export function CommandSuggestPopup({ items, typed, ignoreCase = false, selected, anchor, optionId, onPick }: CommandSuggestPopupProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null)
 
@@ -54,6 +57,7 @@ export function CommandSuggestPopup({ items, typed, selected, anchor, optionId, 
     setPosition({ left, top })
   }, [anchor.left, anchor.top, anchor.bottom, items.length])
 
+  const query = suggestionQuery(typed, ignoreCase)
   return createPortal(
     <div
       ref={ref}
@@ -71,7 +75,7 @@ export function CommandSuggestPopup({ items, typed, selected, anchor, optionId, 
             className={`command-suggest-item ${index === selected ? 'selected' : ''}`}
             onClick={() => onPick(index)}
           >
-            <Highlighted command={command} typed={typed} />
+            <Highlighted command={command} query={query} />
           </li>
         ))}
       </ul>

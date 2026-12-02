@@ -43,14 +43,26 @@ export function readTypedInput(buffer: CursorBufferLike, allowInlinePrediction =
   return typed
 }
 
+/** Compile typed text as a literal so matching and highlighting use the same case rules. */
+export function suggestionQuery(typed: string, ignoreCase: boolean): RegExp {
+  return new RegExp(typed.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), ignoreCase ? 'iu' : 'u')
+}
+
 /**
  * Saved commands for the input: ones starting with it first, then ones containing it,
  * each group in history order (most recent first). The exact input itself is left out.
  */
-export function findSuggestions(entries: readonly CommandHistoryEntry[], typed: string, limit = MAX_SUGGESTIONS): string[] {
-  const others = entries.map(entry => entry.command).filter(command => command !== typed)
-  const starting = others.filter(command => command.startsWith(typed))
-  const containing = others.filter(command => !command.startsWith(typed) && command.includes(typed))
+export function findSuggestions(entries: readonly CommandHistoryEntry[], typed: string,
+  { limit = MAX_SUGGESTIONS, ignoreCase = false } = {}): string[] {
+  const query = suggestionQuery(typed, ignoreCase)
+  const starting: string[] = []
+  const containing: string[] = []
+  for (const { command } of entries) {
+    if (command === typed) continue
+    const index = command.search(query)
+    if (index === 0) starting.push(command)
+    else if (index > 0) containing.push(command)
+  }
   return [...starting, ...containing].slice(0, limit)
 }
 

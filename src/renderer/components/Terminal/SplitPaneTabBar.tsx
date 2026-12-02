@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react'
+import type { DragEvent, MouseEvent, ReactNode } from 'react'
 import { RiCloseLine, RiDatabase2Line, RiFolderLine, RiSplitCellsHorizontal, RiComputerLine, RiGlobalLine } from 'react-icons/ri'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { AgentTabMessages } from './AgentMessages'
@@ -28,7 +28,7 @@ interface SplitPaneTabBarProps {
   sftpOpen?: boolean
   onPaneFocus: () => void
   onTabDragStart?: (terminalId: string) => void
-  onTabDragEnd?: () => void
+  onTabDragEnd?: (event: DragEvent, terminalId: string) => void
   draggingTabId?: string | null
 }
 
@@ -100,7 +100,7 @@ export function SplitPaneTabBar({
                 e.dataTransfer.effectAllowed = 'move'
                 onTabDragStart?.(terminalId)
               }}
-              onDragEnd={() => onTabDragEnd?.()}
+              onDragEnd={event => onTabDragEnd?.(event, terminalId)}
               onClick={() => onTabSelect(terminalId)}
               onContextMenu={event => onTabContextMenu?.(event, terminalId)}
               {...middleClickClose(() => onTabClose(terminalId))}

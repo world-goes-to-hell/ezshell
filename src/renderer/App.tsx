@@ -308,7 +308,7 @@ function App() {
 
   // Tab drag state
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
-  const [dropZone, setDropZone] = useState<'left' | 'right' | 'top' | 'bottom' | 'popout' | null>(null)
+  const [dropZone, setDropZone] = useState<'left' | 'right' | 'top' | 'bottom' | null>(null)
   const terminalAreaRef = useRef<HTMLDivElement>(null)
   // Color and connect config of tabs popped out to their own window, restored when they merge back
   const detachedTabsRef = useRef(new Map<string, DetachedTab>())
@@ -1502,55 +1502,53 @@ function App() {
     e.dataTransfer.effectAllowed = 'move'
   }
 
-  const handleTabDragEnd = async () => {
-    // Another target handled this drop before dragend (strip, pane or sidebar project).
-    if (tabDropTaken.current) {
-      tabDropTaken.current = false
-      setDraggingTabId(null)
-      setDropZone(null)
-      return
-    }
-    const sessionId = draggingTabId
-    const terminal = sessionId ? terminals.get(sessionId) : null
-
-    // A DB tab dropped outside moves to its own DB window (the connection stays)
-    if (dropZone === 'popout' && sessionId && (terminal?.local || terminal?.browser)) {
-      // These tabs live in the workspace.
-    } else if (dropZone === 'popout' && sessionId && terminal?.db) {
+  const popOutTab = async (sessionId: string) => {
+    const terminal = terminals.get(sessionId)
+    if (!terminal || terminal.local || terminal.browser) return
+    if (terminal.db) {
       const result = await window.electronAPI.dbDetach?.(terminal.db.dbId)
       if (result?.success) removeTerminal(sessionId)
-    } else if (dropZone === 'popout' && sessionId && terminal) {
-      const title = terminal.title || `${terminal.username}@${terminal.host}`
-      detachedTabsRef.current.set(sessionId, detachTab(terminal))
-      // Take the screen before the tab's terminal is disposed so the new window continues from it
-      const snapshot = captureTerminalSnapshot(sessionId) ?? undefined
-      // Remove terminal from main window first (this unregisters the SSH data handler)
-      removeTerminal(sessionId)
-      // Open new window - it will register its own handler
-      await window.electronAPI.openTerminalWindow(sessionId, title, snapshot)
-      // Output that reached this window between the capture and the new window taking over is neither in
-      // the snapshot nor in the new window. Drop it: kept here, it would be replayed after the newer screen
-      // on merge back and show up out of order.
-      useTerminalStore.getState().discardSshDataBuffer(sessionId)
+      return
     }
+    const title = terminal.title || `${terminal.username}@${terminal.host}`
+    // Keep the tab and its screen until main has created the detached window.
+    const snapshot = captureTerminalSnapshot(sessionId) ?? undefined
+    const result = await window.electronAPI.openTerminalWindow(sessionId, title, snapshot)
+    if (!result?.success) throw new Error('Could not open the detached terminal window')
+    detachedTabsRef.current.set(sessionId, detachTab(terminal))
+    removeTerminal(sessionId)
+    // Output buffered in the main window during the transfer must not replay after the newer screen.
+    useTerminalStore.getState().discardSshDataBuffer(sessionId)
+  }
 
-    // Check if dropped in a split zone - only the dragged tab moves to the new pane
-    if (sessionId && dropZone && ['left', 'right', 'top', 'bottom'].includes(dropZone)) {
-      const direction = (dropZone === 'right' || dropZone === 'left') ? 'horizontal' : 'vertical'
-
-      // Always use the dragged sessionId - it moves to the new split pane
-      // Other tabs stay in the primary pane
-      if (dropZone === 'right' || dropZone === 'bottom') {
-        // Dragged to right/bottom: dragged tab goes to secondary pane
-        splitWithSession(sessionId, direction, 'secondary')
-      } else {
-        // Dragged to left/top: dragged tab goes to primary pane (others move to secondary)
-        splitWithSession(sessionId, direction, 'primary')
-      }
-    }
-
+  const handleTabDragEnd = (event: React.DragEvent, sessionId: string) => {
+    const handled = tabDropTaken.current
+    const refusal = screenRefusal.current
+    tabDropTaken.current = false
+    screenRefusal.current = null
     setDraggingTabId(null)
+    setSplitPaneDraggingTabId(null)
     setDropZone(null)
+    // The strip, pane or sidebar already handled the drop.
+    if (handled) return
+
+    // Dragging straight from the strip may never cross the terminal area.
+    const { clientX, clientY, dataTransfer } = event
+    const outside = clientX < 0 || clientX >= window.innerWidth || clientY < 0 || clientY >= window.innerHeight
+    if (outside) {
+      if (dataTransfer?.dropEffect === 'none') {
+        void popOutTab(sessionId).catch(() => toast.error('탭을 분리 창으로 열지 못했습니다.'))
+      }
+      return
+    }
+    if (refusal) {
+      toast.info('화면을 더 나눌 수 없습니다', refusal)
+      return
+    }
+    if (dropZone) {
+      splitWithSession(sessionId, dropZone === 'left' || dropZone === 'right' ? 'horizontal' : 'vertical',
+        dropZone === 'left' || dropZone === 'top' ? 'primary' : 'secondary')
+    }
   }
 
   const handleTerminalAreaDragOver = (e: React.DragEvent) => {
@@ -1595,34 +1593,15 @@ function App() {
     setDropZone(zone)
   }
 
-  // A tab dragged from a screen's strip: dropped in an edge band, it gets a new screen at that end
-  const handleScreenTabDragEnd = () => {
-    const sessionId = splitPaneDraggingTabId
-    const zone = dropZone
-    const refusal = screenRefusal.current
-    screenRefusal.current = null
-    setSplitPaneDraggingTabId(null)
-    setDropZone(null)
-    if (tabDropTaken.current) {
-      tabDropTaken.current = false
-      return
-    }
-    if (refusal) {
-      toast.info('화면을 더 나눌 수 없습니다', refusal)
-      return
-    }
-    if (!sessionId || !zone || zone === 'popout') return
-    splitWithSession(sessionId, zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical', zone === 'left' || zone === 'top' ? 'primary' : 'secondary')
-  }
-
   const handleTerminalAreaDragLeave = (e: React.DragEvent) => {
-    // Check if actually leaving the terminal area (not entering a child)
+    // Leaving the terminal area clears the preview, even while still inside the window.
     const rect = terminalAreaRef.current?.getBoundingClientRect()
     if (rect) {
       const x = e.clientX
       const y = e.clientY
       if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) {
-        setDropZone('popout')
+        screenRefusal.current = null
+        setDropZone(null)
       }
     }
   }
@@ -1830,7 +1809,7 @@ function App() {
                           // motion.div treats onDragStart/onDragEnd as its own gesture props
                           // and never forwards them to the DOM, so use the capture variants
                           onDragStartCapture={(e) => handleTabDragStart(e, sessionId)}
-                          onDragEndCapture={handleTabDragEnd}
+                          onDragEndCapture={event => handleTabDragEnd(event, sessionId)}
                           variants={reducedMotion ? undefined : tabVariants}
                           initial="hidden"
                           animate="visible"
@@ -1944,7 +1923,7 @@ function App() {
                               sftpOpen={activeId ? isOpen(activeId) : false}
                               onPaneFocus={() => setActivePaneType(index)}
                               onTabDragStart={(id) => setSplitPaneDraggingTabId(id)}
-                              onTabDragEnd={handleScreenTabDragEnd}
+                              onTabDragEnd={handleTabDragEnd}
                               draggingTabId={splitPaneDraggingTabId}
                             />
                             <div className="split-pane-content">

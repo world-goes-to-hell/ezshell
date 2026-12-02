@@ -30,5 +30,5 @@
   - 바꾸면 안 되는 것 (넘겨받기): 새 칸의 `SplitTerminal` 은 셸을 열지 않고 `lib/incomingShells.ts` 에서 넘겨받는다. main 이 답한 그 틱부터 그 채널의 출력을 붙잡아 두고(칸이 아직 화면에 없다), 칸은 탭의 화면을 먼저 그린 뒤 그 출력을 잇는다. 넘겨받은 셸은 칸의 effect 가 정리될 때 바로 닫지 않고 1.5초 기다린다: 개발 실행의 StrictMode 는 effect 를 한 번 정리했다가 다시 실행하는데, 바로 닫으면 병합하자마자 셸이 닫힌다.
   - 끌어 놓기 처리기는 문서의 캡처 단계에 있고, 병합은 끌기가 끝난 뒤(`setTimeout`)에 한다: 끌던 탭의 요소가 끄는 도중에 사라지면 `dragend` 가 오지 않아 끌기 상태가 남는다.
   - 본 탭 줄의 탭을 끌 때 `화면 나누기`(두 탭을 나란히 보기)는 터미널 영역 가장자리 48px 띠에서만 잡힌다 (`SCREEN_SPLIT_BAND_PX`). 그 안쪽은 칸 병합에 쓴다. 띠가 넓으면 칸 하나짜리 탭의 왼쪽·오른쪽 절반을 고를 수 없다. 띠에 들어가면 미리보기는 화면 절반을 칠한다.
-  - 바꾸면 안 되는 것: 병합(또는 거부)으로 처리한 놓기는 `mergeDropTaken` 을 세우고, `App.tsx` 의 `handleTabDragEnd` 가 그것을 보고 아무것도 하지 않는다. 탭 줄은 터미널 영역 밖이라, 끌던 탭이 터미널 영역을 한 번 벗어나면 `dropZone` 이 `popout` 이 되어 끌기가 끝날 때 탭이 창으로 분리된다. 탭 요소는 `data-tab-id` 로 찾는다 (본 탭 줄 `.terminal-tab`, 분할 화면 `.split-pane-tab-item`).
+  - 바꾸면 안 되는 것: 병합·정렬·거부·사이드바 연결로 처리한 놓기는 `tabDropTaken`을 세운다. 본 탭 줄과 분할 화면 탭 줄은 `App.tsx`의 같은 `handleTabDragEnd`를 호출한다. 끌기가 끝난 좌표가 본창 밖이고 다른 곳이 놓기를 받지 않았으면 SSH·DB 탭을 분리한다. 터미널 영역을 벗어날 때는 화면 분할 미리보기만 지운다. 탭 요소는 `data-tab-id`로 찾는다 (본 탭 줄 `.terminal-tab`, 분할 화면 `.split-pane-tab-item`).
 - 시험할 때: 시험용 앱 창이 다른 창에 가려지면 화면 갱신이 멈춰 xterm 글자를 읽지 못한다. `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling` 으로 띄운다. 구분선·손잡이의 HTML5 끌기는 CDP 포인터로 일어나지 않아 `DragEvent` 를 직접 보낸다.

@@ -17,6 +17,12 @@ interface SuggestState {
   anchor: SuggestAnchor
 }
 
+interface SuggestOptions {
+  allowInlinePrediction?: boolean
+  ignoreCase?: boolean
+  isEnabled: () => boolean
+}
+
 const sameItems = (a: string[], b: string[]) => a.length === b.length && a.every((item, i) => item === b[i])
 
 const sameState = (a: SuggestState, b: SuggestState) =>
@@ -51,7 +57,7 @@ function anchorFor(term: Terminal, typed: string): SuggestAnchor | null {
  * The terminal's key/data handlers are attached once when it is created, so the state they read
  * lives in refs.
  */
-export function useHistorySuggestions(sessionId: string, insert: (command: string) => void, allowInlinePrediction = false) {
+export function useHistorySuggestions(sessionId: string, insert: (command: string) => void, { allowInlinePrediction, ignoreCase, isEnabled }: SuggestOptions) {
   const termRef = useRef<Terminal | null>(null)
   const insertRef = useRef(insert)
   insertRef.current = insert
@@ -87,24 +93,24 @@ export function useHistorySuggestions(sessionId: string, insert: (command: strin
   const compute = useCallback(() => {
     frameRef.current = null
     const term = termRef.current
-    if (!term || !typingRef.current || dismissedRef.current) return update(null)
+    if (!term || !typingRef.current || dismissedRef.current || !isEnabled()) return update(null)
     // Output may land in a pane the user has left; the list only belongs to the focused terminal
     if (document.activeElement !== term.textarea) return update(null)
     const buffer = term.buffer.active
     // vim, less, top and other full-screen programs draw on the alternate buffer
-    if (buffer.type !== 'normal') return update(null)
+    if (buffer.type !== 'normal' || buffer.viewportY !== buffer.baseY) return update(null)
     const typed = readTypedInput(buffer, allowInlinePrediction)
     if (!typed) return update(null)
 
     const { keyBySession, entriesByKey } = useCommandHistoryStore.getState()
     const key = keyBySession[sessionId]
-    const items = findSuggestions(key ? entriesByKey[key] ?? [] : [], typed)
+    const items = findSuggestions(key ? entriesByKey[key] ?? [] : [], typed, { ignoreCase })
     const anchor = anchorFor(term, typed)
     if (items.length === 0 || !anchor) return update(null)
 
     const prev = stateRef.current
     update({ items, typed, anchor, selected: prev && sameItems(prev.items, items) ? prev.selected : null })
-  }, [sessionId, allowInlinePrediction, update])
+  }, [sessionId, allowInlinePrediction, ignoreCase, isEnabled, update])
 
   const refresh = useCallback(() => {
     if (!typingRef.current) return
@@ -122,19 +128,25 @@ export function useHistorySuggestions(sessionId: string, insert: (command: strin
   const attach = useCallback((term: Terminal) => {
     termRef.current = term
     const parsed = term.onWriteParsed(refresh)
+    // The initial read or a command from another pane may arrive after the last shell echo.
+    const historyChanged = useCommandHistoryStore.subscribe((current, previous) => {
+      const key = current.keyBySession[sessionId]
+      if (key !== previous.keyBySession[sessionId] || (key && current.entriesByKey[key] !== previous.entriesByKey[key])) refresh()
+    })
     const resized = term.onResize(() => update(null))
     const scrolled = term.onScroll(() => update(null))
     const textarea = term.textarea
     textarea?.addEventListener('blur', reset)
     return () => {
       parsed.dispose()
+      historyChanged()
       resized.dispose()
       scrolled.dispose()
       textarea?.removeEventListener('blur', reset)
       reset()
       if (termRef.current === term) termRef.current = null
     }
-  }, [refresh, reset, update])
+  }, [refresh, reset, sessionId, update])
 
   /** Call from term.onData: typing opens / narrows the list; anything else closes it */
   const handleData = useCallback((data: string) => {
@@ -191,6 +203,7 @@ export function useHistorySuggestions(sessionId: string, insert: (command: strin
     <CommandSuggestPopup
       items={state.items}
       typed={state.typed}
+      ignoreCase={ignoreCase}
       selected={state.selected}
       anchor={state.anchor}
       optionId={optionId}

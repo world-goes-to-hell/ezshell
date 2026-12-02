@@ -15,12 +15,15 @@ function registerUpdateIpc(ctx, autoUpdater = require('electron-updater').autoUp
   // Coming back to the window checks again, but not more often than this
   const UPDATE_FOCUS_RECHECK_MS = 10 * 60 * 1000;
   const UPDATE_FIRST_CHECK_DELAY_MS = 3000;
+  const CHECKSUM_MISMATCH = 'ERR_CHECKSUM_MISMATCH';
 
   // macOS: the build is unsigned, and Squirrel.Mac only applies an update whose signature matches the
   // running app. So the app does not update itself there: it looks for a newer release and sends the
   // user to its page (src/manualUpdate.js). The page address is kept here, the window never sends one.
   const USES_MANUAL_UPDATE = process.platform === 'darwin';
   let manualUpdateUrl = null;
+  let downloadTask = null;
+  let updateChecker;
   let updateReady = false;
   let restartRequested = false;
   let installingOnQuit = false;
@@ -56,17 +59,18 @@ function registerUpdateIpc(ctx, autoUpdater = require('electron-updater').autoUp
     autoUpdater.autoInstallOnAppQuit = false;
 
     // A running app used to check only at start, so a release made while it ran went unnoticed
-    const updateChecker = createUpdateChecker({
+    updateChecker = createUpdateChecker({
       check: () => autoUpdater.checkForUpdates(),
       focusGapMs: UPDATE_FOCUS_RECHECK_MS
     });
 
     // Background checks show nothing unless an update is found; a manual check (footer) still shows all
     autoUpdater.on('checking-for-update', () => {
-      if (!updateChecker.isQuiet()) sendUpdateStatus('checking');
+      if (!downloadTask && !updateChecker.isQuiet()) sendUpdateStatus('checking');
     });
 
     autoUpdater.on('update-available', (info) => {
+      if (downloadTask) return;
       updateChecker.setStage('available');
       sendUpdateStatus('available', {
         version: info.version,
@@ -76,7 +80,7 @@ function registerUpdateIpc(ctx, autoUpdater = require('electron-updater').autoUp
     });
 
     autoUpdater.on('update-not-available', () => {
-      if (!updateChecker.isQuiet()) sendUpdateStatus('not-available');
+      if (!downloadTask && !updateChecker.isQuiet()) sendUpdateStatus('not-available');
     });
 
     autoUpdater.on('download-progress', (progress) => {
@@ -102,6 +106,8 @@ function registerUpdateIpc(ctx, autoUpdater = require('electron-updater').autoUp
         installerError = err;
         return;
       }
+      // The download IPC settles the notice after the retry, if needed.
+      if (downloadTask) return;
       // A failed download lets the checks start again
       updateChecker.setStage('idle');
       if (!updateChecker.isQuiet()) sendUpdateStatus('error', { message: err.message });
@@ -191,14 +197,39 @@ function registerUpdateIpc(ctx, autoUpdater = require('electron-updater').autoUp
     }
   });
 
-  ipcMain.handle('download-update', async () => {
-    if (USES_MANUAL_UPDATE) return { success: false, error: '이 빌드는 자동으로 업데이트할 수 없습니다' };
+  async function downloadWithChecksumRecovery() {
     try {
       await autoUpdater.downloadUpdate();
       return { success: true };
     } catch (err) {
-      return { success: false, error: err.message };
+      if (err?.code !== CHECKSUM_MISMATCH) return { success: false, error: err.message };
     }
+
+    // downloadUpdate() reuses the result of the last check. Refresh the expected hash before retrying.
+    try {
+      const latest = await autoUpdater.checkForUpdates();
+      if (!latest?.isUpdateAvailable) {
+        return { success: false, error: '받을 수 있는 업데이트가 바뀌었습니다. 앱에서 버전을 다시 확인해 주세요.' };
+      }
+      await autoUpdater.downloadUpdate();
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.code === CHECKSUM_MISMATCH ? '설치 파일의 무결성을 확인하지 못했습니다. 다시 시도하거나 릴리스 목록을 확인해 주세요.' : err.message
+      };
+    }
+  }
+
+  ipcMain.handle('download-update', () => {
+    if (USES_MANUAL_UPDATE) return { success: false, error: '이 빌드는 자동으로 업데이트할 수 없습니다' };
+    if (downloadTask) return downloadTask;
+    updateChecker?.setStage('downloading');
+    downloadTask = Promise.resolve().then(downloadWithChecksumRecovery).finally(() => {
+      downloadTask = null;
+      if (!updateReady) updateChecker?.setStage('idle');
+    });
+    return downloadTask;
   });
 
   ipcMain.handle('install-update', (event) => {

@@ -18,6 +18,7 @@ interface HistoryOptions {
   canUse?: () => boolean
   insertSequence?: (command: string, term: Terminal) => string | null
   allowInlinePrediction?: boolean
+  ignoreCaseInSuggestions?: boolean
 }
 
 /**
@@ -52,7 +53,12 @@ export function useTerminalCommandHistory(sessionId: string, role: PaneRole, sen
     }
   }), [])
 
-  const suggestions = useHistorySuggestions(sessionId, (command) => target.insert(command), options?.allowInlinePrediction)
+  const isEnabled = useCallback(() => optionsRef.current?.canUse?.() !== false, [])
+  const suggestions = useHistorySuggestions(sessionId, (command) => target.insert(command), {
+    allowInlinePrediction: options?.allowInlinePrediction,
+    ignoreCase: options?.ignoreCaseInSuggestions,
+    isEnabled
+  })
 
   const attach = useCallback((term: Terminal) => {
     termRef.current = term
@@ -76,14 +82,14 @@ export function useTerminalCommandHistory(sessionId: string, role: PaneRole, sen
 
   /** Call from term.onData before sending: feeds the suggestions and records commands on Enter. */
   const handleData = useCallback((data: string) => {
-    if (optionsRef.current?.canUse?.() === false) return
+    if (!isEnabled()) return
     suggestions.handleData(data)
     recorder.handleData(data)
-  }, [suggestions.handleData, recorder.handleData])
+  }, [isEnabled, suggestions.handleData, recorder.handleData])
 
   /** Call from attachCustomKeyEventHandler; true means the event was handled and xterm must ignore it. */
   const handleKeyEvent = useCallback((event: KeyboardEvent) => {
-    if (optionsRef.current?.canUse?.() === false) return false
+    if (!isEnabled()) return false
     // While the suggestion list is open, ↑↓ / Enter / Esc belong to it
     if (suggestions.handleKeyEvent(event)) return true
     if (!isHistoryShortcut(event)) return false
@@ -92,7 +98,7 @@ export function useTerminalCommandHistory(sessionId: string, role: PaneRole, sen
       setPopupAnchor(term.element.getBoundingClientRect())
     }
     return true
-  }, [suggestions.handleKeyEvent])
+  }, [isEnabled, suggestions.handleKeyEvent])
 
   const closePopup = useCallback(() => {
     setPopupAnchor(null)
