@@ -31,6 +31,11 @@ async function readInbox(id) {
   const press = selector => js(q(selector) + '.click()')
   const button = (scope, label) => 'Array.from(' + q(scope) + '?.querySelectorAll("button") ?? []).find(b => b.textContent.trim() === ' + JSON.stringify(label) + ')'
   const set = (selector, value) => js('(' + SET + ')(' + q(selector) + ', ' + JSON.stringify(value) + ')')
+  const setArea = (selector, value) => js(`(() => {
+    const textarea = ${q(selector)}
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(textarea, ${JSON.stringify(value)})
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
   const settings = '.rocketchat-settings'
   const picker = '.rocketchat-picker'
   const draft = '.copied-text-agent-dialog'
@@ -71,9 +76,11 @@ async function readInbox(id) {
       q(badge) + '?.textContent === "2" && !!' + q('.btn-quick-connect') +
       ' && Math.abs(' + q('.workspace-panel') + '.getBoundingClientRect().right - document.documentElement.clientWidth) < 2'))
     await press(tab)
-    check('the workspace shows the unread DM and its mention', await until(
+    check('the workspace shows all subscribed DMs, discussions and channels, keeping unread and mention badges', await until(
       q(room) + '?.textContent.includes("하나") && ' + q(room) + '.textContent.includes("@1") && ' +
-      'document.querySelectorAll(".workspace-panel .rocketchat-room").length === 1'))
+      q('.rocketchat-rooms [aria-label="토론"]') + '?.textContent.includes("검토 토론") && ' +
+      q('.rocketchat-rooms [aria-label="채널"]') + '?.textContent.includes("일반") && ' +
+      'document.querySelectorAll(".workspace-panel .rocketchat-room").length === 3') && server.calls.history === 0)
     await driver.shot('rocketchat-workspace')
     await press('.sidebar-toggle')
     check('folding the left sidebar keeps both previews and the Rocket.Chat tab stays on the right', await until(
@@ -83,16 +90,37 @@ async function readInbox(id) {
       'document.querySelectorAll(".rocketchat-message").length === 49 && ' +
       q(picker) + '.textContent.includes("[첨부: 상태표]") && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
-    const older = button(picker, '이전 대화 더 보기')
+    const older = button(picker, '이전 글')
+    check('earlier pages load automatically while the latest page and unread count stay in place', await until(
+      q('.rocketchat-history-count') + '?.textContent === "59개" && !' + q(picker + ' [role=status]') + ' && ' +
+      q(badge) + '?.textContent === "2"') && server.calls.history === 3)
+    check('reading mode groups dates and consecutive messages without selection controls', await js(
+      'document.querySelectorAll(".rocketchat-day").length === 2 && ' +
+      'document.querySelectorAll(".rocketchat-author").length < 49 && !' +
+      q('.rocketchat-message input') + ' && !' + q('.rocketchat-send')))
+    await driver.shot('rocketchat-reading')
     await js(older + '.click()')
-    check('loading earlier messages keeps the unread count and uses a single older page', await until(
-      'document.querySelectorAll(".rocketchat-message").length === 59 && ' +
-      q(badge) + '?.textContent === "2"') && server.calls.history === 2)
+    check('a past page is available without asking the server again', await until(
+      'document.querySelectorAll(".rocketchat-message").length === 10 && ' +
+      q(picker) + '.textContent.includes("테스트 메시지 0")') && server.calls.history === 3)
+    await js(button(picker, '최신 글') + '.click()')
+    const selectMode = '.rocketchat-select-mode'
+    await press(selectMode)
     const boxes = 'Array.from(document.querySelectorAll(".rocketchat-message input"))'
     await js(boxes + '.at(-3).click()')
     await js(boxes + '.at(-1).dispatchEvent(new MouseEvent("click",{bubbles:true,shiftKey:true}))')
     check('Shift+click chooses the intervening visible messages', await until(
       q('.rocketchat-selection-count') + '?.textContent === "3개 선택"'))
+    await press(selectMode)
+    check('returning to reading hides the selection panel', await until(
+      '!' + q('.rocketchat-selection-bar') + ' && !' + q('.rocketchat-message input')))
+    await press(selectMode)
+    await js(older + '.click()')
+    await js(button(picker, '최신 글') + '.click()')
+    check('the selected messages persist when switching mode and pages', await until(
+      q('.rocketchat-selection-count') + '?.textContent === "3개 선택" && ' +
+      'document.querySelectorAll(".rocketchat-message[data-selected]").length === 3'))
+    await driver.shot('rocketchat-selection')
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     check('the existing draft dialog shows masked content, the preface, and the attachment name', await until(
       q(draft + ' .modal-title') + '?.textContent.includes("로켓챗 내용 보내기") && ' +
@@ -111,26 +139,163 @@ async function readInbox(id) {
     await press(tab)
     await until('!!' + q(room))
     await press(room)
-    await until(boxes + '.length > 0')
-    await js('Array.from(document.querySelectorAll(".rocketchat-select-person")).at(-1).click()')
+    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    await press(selectMode)
+    await js(boxes + '.at(-1).click()')
+    await press('.rocketchat-select-person')
     check('all messages by the selected sender can be chosen', await until(
-      q('.rocketchat-selection-count') + '?.textContent === "24개 선택"'))
+      q('.rocketchat-selection-count') + '?.textContent === "29개 선택"'))
     await driver.shot('rocketchat-picker')
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     await until('!!' + q(draft + ' textarea'))
     const edited = (await js(q(draft + ' textarea') + '.value')) + '\n테스트에서 편집한 요청입니다.'
-    await js(`(() => {
-      const textarea = ${q(draft + ' textarea')}
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(textarea, ${JSON.stringify(edited)})
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
+    await setArea(draft + ' textarea', edited)
     const agent = q(draft + ' .agent-target-agent[data-agent-id="' + id + '"]')
     if (!await until('!!' + agent, 10000)) throw new Error('the draft did not list the local agent')
     await js(agent + '.click()')
     await press(draft + ' button[type=submit]')
     check('the edited message arrives once via the existing agent inbox', await until('!' + q(draft)) &&
       (await readInbox(id)).filter(message => message.from === 'user' && message.text === edited).length === 1)
-    check('the integration only issued GET requests', server.calls.writes === 0)
+
+    await press('.rocketchat-rooms [aria-label="토론"] .rocketchat-room')
+    check('all 525 discussion messages load even when the timestamps are identical', await until(
+      q('.rocketchat-history-count') + '?.textContent === "525개" && !' + q(picker + ' [role=status]')))
+    await js(button(picker, '가장 오래된 글') + '.click()')
+    await until(q(picker) + '?.textContent.includes("토론 메시지 0")')
+    await press(selectMode)
+    await js(boxes + '.at(-1).click()')
+    await js(button(picker, '에이전트에게 보내기') + '.click()')
+    check('an oldest message beyond the 500-message boundary can be used for a draft', await until(
+      q(draft + ' textarea') + '?.value.includes("토론 메시지 0")'))
+    await js(button(draft, '취소') + '.click()')
+    check('opening rooms and forwarding to an agent never posts to Rocket.Chat', server.calls.writes === 0)
+
+    await press('.rocketchat-rooms [aria-label="채널"] .rocketchat-room')
+    const chatInput = '.rocketchat-composer textarea'
+    const chatSend = '.rocketchat-composer button[type=submit]'
+    await until('!!' + q(chatInput) + ' && !' + q(chatInput) + '.disabled')
+    await setArea(chatInput, '전송 거부 테스트')
+    await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }))')
+    await sleep(150)
+    check('confirming an IME composition does not post a message', server.calls.writes === 0)
+    await press(chatSend)
+    check('a server rejection leaves the draft intact', await until(
+      q('.rocketchat-composer [role=alert]') + '?.textContent.includes("권한") && ' + q(chatInput) + '.value === "전송 거부 테스트"'))
+    const chatText = '일반 채널에 보낸 테스트입니다.\n두 번째 줄도 확인합니다.'
+    await setArea(chatInput, chatText)
+    await driver.shot('rocketchat-room-composer')
+    await press(chatSend)
+    check('sending multiline chat posts once to the currently open channel and appends the message', await until(
+      q('.rocketchat-message-text') + '?.textContent === ' + JSON.stringify(chatText) + ' && ' + q(chatInput) + '.value === ""') &&
+      server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.writes === 2)
+    const lostReply = '전송 응답 유실 테스트'
+    await setArea(chatInput, lostReply)
+    await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))')
+    check('a lost response is confirmed by ID and the server stores the message once', await until(
+      q(picker) + '?.textContent.includes(' + JSON.stringify(lostReply) + ') && ' + q(chatInput) + '.value === ""') &&
+      server.posted.size === 2 && [...server.posted.values()].filter(message => message.msg === lostReply).length === 1 &&
+      server.calls.lookups === 1)
+    const writesBeforeForwarding = server.calls.writes
+    await press(selectMode)
+    await js(boxes + '.at(-1).click()')
+    await js(button(picker, '에이전트에게 보내기') + '.click()')
+    check('a message just posted to Rocket.Chat can also be forwarded to an agent', await until(
+      q(draft + ' textarea') + '?.value.includes(' + JSON.stringify(lostReply) + ')') && server.calls.writes === writesBeforeForwarding)
+    await js(button(draft, '취소') + '.click()')
+
+    await press(room)
+    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    const themeTrigger = q(picker + ' [aria-label^="채팅 테마"]')
+    const themeChoice = label => '[...document.querySelectorAll(".rocketchat-picker [role=menuitemradio]")].find(el => el.textContent.trim() === ' +
+      JSON.stringify(label) + ')'
+    const applyTheme = async label => {
+      await driver.click(...await driver.center(themeTrigger))
+      if (!await until('!!' + themeChoice(label))) throw new Error('the chat theme menu did not open inside the dialog')
+      await driver.click(...await driver.center(themeChoice(label)))
+    }
+    const appColor = 'getComputedStyle(document.documentElement).getPropertyValue("--bg-primary")'
+    const initialColor = await js(appColor)
+    await applyTheme('밝게')
+    check('a light chat theme applies only inside the chat dialog', await until(
+      q(picker) + '?.dataset.chatTheme === "chat-paper" && getComputedStyle(' + q(picker) +
+      ').colorScheme === "light"') && await js(appColor) === initialColor)
+    await applyTheme('어둡게')
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await press(room)
+    check('the selected dark chat theme is restored on reopening', await until(
+      q(picker) + '?.dataset.chatTheme === "chat-midnight" && getComputedStyle(' + q(picker) +
+      ').colorScheme === "dark" && ' + q('.rocketchat-history-count') + '?.textContent === "59개"'))
+    const lastRow = '[...document.querySelectorAll(".rocketchat-message")].at(-1)'
+    const lastMessagePoint = async () => {
+      await js(lastRow + '.scrollIntoView({ block: "center" })')
+      return driver.center(lastRow + '.querySelector(".rocketchat-message-text")')
+    }
+    const quickRow = '.rocketchat-quick-reactions'
+    const emojiItem = (scope, emoji) => q(scope + ' [data-emoji="' + emoji + '"]')
+    const clickItem = async element => {
+      if (!await until('!!' + element)) throw new Error('a message menu item did not appear')
+      await driver.click(...await driver.center(element))
+    }
+    const openMessageMenu = async () => {
+      await driver.click(...await lastMessagePoint(), 'right')
+      await until('!!' + q(quickRow))
+    }
+    const quickReact = async emoji => {
+      await openMessageMenu()
+      await clickItem(emojiItem(quickRow, emoji))
+    }
+    await openMessageMenu()
+    check('the right-click menu starts with six immediately available reactions', await js(
+      'document.querySelectorAll("' + quickRow + ' [role=menuitemcheckbox]").length === 6 && !' + q('.rocketchat-reaction-picker')))
+    await clickItem(emojiItem(quickRow, ':thumbsup:'))
+    const reaction = q('.rocketchat-message .rocketchat-reaction')
+    check('right-click adds the reaction and shows the count and own reaction state', await until(
+      reaction + '?.getAttribute("aria-pressed") === "true" && ' + reaction + '.textContent.trim().endsWith("2")') &&
+      server.findMessage('message59').reactions[':thumbsup:'].usernames.includes('fixture-account'))
+    await press('.rocketchat-message .rocketchat-reaction')
+    check('clicking the reaction chip removes only the current user’s reaction', await until(
+      reaction + '?.getAttribute("aria-pressed") === "false" && ' + reaction + '.textContent.trim().endsWith("1")') &&
+      server.findMessage('message59').reactions[':thumbsup:'].usernames.join() === 'hana')
+
+    await driver.openSubmenu(...await lastMessagePoint(), '리액션 더 보기')
+    check('the expanded menu has 48 categorized emoji', await js(
+      'document.querySelectorAll(".rocketchat-reaction-picker [role=menuitemcheckbox]").length === 48 && ' +
+      'document.querySelectorAll(".rocketchat-reaction-label").length === 4'))
+    await clickItem(emojiItem('.rocketchat-reaction-picker', ':rocket:'))
+    const rocketChip = '.rocketchat-reaction[aria-label^="로켓,"]'
+    check('an emoji chosen from the expanded menu is added to the message', await until(
+      q(rocketChip) + '?.getAttribute("aria-pressed") === "true"'))
+    await openMessageMenu()
+    const firstQuick = q(quickRow + ' [data-emoji]')
+    check('with equal usage counts, the most recently added emoji moves first', await js(
+      firstQuick + '?.dataset.emoji === ":rocket:" && ' + firstQuick + '.getAttribute("aria-checked") === "true"'))
+    await driver.shot('rocketchat-quick-reactions')
+    await clickItem(emojiItem(quickRow, ':rocket:'))
+    check('clicking an active quick reaction removes it', await until('!' + q(rocketChip)))
+    await quickReact(':rocket:')
+    await until('!!' + q(rocketChip))
+    await quickReact(':tada:')
+    await until('!!' + q('.rocketchat-reaction[aria-label^="축하해요,"]'))
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await press(room)
+    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    await driver.openSubmenu(...await lastMessagePoint(), '리액션 더 보기')
+    check('after reopening, a more frequent reaction still ranks above a more recent one', await js(
+      firstQuick + '?.dataset.emoji === ":rocket:"'))
+    await driver.shot('rocketchat-message-menu')
+    await driver.pick('답글 달기')
+    const reply = q('.rocketchat-reply')
+    check('right-click replies quote the target and focus the composer', await until(
+      reply + '?.textContent.includes("하나에게 답글") && document.activeElement === ' + q(chatInput)))
+    await driver.shot('rocketchat-reply-composer')
+    const replyText = '이 스레드에 진행 상황을 남깁니다.'
+    await setArea(chatInput, replyText)
+    await press(chatSend)
+    check('replying to a reply posts to the parent thread and clears the composer', await until(
+      lastRow + '?.querySelector(".rocketchat-thread")?.textContent === "스레드 답글" && ' +
+      lastRow + '.textContent.includes(' + JSON.stringify(replyText) + ') && !' + reply) &&
+      [...server.posted.values()].some(message => message.msg === replyText && message.rid === 'room1' && message.tmid === 'message56'))
+    await press(picker + ' [aria-label="대화 닫기"]')
 
     await openSettings()
     await press(settings + ' input[role=switch]')

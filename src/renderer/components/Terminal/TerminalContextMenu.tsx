@@ -1,4 +1,5 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import type { ReactNode } from 'react'
 import { RiArrowRightSLine } from 'react-icons/ri'
 import type { IconType } from 'react-icons'
 import './TerminalContextMenu.css'
@@ -56,6 +57,7 @@ interface TerminalContextMenuProps {
   variant?: 'tab'
   /** Added to the menu's classes (a menu over a dialog raises itself above it) */
   className?: string
+  portalContainer?: HTMLElement | null
   onClose: () => void
 }
 
@@ -75,51 +77,58 @@ function Item({ item, tab }: { item: TerminalMenuItem; tab: boolean }) {
  * point there), so submenus, keyboard use and staying inside the window come from Radix.
  * Not modal: a right-click elsewhere in the terminal moves the menu instead of only closing it.
  */
-export function TerminalContextMenu({ position, target, top, groups = [], variant, className, onClose }: TerminalContextMenuProps) {
+export function TerminalContextMenu({ position, target, top, groups = [], variant, className, portalContainer, onClose }: TerminalContextMenuProps) {
   const tab = variant === 'tab'
   const contentClass = `${tab ? 'terminal-menu tab-context-menu' : 'terminal-menu'}${className ? ` ${className}` : ''}`
   const separatorClass = tab ? 'terminal-menu-separator menu-separator' : 'terminal-menu-separator'
   const entries = menuRows(menuSections<TerminalMenuEntry>(target?.items ?? [], top, groups))
   return (
-    <DropdownMenu.Root open modal={false} onOpenChange={(isOpen) => { if (!isOpen) onClose() }}>
+    <PointerMenu position={position} className={contentClass} portalContainer={portalContainer} onClose={onClose}>
+      {target && <DropdownMenu.Label className="terminal-menu-target" title={target.name}>
+        <span className="terminal-menu-target-name">{target.name}</span>
+        <span className="terminal-menu-target-hint">{target.hint}</span>
+      </DropdownMenu.Label>}
+      {entries.map((entry, index) => {
+        if (entry === MENU_SEPARATOR) return <DropdownMenu.Separator key={index} className={separatorClass} />
+        if ('onSelect' in entry) return <Item key={`${index}:${entry.label}`} item={entry} tab={tab} />
+        return (
+          <DropdownMenu.Sub key={entry.label}>
+            <DropdownMenu.SubTrigger className={tab ? 'terminal-menu-item menu-item' : 'terminal-menu-item'}>
+              <entry.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" />
+              <span>{entry.label}</span>
+              <RiArrowRightSLine size={15} className="terminal-menu-more" aria-hidden="true" />
+            </DropdownMenu.SubTrigger>
+            <DropdownMenu.Portal container={portalContainer}>
+              <DropdownMenu.SubContent className={contentClass} sideOffset={4} collisionPadding={8}>
+                {menuRows(entry.items).map((item, index) => item === MENU_SEPARATOR
+                  ? <DropdownMenu.Separator key={index} className={separatorClass} />
+                  : <Item key={`${index}:${item.label}`} item={item} tab={tab} />)}
+              </DropdownMenu.SubContent>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Sub>
+        )
+      })}
+    </PointerMenu>
+  )
+}
+
+export function PointerMenu({ position, className = 'terminal-menu', portalContainer, onClose, children }: {
+  position: TerminalContextMenuProps['position']
+  className?: string
+  portalContainer?: HTMLElement | null
+  onClose: () => void
+  children: ReactNode
+}) {
+  return (
+    <DropdownMenu.Root open modal={false} onOpenChange={open => { if (!open) onClose() }}>
       <DropdownMenu.Trigger asChild>
         <span className="terminal-menu-anchor" style={{ left: position.x, top: position.y }} aria-hidden="true" />
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          className={contentClass}
-          side="bottom"
-          align="start"
-          sideOffset={0}
-          collisionPadding={8}
-          // The caller puts the keyboard back in the terminal; the anchor is not focusable
-          onCloseAutoFocus={(event) => event.preventDefault()}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          {target && <DropdownMenu.Label className="terminal-menu-target" title={target.name}>
-            <span className="terminal-menu-target-name">{target.name}</span>
-            <span className="terminal-menu-target-hint">{target.hint}</span>
-          </DropdownMenu.Label>}
-          {entries.map((entry, index) => {
-            if (entry === MENU_SEPARATOR) return <DropdownMenu.Separator key={index} className={separatorClass} />
-            if ('onSelect' in entry) return <Item key={`${index}:${entry.label}`} item={entry} tab={tab} />
-            return (
-              <DropdownMenu.Sub key={entry.label}>
-                <DropdownMenu.SubTrigger className={tab ? 'terminal-menu-item menu-item' : 'terminal-menu-item'}>
-                  <entry.icon size={tab ? 16 : 15} className="terminal-menu-icon" aria-hidden="true" />
-                  <span>{entry.label}</span>
-                  <RiArrowRightSLine size={15} className="terminal-menu-more" aria-hidden="true" />
-                </DropdownMenu.SubTrigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.SubContent className={contentClass} sideOffset={4} collisionPadding={8}>
-                    {menuRows(entry.items).map((item, index) => item === MENU_SEPARATOR
-                      ? <DropdownMenu.Separator key={index} className={separatorClass} />
-                      : <Item key={`${index}:${item.label}`} item={item} tab={tab} />)}
-                  </DropdownMenu.SubContent>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Sub>
-            )
-          })}
+      <DropdownMenu.Portal container={portalContainer}>
+        <DropdownMenu.Content className={className} side="bottom" align="start" sideOffset={0} collisionPadding={8}
+          // The caller restores focus to its own element.
+          onCloseAutoFocus={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
+          {children}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

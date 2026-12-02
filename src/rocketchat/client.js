@@ -7,8 +7,10 @@ const { setTimeout: delay } = require('node:timers/promises')
 const MAX_PAGE = 100
 const MAX_RETRY_429 = 3
 const MAX_WAIT_MS = 30_000
+const MAX_TEXT = 65_536
 const HISTORY_ENDPOINTS = { c: 'channels.history', p: 'groups.history', d: 'im.history' }
 const ID_PATTERN = /^[A-Za-z0-9]{1,64}$/
+const REACTION_PATTERN = /^:[A-Za-z0-9_+.-]{1,64}:$/
 
 class RocketChatError extends Error {
   constructor(message, { status, code } = {}) {
@@ -34,6 +36,10 @@ function isRocketChatId(value) {
   return typeof value === 'string' && ID_PATTERN.test(value)
 }
 
+function isRocketChatReaction(value) {
+  return typeof value === 'string' && REACTION_PATTERN.test(value)
+}
+
 function rocketChatTime(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return null
   const time = Date.parse(value)
@@ -42,6 +48,21 @@ function rocketChatTime(value) {
 
 const label = value => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200) : ''
 const countOf = value => Math.max(0, Math.min(1_000_000, Math.trunc(Number(value)) || 0))
+
+function validateMessageText(text) {
+  if (typeof text !== 'string' || !text.trim()) return '보낼 메시지를 입력해 주세요.'
+  if (text.length > MAX_TEXT) return '메시지가 너무 깁니다.'
+  return null
+}
+
+function sendRejection(status, errorType) {
+  if (status === 429) return '메시지 전송이 제한되었습니다. 잠시 후 다시 시도해 주세요.'
+  if (errorType === 'error-message-size-exceeded') return '로켓챗 서버가 허용하는 메시지 길이를 초과했습니다.'
+  if (status === 403 || ['error-not-allowed', 'error-room-archived', 'error-user-muted'].includes(errorType)) {
+    return '이 방에 메시지를 보낼 권한이 없습니다.'
+  }
+  return null
+}
 
 // X-RateLimit-Reset is the epoch ms when the window opens again
 function rateLimitWait(response, nowMs) {
@@ -54,7 +75,7 @@ function rateLimitWait(response, nowMs) {
 }
 
 // Only the fields the panel needs. `link` stays in main (attachment download, phase 2) and is not sent to the renderer.
-function normalizeMessage(raw) {
+function normalizeMessage(raw, username) {
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => ({
       title: label(item.title || item.description || item.text),
@@ -67,15 +88,19 @@ function normalizeMessage(raw) {
     ts: rocketChatTime(raw.ts),
     user: label(raw.u?.username),
     name: label(raw.u?.name),
-    text: typeof raw.msg === 'string' ? raw.msg.slice(0, 65_536) : '',
+    text: typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : '',
     system: typeof raw.t === 'string' ? raw.t : null,
-    threadId: typeof raw.tmid === 'string' ? raw.tmid : null,
-    attachments
+    threadId: typeof raw.tmid === 'string' && raw.tmid ? raw.tmid : null,
+    attachments,
+    reactions: Object.entries(raw.reactions ?? {}).flatMap(([emoji, reaction]) => {
+      if (!isRocketChatReaction(emoji) || !Array.isArray(reaction?.usernames) || !reaction.usernames.length) return []
+      return [{ emoji, count: reaction.usernames.length, mine: reaction.usernames.includes(username) }]
+    })
   }
 }
 
 function createRocketChatClient({
-  baseUrl, userId, token,
+  baseUrl, userId, token, username,
   fetchImpl = globalThis.fetch,
   sleep = (ms, signal) => delay(ms, undefined, { signal }),
   now = Date.now,
@@ -88,19 +113,22 @@ function createRocketChatClient({
     throw new RocketChatError('유저 ID와 토큰이 필요합니다.', { code: 'no-credentials' })
   }
 
-  async function get(endpoint, params = {}) {
+  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection } = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) query.set(key, String(value))
     }
     const url = `${base}/api/v1/${endpoint}${query.size ? `?${query}` : ''}`
+    const writing = post !== undefined
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted()
       let response
       try {
         const timeout = AbortSignal.timeout(timeoutMs)
         response = await fetchImpl(url, {
-          headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'application/json' },
+          headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'application/json',
+            ...(writing && { 'Content-Type': 'application/json' }) },
+          ...(writing && { method: 'POST', body: JSON.stringify(post) }),
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           credentials: 'omit',
           cache: 'no-store',
@@ -110,23 +138,41 @@ function createRocketChatClient({
       } catch {
         throw new RocketChatError('로켓챗 서버에 연결하지 못했습니다.', { code: 'network' })
       }
-      if (response.status === 429 && attempt < MAX_RETRY_429) {
+      if (!writing && response.status === 429 && attempt < MAX_RETRY_429) {
         await sleep(rateLimitWait(response, now()), signal)
         continue
       }
       if (response.status === 401) throw new RocketChatError('토큰이 올바르지 않거나 만료되었습니다.', { status: 401, code: 'unauthorized' })
+      const body = response.ok || writing ? await response.json().catch(() => null) : null
+      const rejection = writing && rejectWrite(response.status, body?.errorType)
+      if (rejection) throw new RocketChatError(rejection, { status: response.status, code: 'send-rejected' })
       if (!response.ok) throw new RocketChatError(`로켓챗 요청이 실패했습니다 (${response.status}).`, { status: response.status, code: 'http' })
-      let body
-      try {
-        body = await response.json()
-      } catch {
-        throw new RocketChatError('로켓챗 응답을 읽지 못했습니다.', { code: 'bad-response' })
-      }
       if (!body || typeof body !== 'object' || Array.isArray(body) || body.success === false) {
         throw new RocketChatError('로켓챗 응답을 확인하지 못했습니다.', { code: 'bad-response' })
       }
       return body
     }
+  }
+  const get = (endpoint, params) => request(endpoint, { params })
+
+  function checkedMessage(response, roomId, id) {
+    const raw = response.message
+    if (raw?._id !== id || raw.rid !== roomId || !rocketChatTime(raw.ts) || typeof raw.msg !== 'string') {
+      throw new RocketChatError('대화의 메시지를 확인하지 못했습니다.', { code: 'bad-response' })
+    }
+    return raw
+  }
+
+  async function getMessage(roomId, id) {
+    if (!isRocketChatId(roomId) || !isRocketChatId(id)) throw new RocketChatError('대화의 메시지를 확인해 주세요.')
+    return checkedMessage(await get('chat.getMessage', { msgId: id }), roomId, id)
+  }
+
+  function confirmedMessage(raw, threadId) {
+    if (raw.u?._id !== userId || (raw.tmid || null) !== threadId) {
+      throw new RocketChatError('보낸 메시지의 응답을 확인하지 못했습니다.', { code: 'bad-response' })
+    }
+    return normalizeMessage(raw, username)
   }
 
   return {
@@ -141,10 +187,13 @@ function createRocketChatClient({
     async listRooms() {
       const body = await get('subscriptions.get')
       const rooms = (Array.isArray(body.update) ? body.update : [])
-        .filter(item => item && Object.hasOwn(HISTORY_ENDPOINTS, item.t) && isRocketChatId(item.rid) && item.open !== false)
+        .filter(item => item && Object.hasOwn(HISTORY_ENDPOINTS, item.t) && isRocketChatId(item.rid))
         .map(item => ({
           id: item.rid,
           type: item.t,
+          parentId: isRocketChatId(item.prid) ? item.prid : null,
+          encrypted: item.encrypted === true,
+          archived: item.archived === true,
           name: label(item.name),
           displayName: label(item.fname || item.name),
           unread: countOf(item.unread),
@@ -156,9 +205,54 @@ function createRocketChatClient({
       return rooms.sort((a, b) => hot(b) - hot(a) || b.updatedAt.localeCompare(a.updatedAt) || a.displayName.localeCompare(b.displayName))
     },
 
-    // One page of a room's history, oldest first. Page back with latest = the previous page's oldest ts (exclusive).
+    async threadRoot(roomId, id) {
+      const raw = await getMessage(roomId, id)
+      if (raw.t || raw.tmid) throw new RocketChatError('스레드의 원본 메시지를 확인하지 못했습니다.')
+    },
+
+    async sendMessage(roomId, id, text, threadId = null) {
+      if (!isRocketChatId(roomId) || !isRocketChatId(id) || (threadId !== null && !isRocketChatId(threadId))) {
+        throw new RocketChatError('메시지를 보낼 방과 스레드를 확인해 주세요.')
+      }
+      const invalid = validateMessageText(text)
+      if (invalid) throw new RocketChatError(invalid)
+      try {
+        const message = { _id: id, rid: roomId, msg: text, ...(threadId && { tmid: threadId }) }
+        const result = await request('chat.sendMessage', { post: { message, previewUrls: [] } })
+        return confirmedMessage(checkedMessage(result, roomId, id), threadId)
+      } catch (error) {
+        if (signal?.aborted || error.code === 'send-rejected' || error.status === 401 || error.status === 404) throw error
+        // The server may commit before the response is lost, or reject an ID already committed on a previous attempt.
+        try {
+          return confirmedMessage(await getMessage(roomId, id), threadId)
+        } catch (lookupError) {
+          if (lookupError.status === 401) throw lookupError
+        }
+        if (error.code === 'network' || error.code === 'bad-response' || error.status >= 500) {
+          throw new RocketChatError('전송 결과를 확인하지 못했습니다. 같은 내용을 다시 보내면 기존 전송도 확인합니다.')
+        }
+        throw error
+      }
+    },
+
+    async react(roomId, id, emoji, shouldReact) {
+      if (!isRocketChatId(id) || !isRocketChatReaction(emoji) || typeof shouldReact !== 'boolean') {
+        throw new RocketChatError('리액션을 다시 선택해 주세요.')
+      }
+      await request('chat.react', {
+        post: { messageId: id, emoji, shouldReact },
+        rejectWrite: (status, errorType) => {
+          if (status === 429) return '리액션이 제한되었습니다. 잠시 후 다시 시도해 주세요.'
+          if (status === 403 || errorType === 'error-not-allowed') return '이 메시지에 리액션을 달 권한이 없습니다.'
+          return null
+        }
+      })
+      return normalizeMessage(await getMessage(roomId, id), username)
+    },
+
+    // Read a page oldest first. An inclusive boundary and offset keep messages with the same timestamp together.
     // The server may cap count lower than asked, so "more" is only known by getting an empty page.
-    async history(room, { count = 50, latest, oldest, inclusive = false } = {}) {
+    async history(room, { count = 50, latest, oldest, inclusive = false, offset = 0 } = {}) {
       const endpoint = Object.hasOwn(HISTORY_ENDPOINTS, room?.type) ? HISTORY_ENDPOINTS[room.type] : null
       if (!endpoint || !isRocketChatId(room.id)) throw new RocketChatError('지원하지 않는 방입니다.', { code: 'bad-room' })
       const limit = Math.min(Math.max(Math.trunc(count) || 50, 1), MAX_PAGE)
@@ -167,16 +261,23 @@ function createRocketChatClient({
         count: limit,
         latest,
         oldest,
-        inclusive: inclusive ? 'true' : undefined
+        inclusive: inclusive ? 'true' : undefined,
+        offset: offset || undefined,
+        showThreadMessages: 'true'
       })
-      const messages = (Array.isArray(body.messages) ? body.messages : [])
-        .slice(0, limit)
-        .filter(item => item && isRocketChatId(item._id) && rocketChatTime(item.ts))
-        .map(normalizeMessage)
+      if (!Array.isArray(body.messages)) throw new RocketChatError('대화 기록 응답을 확인하지 못했습니다.', { code: 'bad-response' })
+      const page = body.messages.slice(0, limit)
+      const times = page.map(item => rocketChatTime(item?.ts)).filter(Boolean).sort()
+      if (page.length && !times.length) throw new RocketChatError('대화 기록의 시각을 읽지 못했습니다.', { code: 'bad-response' })
+      const oldestTs = times[0] ?? null
+      const boundaryCount = times.filter(timestamp => timestamp === oldestTs).length
+      const messages = page
+        .filter(item => isRocketChatId(item?._id) && rocketChatTime(item.ts) && (item.rid === undefined || item.rid === room.id))
+        .map(item => normalizeMessage(item, username))
         .sort((a, b) => a.ts.localeCompare(b.ts))
-      return { messages, oldestTs: messages[0]?.ts ?? null }
+      return { messages, oldestTs, boundaryCount }
     }
   }
 }
 
-module.exports = { createRocketChatClient, normalizeBaseUrl, isRocketChatId, rocketChatTime, RocketChatError }
+module.exports = { createRocketChatClient, normalizeBaseUrl, isRocketChatId, isRocketChatReaction, rocketChatTime, validateMessageText, RocketChatError }

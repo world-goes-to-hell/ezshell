@@ -29,6 +29,7 @@ interface SelectMenuProps {
   /** Keep just the icon in a tight toolbar, with the selection in the accessible name and tooltip. */
   iconOnly?: boolean
   menuStyle?: CSSProperties
+  portalContainer?: HTMLElement | null
 }
 
 /**
@@ -36,7 +37,7 @@ interface SelectMenuProps {
  * (a native select's list is drawn by the OS). Radix DropdownMenu radio items give keyboard navigation
  * (↑↓, Home/End, type-ahead, Enter, Esc) and screen reader roles.
  */
-export function SelectMenu({ value, options, onChange, ariaLabel, icon, id, className = '', size = 'field', iconOnly = false, menuStyle }: SelectMenuProps) {
+export function SelectMenu({ value, options, onChange, ariaLabel, icon, id, className = '', size = 'field', iconOnly = false, menuStyle, portalContainer }: SelectMenuProps) {
   const chosen = options.find(option => option.value === value)
   const label = `${ariaLabel}: ${chosen?.label ?? '선택 안 됨'}${chosen?.detail ? ` (${chosen.detail})` : ''}`
 
@@ -59,7 +60,7 @@ export function SelectMenu({ value, options, onChange, ariaLabel, icon, id, clas
           </>}
         </button>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
+      <DropdownMenu.Portal container={portalContainer}>
         <DropdownMenu.Content className={`select-menu-content is-${size}${iconOnly ? ' is-icon-only' : ''}`}
           align={iconOnly ? 'end' : 'start'} sideOffset={4} collisionPadding={8} style={menuStyle}>
           <DropdownMenu.RadioGroup value={value} onValueChange={onChange}>

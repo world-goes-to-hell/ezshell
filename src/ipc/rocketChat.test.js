@@ -9,6 +9,8 @@ const settingsInput = { enabled: true, baseUrl: 'https://example.com', userId: '
 const frame = {}
 const event = { senderFrame: frame, sender: { mainFrame: frame } }
 const sampleTime = '2026-12-01T09:00:00.000Z'
+const viewId = '00000000-0000-4000-8000-000000000001'
+const roomView = { roomId: 'room1', viewId }
 
 afterEach(() => {
   for (const { directory, service } of fixtures.splice(0)) {
@@ -79,22 +81,139 @@ describe('Rocket.Chat IPC', () => {
   it('composes only messages main has read in that room and strips attachment links', async () => {
     const f = fixture()
     await f.ask('settings-save', settingsInput)
-    expect((await f.ask('history', { roomId: 'room1' })).success).toBe(false)
+    expect((await f.ask('history', { ...roomView, start: true })).success).toBe(false)
     await f.ask('rooms')
-    expect((await f.ask('history', { roomId: 'unlisted' })).success).toBe(false)
-    expect((await f.ask('history', { roomId: 'room1', before: 'yesterday' })).success).toBe(false)
-    const page = await f.ask('history', { roomId: 'room1' })
-    expect(page).toMatchObject({ success: true, oldestTs: sampleTime, messages: [{ attachments: [{ title: '상태표', kind: 'file' }] }, {}] })
+    expect((await f.ask('history', { ...roomView, roomId: 'unlisted', start: true })).success).toBe(false)
+    expect((await f.ask('history', roomView)).success).toBe(false)
+    const page = await f.ask('history', { ...roomView, start: true })
+    expect(page).toMatchObject({ success: true, done: false, messages: [{ attachments: [{ title: '상태표', kind: 'file' }] }] })
     expect(page.messages[0].attachments[0]).not.toHaveProperty('link')
-    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['msg2'] })).success).toBe(false)
-    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['made-up'] })).success).toBe(false)
-    const result = await f.ask('compose', { roomId: 'room1', messageIds: ['msg1', 'msg1'] })
+    expect((await f.ask('compose', { ...roomView, messageIds: ['msg2'] })).success).toBe(false)
+    expect((await f.ask('compose', { ...roomView, messageIds: ['made-up'] })).success).toBe(false)
+    const result = await f.ask('compose', { ...roomView, messageIds: ['msg1', 'msg1'] })
     expect(result).toMatchObject({ success: true, included: ['msg1'], dropped: 0 })
     expect(result.text).toContain('password: ***')
     expect(result.text).not.toContain('sample-secret')
     f.lock()
     f.unlock()
-    expect((await f.ask('compose', { roomId: 'room1', messageIds: ['msg1'] })).success).toBe(false)
+    expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] })).success).toBe(false)
+  })
+
+  it('aborts a pending history read and prevents continuation after closing its view', async () => {
+    let signal
+    const f = fixture(async (url, options) => {
+      const endpoint = new URL(url).pathname
+      if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      signal = options.signal
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const pending = f.ask('history', { ...roomView, start: true })
+    expect(signal.aborted).toBe(false)
+    await f.ask('history-close', viewId)
+    expect(signal.aborted).toBe(true)
+    expect((await pending).success).toBe(false)
+    expect((await f.ask('history', roomView)).success).toBe(false)
+  })
+
+  it('sends only from the matching unlocked room view, reuses a draft ID, and caches its echo for agent selection', async () => {
+    const posts = []
+    const f = fixture(async (url, options) => {
+      const endpoint = new URL(url).pathname
+      if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [
+        { rid: 'room1', t: 'd' }, { rid: 'room2', t: 'p', encrypted: true }
+      ] })
+      if (endpoint.endsWith('/chat.sendMessage')) {
+        const { message } = JSON.parse(options.body)
+        posts.push(message)
+        return Response.json({ message: { ...message, ts: sampleTime, u: { _id: 'user1', username: 'tester' } } })
+      }
+      return Response.json({ messages: [] })
+    })
+    const input = { ...roomView, draftId: '00000000-0000-4000-8000-000000000009', text: '첫 줄\n  다음 줄' }
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect((await f.ask('send-message', input)).success).toBe(false)
+    await f.ask('history', { ...roomView, start: true })
+    expect((await f.ask('send-message', input, { ...event, senderFrame: {} })).success).toBe(false)
+    expect((await f.ask('send-message', { ...input, roomId: 'room2' })).success).toBe(false)
+    expect((await f.ask('send-message', { ...input, text: '\n  ' })).success).toBe(false)
+    const sent = await f.ask('send-message', input)
+    expect(sent).toMatchObject({ success: true, message: { text: input.text } })
+    expect(await f.ask('send-message', input)).toEqual(sent)
+    expect(await f.ask('compose', { ...roomView, messageIds: [sent.message.id] })).toMatchObject({ success: true })
+
+    const secureView = { roomId: 'room2', viewId: '00000000-0000-4000-8000-000000000002' }
+    await f.ask('history', { ...secureView, start: true })
+    expect((await f.ask('send-message', { ...input, ...secureView })).error).toContain('종단간 암호화')
+    f.lock()
+    expect((await f.ask('send-message', input)).success).toBe(false)
+    expect(posts).toEqual([{ _id: sent.message.id, rid: 'room1', msg: input.text }])
+  })
+
+  it('only replies inside the active room and reuses the parent thread for a reply to a reply', async () => {
+    const posts = []
+    const f = fixture(async (url, options) => {
+      const target = new URL(url)
+      const endpoint = target.pathname.split('/').at(-1)
+      const message = { rid: 'room1', ts: sampleTime, msg: '글', u: { _id: 'user1', username: 'tester' } }
+      if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'p' }] })
+      if (endpoint === 'im.history') return Response.json({ messages: [
+        { ...message, _id: 'reply1', tmid: 'root1' }, { ...message, _id: 'reply2', tmid: 'root2' }
+      ] })
+      if (endpoint === 'chat.getMessage') {
+        const _id = target.searchParams.get('msgId')
+        return Response.json({ message: { ...message, _id, rid: _id === 'root1' ? 'room1' : 'room2' } })
+      }
+      const sent = JSON.parse(options.body).message
+      posts.push(sent)
+      return Response.json({ message: { ...message, ...sent } })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const input = { ...roomView, draftId: '00000000-0000-4000-8000-000000000009', text: '답글' }
+    expect((await f.ask('send-message', { ...input, replyToId: 'unloaded' })).success).toBe(false)
+    expect((await f.ask('send-message', { ...input, replyToId: 'reply2' })).success).toBe(false)
+    expect(posts).toHaveLength(0)
+    const sent = await f.ask('send-message', { ...input, replyToId: 'reply1' })
+    expect(sent).toMatchObject({ success: true, message: { text: '답글', threadId: 'root1' } })
+    expect(await f.ask('send-message', { ...input, replyToId: 'reply1' })).toEqual(sent)
+    expect((await f.ask('send-message', input)).message.id).not.toBe(sent.message.id)
+    expect(posts).toMatchObject([{ tmid: 'root1' }, { rid: 'room1' }])
+  })
+
+  it('updates only allowed reactions and returns counts and ownership without usernames', async () => {
+    const posts = []
+    const raw = { _id: 'msg1', rid: 'room1', ts: sampleTime, msg: '글', reactions: { ':thumbsup:': { usernames: ['another'] } } }
+    const f = fixture(async (url, options) => {
+      const endpoint = new URL(url).pathname.split('/').at(-1)
+      if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'p' }] })
+      if (endpoint === 'im.history') return Response.json({ messages: [raw, { ...raw, _id: 'foreign', rid: 'room2' }] })
+      if (endpoint === 'chat.getMessage') return Response.json({ message: raw })
+      const reaction = JSON.parse(options.body)
+      posts.push(reaction)
+      raw.reactions[reaction.emoji].usernames = reaction.shouldReact ? ['another', 'tester'] : ['another']
+      return Response.json({ success: true })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const history = await f.ask('history', { ...roomView, start: true })
+    expect(history.messages).toHaveLength(1)
+    expect(history.messages[0].reactions).toEqual([{ emoji: ':thumbsup:', count: 1, mine: false }])
+    const input = { ...roomView, messageId: 'msg1', emoji: ':thumbsup:', shouldReact: true }
+    expect((await f.ask('react', { ...input, messageId: 'foreign' })).success).toBe(false)
+    expect((await f.ask('react', { ...input, emoji: '<script>' })).success).toBe(false)
+    expect((await f.ask('react', input, { ...event, senderFrame: {} })).success).toBe(false)
+    expect(posts).toHaveLength(0)
+    expect((await f.ask('react', input)).message.reactions).toEqual([{ emoji: ':thumbsup:', count: 2, mine: true }])
+    expect((await f.ask('react', { ...input, shouldReact: false })).message.reactions).toEqual([{ emoji: ':thumbsup:', count: 1, mine: false }])
+    expect(posts).toEqual([true, false].map(shouldReact => ({ messageId: 'msg1', emoji: ':thumbsup:', shouldReact })))
   })
 
   it('polls at one minute, backs off, and stops on a 401 or lock', async () => {
@@ -115,7 +234,7 @@ describe('Rocket.Chat IPC', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(f.fetchImpl).toHaveBeenCalledTimes(4)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-unread', { enabled: true, rooms: [], unread: 0, needsToken: true })
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-unread', { enabled: true, rooms: [], unread: 0, needsToken: true, roomsLoaded: false })
     await vi.advanceTimersByTimeAsync(600_000)
     expect(f.fetchImpl).toHaveBeenCalledTimes(5)
     expect((await f.ask('rooms')).success).toBe(false)

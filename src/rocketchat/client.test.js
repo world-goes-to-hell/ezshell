@@ -72,7 +72,7 @@ describe('createRocketChatClient', () => {
     expect(() => createRocketChatClient({ baseUrl: 'https://chat.example.com', userId: 'uid1', token: '' })).toThrow(RocketChatError)
   })
 
-  it('lists rooms: unread first, hidden and unsupported rooms left out, headers sent', async () => {
+  it('lists every supported subscription, including closed rooms and discussions', async () => {
     const seen = []
     const { url } = await listen((req, res) => {
       seen.push(req.headers)
@@ -82,14 +82,16 @@ describe('createRocketChatClient', () => {
           { rid: 'dm1', t: 'd', name: 'hong', fname: '홍길동', open: true, unread: 2, userMentions: 1, alert: true, _updatedAt: '2026-11-02T00:00:00.000Z' },
           { rid: 'hidden', t: 'c', name: 'closed', open: false, unread: 9, _updatedAt: '2026-11-03T00:00:00.000Z' },
           { rid: 'live', t: 'l', name: 'omnichannel', open: true, unread: 1, _updatedAt: '2026-11-03T00:00:00.000Z' },
-          { rid: 'quiet', t: 'p', name: 'team', fname: '팀방', open: true, unread: 0, _updatedAt: '2026-11-05T00:00:00.000Z' }
+          { rid: 'quiet', t: 'p', name: 'team', fname: '팀방', open: true, unread: 0, _updatedAt: '2026-11-05T00:00:00.000Z' },
+          { rid: 'topic', t: 'p', prid: 'quiet', name: 'discussion', open: false, unread: 0, _updatedAt: '2026-11-04T00:00:00.000Z' }
         ],
         success: true
       })
     })
     const rooms = await createRocketChatClient({ baseUrl: url, ...credentials }).listRooms()
-    expect(rooms.map(room => room.id)).toEqual(['dm1', 'quiet', 'old'])
-    expect(rooms[0]).toMatchObject({ type: 'd', displayName: '홍길동', unread: 2, mentions: 1, alert: true })
+    expect(rooms.map(room => room.id)).toEqual(['hidden', 'dm1', 'quiet', 'topic', 'old'])
+    expect(rooms[1]).toMatchObject({ type: 'd', parentId: null, displayName: '홍길동', unread: 2, mentions: 1, alert: true })
+    expect(rooms[3]).toMatchObject({ type: 'p', parentId: 'quiet' })
     expect(seen[0]['x-user-id']).toBe('uid1')
     expect(seen[0]['x-auth-token']).toBe('tok-secret-1')
   })
@@ -109,7 +111,8 @@ describe('createRocketChatClient', () => {
     expect(oldestTs).toBe('2026-11-01T00:00:00.000Z')
     expect(messages[0].system).toBe('uj')
     expect(messages[1].attachments).toEqual([{ title: 'error.png', kind: 'image', link: '/file-upload/x/error.png' }])
-    expect(messages[2]).toEqual({ id: 'b', ts: '2026-11-01T00:02:00.000Z', user: 'hong', name: '', text: '두번째', system: null, threadId: 'a', attachments: [] })
+    expect(messages[2]).toEqual({ id: 'b', ts: '2026-11-01T00:02:00.000Z', user: 'hong', name: '', text: '두번째',
+      system: null, threadId: 'a', attachments: [], reactions: [] })
     expect(JSON.stringify(messages)).not.toContain('drop me')
   })
 
@@ -141,6 +144,38 @@ describe('createRocketChatClient', () => {
     expect(seen).toEqual(['/api/v1/channels.history', '/api/v1/groups.history', '/api/v1/im.history'])
     await expect(client.history({ id: 'r4', type: 'l' })).rejects.toMatchObject({ code: 'bad-room' })
     await expect(client.history({ id: '../x', type: 'c' })).rejects.toMatchObject({ code: 'bad-room' })
+  })
+
+  it('confirms a sent message by ID when the POST response is lost, without retrying the POST', async () => {
+    const seen = []
+    const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, fetchImpl: async (url, options) => {
+      seen.push({ url: new URL(url), options })
+      if (options.method === 'POST') throw new Error('response lost')
+      return Response.json({ success: true, message: {
+        _id: 'draft1', rid: 'room1', msg: '두 줄\n째 줄', ts: '2026-12-01T09:00:00.000Z', u: { _id: 'uid1', username: 'sender' }
+      } })
+    } })
+    expect(await client.sendMessage('room1', 'draft1', '두 줄\n째 줄')).toMatchObject({ id: 'draft1', text: '두 줄\n째 줄', user: 'sender' })
+    expect(seen.map(call => call.url.pathname)).toEqual(['/api/v1/chat.sendMessage', '/api/v1/chat.getMessage'])
+    expect(seen[1].url.searchParams.get('msgId')).toBe('draft1')
+    expect(seen[0].options.redirect).toBe('error')
+    expect(JSON.parse(seen[0].options.body)).toEqual({ message: { _id: 'draft1', rid: 'room1', msg: '두 줄\n째 줄' }, previewUrls: [] })
+  })
+
+  it('shows a rate or length rejection without resubmitting the message or exposing server error text', async () => {
+    const seen = []
+    const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, sleep: async () => {},
+      fetchImpl: async (_url, options) => {
+        seen.push(options.method)
+        return seen.length === 1 ? Response.json({}, { status: 429 })
+          : Response.json({ errorType: 'error-message-size-exceeded', error: 'private-error-body' }, { status: 400 })
+      }
+    })
+    await expect(client.sendMessage('room1', 'draft1', '보낼 글')).rejects.toMatchObject({ status: 429, code: 'send-rejected' })
+    const rejected = await client.sendMessage('room1', 'draft2', '다른 글').catch(error => error)
+    expect(rejected.message).toContain('허용하는 메시지 길이')
+    expect(rejected.message).not.toContain('private-error-body')
+    expect(seen).toEqual(['POST', 'POST'])
   })
 
   it('waits and retries on 429 (limit from X-RateLimit-Reset)', async () => {

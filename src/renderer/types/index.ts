@@ -1072,6 +1072,9 @@ export type RocketChatSettingsInput = Omit<RocketChatSettings, 'hasToken' | 'pre
 export interface RocketChatRoom {
   id: string
   type: 'c' | 'p' | 'd'
+  parentId: string | null
+  encrypted: boolean
+  archived: boolean
   name: string
   displayName: string
   unread: number
@@ -1089,6 +1092,7 @@ export interface RocketChatMessage {
   system: string | null
   threadId: string | null
   attachments: { title: string; kind: 'file' | 'image' }[]
+  reactions: { emoji: string; count: number; mine: boolean }[]
 }
 
 export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
@@ -1096,6 +1100,7 @@ export interface RocketChatUnread {
   rooms: RocketChatRoom[]
   unread: number
   enabled: boolean
+  roomsLoaded: boolean
   needsToken?: boolean
 }
 
@@ -1722,8 +1727,11 @@ declare global {
       rocketChatSettingsSave: (settings: RocketChatSettingsInput) => Promise<RocketChatResult<{ username: string }>>
       rocketChatSettingsClear: () => Promise<RocketChatResult>
       rocketChatRooms: () => Promise<RocketChatResult<{ rooms: RocketChatRoom[] }>>
-      rocketChatHistory: (input: { roomId: string; before?: string }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; oldestTs: string | null }>>
-      rocketChatCompose: (input: { roomId: string; messageIds: string[] }) => Promise<RocketChatResult<{ text: string; included: string[]; dropped: number }>>
+      rocketChatHistory: (input: { roomId: string; viewId: string; start?: boolean }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; done: boolean }>>
+      rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
+      rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
+      rocketChatReact: (input: { roomId: string; viewId: string; messageId: string; emoji: string; shouldReact: boolean }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
+      rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<{ text: string; included: string[]; dropped: number }>>
       onRocketChatUnread: (callback: (state: RocketChatUnread) => void) => () => void
       /** The active agents grouped by project as the capture's 바로작업 picker does, with its favorites and last place */
       agentSendTargets?: () => Promise<AgentSendTargets | { success: false; error: string }>
