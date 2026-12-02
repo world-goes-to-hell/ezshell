@@ -1090,6 +1090,7 @@ export interface RocketChatRoom {
   mentions: number
   alert: boolean
   updatedAt: string
+  presence?: 'offline' | 'online' | 'away' | 'busy'
 }
 
 export interface RocketChatMessage {
@@ -1103,6 +1104,10 @@ export interface RocketChatMessage {
   attachments: { title: string; kind: 'file' | 'image' }[]
   reactions: { emoji: string; count: number; mine: boolean }[]
 }
+
+export type RocketChatRoomSync = { viewId: string } & (
+  { added: RocketChatMessage[]; updated: RocketChatMessage[]; removed: string[] } | { error: string } | { typing: string[] }
+)
 
 export type RocketChatResult<T = Record<never, never>> = ({ success: true } & T) | { success: false; error: string }
 export interface RocketChatAgentDraft {
@@ -1768,6 +1773,7 @@ declare global {
       rocketChatRooms: () => Promise<RocketChatResult<{ rooms: RocketChatRoom[] }>>
       rocketChatHistory: (input: { roomId: string; viewId: string; start?: boolean }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; done: boolean }>>
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
+      onRocketChatRoomSync: (callback: (change: RocketChatRoomSync) => void) => () => void
       rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
       rocketChatReact: (input: { roomId: string; viewId: string; messageId: string; emoji: string; shouldReact: boolean }) => Promise<RocketChatResult<{ message: RocketChatMessage }>>
       rocketChatCompose: (input: { roomId: string; viewId: string; messageIds: string[] }) => Promise<RocketChatResult<RocketChatAgentDraft>>

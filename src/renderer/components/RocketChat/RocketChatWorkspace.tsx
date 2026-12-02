@@ -200,6 +200,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                     <span className="rocketchat-room-name" title={name}>{name}</span>
                     {room.mentions > 0 && <span className="rocketchat-mentions" aria-label={'멘션 ' + room.mentions}>@{room.mentions}</span>}
                     {room.unread > 0 && <span className="rocketchat-count" aria-label={'안 읽음 ' + room.unread}>{room.unread}</span>}
+                    {room.alert && !room.unread && !room.mentions && <span className="rocketchat-room-alert" aria-label="새 알림" role="img" />}
                   </button>
                   <button type="button" className="rocketchat-list-action" aria-pressed={favorite} aria-label={name + ' 즐겨찾기'}
                     title={favorite ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={() => toggleFavorite(room.id)}>

@@ -51,6 +51,27 @@ function historyServer(seen = []) {
 
 const credentials = { userId: 'uid1', token: 'tok-secret-1' }
 
+it('reads room changes since the supplied cursor and uses the server date for the next read', async () => {
+  const requests = []
+  const ts = '2026-12-01T03:00:00.000Z'
+  const row = { _id: 'raced', rid: 'room1', ts, msg: '수정된 글' }
+  const client = createRocketChatClient({
+    baseUrl: 'https://example.com', ...credentials, now: () => 0,
+    fetchImpl: async url => {
+      requests.push(new URL(url))
+      return Response.json({ result: {
+        updated: [row, { ...row, _id: 'foreign', rid: 'room2' }],
+        deleted: [{ _id: 'removed' }, { _id: 'foreign', rid: 'room2' }]
+      } }, { headers: { date: new Date(ts).toUTCString() } })
+    }
+  })
+  expect(await client.syncMessages('room1', '2026-12-01T02:59:00.000Z')).toMatchObject({
+    updated: [{ id: 'raced', text: '수정된 글' }], deleted: ['removed'], syncSince: '2026-12-01T02:59:58.000Z'
+  })
+  expect(requests[0].pathname).toBe('/api/v1/chat.syncMessages')
+  expect(Object.fromEntries(requests[0].searchParams)).toEqual({ roomId: 'room1', lastUpdate: '2026-12-01T02:59:00.000Z' })
+})
+
 it('authenticates workspace file downloads and bounds streamed data without following redirects', async () => {
   const paths = []
   const bytes = Buffer.from([0xff, 0x00, 0x8d])

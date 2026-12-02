@@ -168,6 +168,9 @@
 .rocketchat-picker-header .modal-title > svg { flex: none; color: var(--accent); }
 .rocketchat-picker-header .modal-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rocketchat-picker-header .modal-close-btn { position: static; flex: none; }
+.rocketchat-room-presence { flex: none; color: var(--text-secondary); font-size: 12px; }
+.rocketchat-room-presence[data-presence="online"] { color: var(--success); }
+.rocketchat-room-alert { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 
 .rocketchat-history-bar {
   flex-wrap: wrap;
@@ -194,6 +197,7 @@
 }
 
 .rocketchat-history-state { margin-inline-start: auto; }
+.rocketchat-history-state .rocketchat-new-messages { color: var(--accent); }
 .rocketchat-history-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rocketchat-history-error { padding: 6px 16px; }
 

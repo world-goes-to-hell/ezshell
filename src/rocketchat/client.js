@@ -1,11 +1,12 @@
 // Rocket.Chat REST client for the main process (2026-12-01 user request: send Rocket.Chat messages to an agent).
-// The personal access token is only held here and in settings.js. The renderer never sees it.
+// The main process keeps the access token for settings, REST, and the room stream.
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
 const { uploadUrl, readUpload, MAX_FILE_BYTES } = require('./attachments.js')
 
 const MAX_PAGE = 100
+const SYNC_OVERLAP_MS = 2000
 const MAX_RETRY_429 = 3
 const MAX_WAIT_MS = 30_000
 const MAX_TEXT = 65_536
@@ -42,13 +43,41 @@ function isRocketChatReaction(value) {
 }
 
 function rocketChatTime(value) {
-  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return null
-  const time = Date.parse(value)
-  return Number.isFinite(time) ? new Date(time).toISOString() : null
+  let time
+  if (typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/.test(value)) time = Date.parse(value)
+  else if (Number.isSafeInteger(value?.$date)) time = value.$date
+  const date = new Date(time)
+  const year = date.getUTCFullYear()
+  return year >= 0 && year <= 9999 ? date.toISOString() : null
 }
+
+const roomSyncCursor = time => new Date(time - SYNC_OVERLAP_MS).toISOString()
 
 const label = value => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 200) : ''
 const countOf = value => Math.max(0, Math.min(1_000_000, Math.trunc(Number(value)) || 0))
+
+function normalizeRoom(item, previous) {
+  const type = item?.t ?? previous?.type
+  if (!Object.hasOwn(HISTORY_ENDPOINTS, type) || !isRocketChatId(item?.rid)) return null
+  const name = typeof item.name === 'string' ? label(item.name) : previous?.name ?? ''
+  return {
+    id: item.rid, type, name,
+    subscriptionId: isRocketChatId(item._id) ? item._id : previous?.subscriptionId,
+    parentId: item.prid === undefined ? previous?.parentId ?? null : isRocketChatId(item.prid) ? item.prid : null,
+    encrypted: typeof item.encrypted === 'boolean' ? item.encrypted : previous?.encrypted ?? false,
+    archived: typeof item.archived === 'boolean' ? item.archived : previous?.archived ?? false,
+    displayName: typeof item.fname === 'string' ? label(item.fname) || name : previous?.displayName || name,
+    unread: item.unread === undefined ? previous?.unread ?? 0 : countOf(item.unread),
+    mentions: item.userMentions === undefined && item.groupMentions === undefined ? previous?.mentions ?? 0
+      : countOf(item.userMentions) + countOf(item.groupMentions),
+    alert: typeof item.alert === 'boolean' ? item.alert : previous?.alert ?? false,
+    updatedAt: rocketChatTime(item._updatedAt) ?? previous?.updatedAt ?? ''
+  }
+}
+
+const hot = room => (room.unread > 0 || room.mentions > 0 || room.alert ? 1 : 0)
+const sortRooms = rooms => rooms.sort((a, b) => hot(b) - hot(a) || b.updatedAt.localeCompare(a.updatedAt) ||
+  a.displayName.localeCompare(b.displayName))
 
 function validateMessageText(text) {
   if (typeof text !== 'string' || !text.trim()) return '보낼 메시지를 입력해 주세요.'
@@ -77,17 +106,19 @@ function rateLimitWait(response, nowMs) {
 
 // Attachment links stay in main. The renderer sees only a display name and kind.
 function normalizeMessage(raw, username) {
+  const updatedAt = rocketChatTime(raw._updatedAt)
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => ({
       title: label(item.title || item.description || item.text),
       kind: item.image_url || item.image_type ? 'image' : 'file',
-      link: String(item.title_link || item.image_url || item.video_url || item.audio_url || ''),
+      link: [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? '',
       ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
     }))
     : []
   return {
     id: String(raw._id),
     ts: rocketChatTime(raw.ts),
+    ...(updatedAt && { updatedAt }),
     user: label(raw.u?.username),
     name: label(raw.u?.name),
     text: typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : '',
@@ -115,7 +146,7 @@ function createRocketChatClient({
     throw new RocketChatError('유저 ID와 토큰이 필요합니다.', { code: 'no-credentials' })
   }
 
-  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection } = {}) {
+  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false } = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) query.set(key, String(value))
@@ -124,6 +155,7 @@ function createRocketChatClient({
     const writing = post !== undefined
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted()
+      const startedAt = trackTime ? now() : 0
       let response
       try {
         const timeout = AbortSignal.timeout(timeoutMs)
@@ -152,7 +184,11 @@ function createRocketChatClient({
       if (!body || typeof body !== 'object' || Array.isArray(body) || body.success === false) {
         throw new RocketChatError('로켓챗 응답을 확인하지 못했습니다.', { code: 'bad-response' })
       }
-      return body
+      if (!trackTime) return body
+      // Use the server clock and overlap requests so changes during a read can be picked up on the next one.
+      const responseTime = Date.parse(response.headers.get('date') ?? '')
+      const clock = Number.isFinite(responseTime) ? responseTime - Math.max(0, now() - startedAt) : startedAt
+      return { body, syncSince: roomSyncCursor(clock) }
     }
   }
   const get = (endpoint, params) => request(endpoint, { params })
@@ -212,23 +248,7 @@ function createRocketChatClient({
     // The rooms I am in, unread first. unread/alert come from my subscription, so reading history does not change them.
     async listRooms() {
       const body = await get('subscriptions.get')
-      const rooms = (Array.isArray(body.update) ? body.update : [])
-        .filter(item => item && Object.hasOwn(HISTORY_ENDPOINTS, item.t) && isRocketChatId(item.rid))
-        .map(item => ({
-          id: item.rid,
-          type: item.t,
-          parentId: isRocketChatId(item.prid) ? item.prid : null,
-          encrypted: item.encrypted === true,
-          archived: item.archived === true,
-          name: label(item.name),
-          displayName: label(item.fname || item.name),
-          unread: countOf(item.unread),
-          mentions: countOf(item.userMentions) + countOf(item.groupMentions),
-          alert: item.alert === true,
-          updatedAt: rocketChatTime(item._updatedAt) ?? ''
-        }))
-      const hot = room => (room.unread > 0 || room.mentions > 0 || room.alert ? 1 : 0)
-      return rooms.sort((a, b) => hot(b) - hot(a) || b.updatedAt.localeCompare(a.updatedAt) || a.displayName.localeCompare(b.displayName))
+      return sortRooms((Array.isArray(body.update) ? body.update : []).map(item => normalizeRoom(item)).filter(Boolean))
     },
 
     async threadRoot(roomId, id) {
@@ -276,20 +296,31 @@ function createRocketChatClient({
       return normalizeMessage(await getMessage(roomId, id), username)
     },
 
+    async syncMessages(roomId, lastUpdate) {
+      if (!isRocketChatId(roomId) || !rocketChatTime(lastUpdate)) throw new RocketChatError('열린 대화를 다시 확인해 주세요.')
+      const { body, syncSince } = await request('chat.syncMessages', { params: { roomId, lastUpdate }, trackTime: true })
+      const { updated, deleted } = body.result ?? {}
+      if (!Array.isArray(updated) || !Array.isArray(deleted)) {
+        throw new RocketChatError('대화 변경 내용을 확인하지 못했습니다.', { code: 'bad-response' })
+      }
+      return {
+        syncSince,
+        updated: updated.filter(item => item?.rid === roomId && isRocketChatId(item._id) && rocketChatTime(item.ts))
+          .map(item => normalizeMessage(item, username)),
+        deleted: deleted.filter(item => isRocketChatId(item?._id) && (item.rid === undefined || item.rid === roomId)).map(item => item._id)
+      }
+    },
+
     // Read a page oldest first. An inclusive boundary and offset keep messages with the same timestamp together.
     // The server may cap count lower than asked, so "more" is only known by getting an empty page.
     async history(room, { count = 50, latest, oldest, inclusive = false, offset = 0 } = {}) {
       const endpoint = Object.hasOwn(HISTORY_ENDPOINTS, room?.type) ? HISTORY_ENDPOINTS[room.type] : null
       if (!endpoint || !isRocketChatId(room.id)) throw new RocketChatError('지원하지 않는 방입니다.', { code: 'bad-room' })
       const limit = Math.min(Math.max(Math.trunc(count) || 50, 1), MAX_PAGE)
-      const body = await get(endpoint, {
-        roomId: room.id,
-        count: limit,
-        latest,
-        oldest,
-        inclusive: inclusive ? 'true' : undefined,
-        offset: offset || undefined,
-        showThreadMessages: 'true'
+      const { body, syncSince } = await request(endpoint, {
+        trackTime: true,
+        params: { roomId: room.id, count: limit, latest, oldest, inclusive: inclusive ? 'true' : undefined,
+          offset: offset || undefined, showThreadMessages: 'true' }
       })
       if (!Array.isArray(body.messages)) throw new RocketChatError('대화 기록 응답을 확인하지 못했습니다.', { code: 'bad-response' })
       const page = body.messages.slice(0, limit)
@@ -301,9 +332,10 @@ function createRocketChatClient({
         .filter(item => isRocketChatId(item?._id) && rocketChatTime(item.ts) && (item.rid === undefined || item.rid === room.id))
         .map(item => normalizeMessage(item, username))
         .sort((a, b) => a.ts.localeCompare(b.ts))
-      return { messages, oldestTs, boundaryCount }
+      return { messages, oldestTs, boundaryCount, syncSince }
     }
   }
 }
 
-module.exports = { createRocketChatClient, normalizeBaseUrl, isRocketChatId, isRocketChatReaction, rocketChatTime, validateMessageText, RocketChatError }
+module.exports = { createRocketChatClient, normalizeBaseUrl, normalizeMessage, normalizeRoom, sortRooms, isRocketChatId, isRocketChatReaction,
+  rocketChatTime, roomSyncCursor, validateMessageText, RocketChatError }

@@ -21,7 +21,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-function fixture(fetch) {
+function fixture(fetch, openRoomStream = null, openAccountStream = null) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-rocketchat-'))
   const handlers = new Map()
   const notify = vi.fn()
@@ -46,7 +46,7 @@ function fixture(fetch) {
     isLocked: () => locked,
     sealer: { isAvailable: () => true, seal: text => Buffer.from(text).toString('base64'),
       unseal: text => Buffer.from(text, 'base64').toString() },
-    fetchImpl, notify, sendToAgent, canSendToAgent: id => id === 'codex-1'
+    fetchImpl, notify, sendToAgent, canSendToAgent: id => id === 'codex-1', openRoomStream, openAccountStream
   })
   fixtures.push({ directory, service })
   return {
@@ -95,6 +95,164 @@ describe('Rocket.Chat IPC', () => {
     await f.ask('rooms')
     expect(key()).toMatch(/^[0-9a-f]{64}$/)
     expect(key()).not.toBe(first)
+  })
+
+  it('keeps room counts current through the account stream and stops periodic list requests while subscribed', async () => {
+    vi.useFakeTimers()
+    const connect = vi.fn()
+    const subscriptions = vi.fn(() => [{ _id: 'sub1', rid: 'room1', t: 'd', name: 'hana', unread: 3 }])
+    const f = fixture(async raw => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      return Response.json({ update: subscriptions() })
+    }, null, connect)
+    await f.ask('settings-save', settingsInput)
+    const first = connect.mock.lastCall[0]
+    first.onReady()
+    await vi.advanceTimersByTimeAsync(1)
+    const latest = () => f.notify.mock.lastCall[1]
+    expect(latest()).toMatchObject({ unread: 3, rooms: [{ id: 'room1' }] })
+    expect(latest().rooms[0]).not.toHaveProperty('subscriptionId')
+    first.onEvent('subscriptions-changed', ['updated', { _id: 'sub1', unread: 8, userMentions: 1 }])
+    first.onEvent('user-status', [['peer', 'hana', 1]])
+    expect(latest()).toMatchObject({ unread: 8, rooms: [{ id: 'room1', mentions: 1, presence: 'online' }] })
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(subscriptions).toHaveBeenCalledOnce()
+    expect(await f.ask('rooms')).toMatchObject({ rooms: [{ id: 'room1', unread: 8 }] })
+    expect(subscriptions).toHaveBeenCalledOnce()
+    first.onClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    connect.mock.lastCall[0].onReady()
+    subscriptions.mockReturnValueOnce([{ _id: 'sub1', rid: 'room1', t: 'd', name: 'hana', unread: 9 }])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(subscriptions).toHaveBeenCalledTimes(2)
+    expect(latest().unread).toBe(9)
+    connect.mock.lastCall[0].onEvent('subscriptions-changed', ['removed', { _id: 'sub1' }])
+    expect(latest()).toMatchObject({ rooms: [], unread: 0 })
+    f.lock()
+    expect(first.signal.aborted).toBe(true)
+  })
+
+  it('syncs the open view while older pages load and reconciles edits and deletes without duplicate pushes', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(sampleTime))
+    const row = (id, ts, msg) => ({ _id: id, rid: 'room1', ts, msg })
+    const old = row('old', '2026-12-01T08:00:00.000Z', '이전 내용')
+    const late = row('late', '2026-12-01T09:00:02.000Z', '새 메시지')
+    const known = row('known', sampleTime, '현재 글')
+    const move = row('move', sampleTime, '삭제될 글')
+    const oldRemoved = row('older', old.ts, '이전 삭제')
+    let syncCalls = 0
+    const f = fixture(async raw => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (url.pathname.endsWith('/chat.syncMessages')) {
+        syncCalls++
+        return Response.json({ result: {
+          updated: [late, { ...known, msg: '바뀐 글' }, { ...old, msg: '바뀐 이전 글' }],
+          deleted: [{ _id: move._id }, { _id: oldRemoved._id }]
+        } })
+      }
+      return Response.json({ messages: url.searchParams.has('latest') ? [old, oldRemoved] : [known, move] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(syncCalls).toBe(0)
+    await f.ask('history', { ...roomView, start: true })
+    await vi.advanceTimersByTimeAsync(7000)
+    const changes = () => f.notify.mock.calls.filter(([channel]) => channel === 'rocketchat-room-sync').map(([, data]) => data)
+    expect(changes()).toMatchObject([{
+      viewId, added: [{ id: late._id }], updated: [{ id: known._id, text: '바뀐 글' }], removed: [move._id]
+    }])
+    expect(await f.ask('history', roomView)).toMatchObject({ messages: [{ id: old._id, text: '바뀐 이전 글' }] })
+    expect(await f.ask('compose', { ...roomView, messageIds: [late._id] })).toMatchObject({ success: true, included: [late._id] })
+    expect(await f.ask('compose', { ...roomView, messageIds: [move._id] })).toMatchObject({ success: false })
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(changes()).toHaveLength(1)
+    await f.ask('history-close', viewId)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(syncCalls).toBe(2)
+  })
+
+  it('retries a temporary sync error with the same cursor and aborts the in-flight read when locked', async () => {
+    vi.useFakeTimers()
+    const cursors = []
+    let syncSignal
+    let finishSync
+    const f = fixture(async (raw, options) => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (!url.pathname.endsWith('/chat.syncMessages')) return Response.json({ messages: [] })
+      cursors.push(url.searchParams.get('lastUpdate'))
+      if (cursors.length === 1) return new Response(null, { status: 503 })
+      syncSignal = options.signal
+      return await new Promise(resolve => { finishSync = resolve })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const changes = () => f.notify.mock.calls.filter(([channel]) => channel === 'rocketchat-room-sync')
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(changes()).toMatchObject([['rocketchat-room-sync', { viewId, error: expect.any(String) }]])
+    await vi.advanceTimersByTimeAsync(14_000)
+    expect(cursors).toEqual([cursors[0], cursors[0]])
+    f.lock()
+    expect(syncSignal.aborted).toBe(true)
+    finishSync(Response.json({ result: { updated: [{ _id: 'stale', rid: 'room1', ts: sampleTime }], deleted: [] } }))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(changes()).toHaveLength(1)
+    expect(cursors).toHaveLength(2)
+  })
+
+  it('suspends periodic reads while subscribed and catches up after reconnect without overwriting newer events', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(sampleTime))
+    const connect = vi.fn()
+    const updates = vi.fn()
+    const f = fixture(async raw => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (!url.pathname.endsWith('/chat.syncMessages')) return Response.json({ messages: [] })
+      return Response.json({ result: { updated: updates(url.searchParams.get('lastUpdate')) ?? [], deleted: [] } })
+    }, connect)
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const first = connect.mock.lastCall[0]
+    first.onReady()
+    await vi.advanceTimersByTimeAsync(1)
+    const row = (_id, msg, offset = 0) => ({ _id, rid: 'room1', ts: sampleTime, msg,
+      _updatedAt: new Date(Date.now() + offset).toISOString() })
+    first.onChange({ raw: row('live', '실시간으로 받은 글') })
+    first.onActivity('hana', true)
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: ['hana'] })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: [] })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(updates).toHaveBeenCalledOnce()
+    first.onClose()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(connect).toHaveBeenCalledTimes(2)
+    const second = connect.mock.lastCall[0]
+    second.onReady()
+    second.onChange({ raw: row('live', '재접속한 뒤 수정된 글') })
+    updates.mockReturnValueOnce([row('live', '뒤늦게 받은 옛 내용', -1000), row('gap', '끊긴 사이 들어온 글')])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(updates).toHaveBeenCalledTimes(2)
+    const draft = await f.ask('compose', { ...roomView, messageIds: ['live', 'gap'] })
+    expect(draft.text).toContain('재접속한 뒤 수정된 글')
+    expect(draft.text).toContain('끊긴 사이 들어온 글')
+    expect(draft.text).not.toContain('뒤늦게 받은 옛 내용')
+    await f.ask('history-close', viewId)
+    expect(second.signal.aborted).toBe(true)
+    second.onClose()
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(updates).toHaveBeenCalledTimes(2)
   })
 
   it('composes only messages main has read in that room and strips attachment links', async () => {

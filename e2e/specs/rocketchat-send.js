@@ -40,6 +40,8 @@ async function readInbox(id) {
   const picker = '.rocketchat-picker'
   const draft = '.copied-text-agent-dialog'
   const fileBoxes = '[...document.querySelectorAll(".rocketchat-agent-file input")]'
+  const transcript = q('.rocketchat-messages')
+  const countIs = count => q('.rocketchat-history-count') + '?.textContent === ' + JSON.stringify(count + '개')
   const messageRow = index => '[...document.querySelectorAll(".rocketchat-message")].at(' + index + ')'
   const selectMessage = async (index, { keyboard = false, remove = false } = {}) => {
     const row = messageRow(index)
@@ -147,20 +149,15 @@ async function readInbox(id) {
       'document.querySelectorAll(".rocketchat-message").length === 49 && ' +
       q(picker) + '.textContent.includes("[첨부: 상태표]") && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
-    const older = button(picker, '이전 글')
-    check('earlier pages load automatically while the latest page and unread count stay in place', await until(
-      q('.rocketchat-history-count') + '?.textContent === "59개" && !' + q(picker + ' [role=status]') + ' && ' +
-      q(badge) + '?.textContent === "2"') && server.calls.history === 3)
+    const older = button(picker, '이전 글 불러오기')
+    await sleep(450)
+    check('opening a room fetches one history page and keeps the unread count', await js(
+      countIs(49) + ' && ' + q(badge) + '?.textContent === "2"') && server.calls.history === 1)
     check('reading mode groups dates and consecutive messages without selection controls', await js(
       'document.querySelectorAll(".rocketchat-day").length === 2 && ' +
       'document.querySelectorAll(".rocketchat-author").length < 49 && !' +
       q('.rocketchat-message input') + ' && !' + q('.rocketchat-send') + ' && !' + button('.rocketchat-picker-header', '메시지 선택')))
     await driver.shot('rocketchat-reading')
-    await js(older + '.click()')
-    check('a past page is available without asking the server again', await until(
-      'document.querySelectorAll(".rocketchat-message").length === 10 && ' +
-      q(picker) + '.textContent.includes("테스트 메시지 0")') && server.calls.history === 3)
-    await js(button(picker, '최신 글') + '.click()')
     const boxes = 'Array.from(document.querySelectorAll(".rocketchat-message input"))'
     await selectMessage(-3)
     check('selecting from the context menu checks the message and enables multi-selection', await until(
@@ -172,9 +169,17 @@ async function readInbox(id) {
     await js(boxes + '.at(-4).click()')
     check('clicking a checkbox adds one more message', await until(q('.rocketchat-selection-count') + '?.textContent === "4개 선택"'))
     await selectMessage(-4, { remove: true })
-    await js(older + '.click()')
+    const rowTop = q('[data-message-id="message10"]') + '.getBoundingClientRect().top - ' + transcript + '.getBoundingClientRect().top'
+    const previousTop = await js('(() => { ' + transcript + '.scrollTop = 0; return ' + rowTop + ' })()')
+    check('scrolling to the top prepends one earlier page and anchors the previous first message', await until(
+      countIs(59) + ' && ' + q(picker) + '.textContent.includes("테스트 메시지 0") && Math.abs((' + rowTop + ') - ' + previousTop + ') < 2') &&
+      server.calls.history === 2)
+    await driver.shot('rocketchat-history-scroll')
+    await js(transcript + '.scrollTop = 0')
+    check('reaching the end stops earlier-history requests', await until(
+      older + '?.disabled && !' + q('.rocketchat-history-loading') + ' && ' + countIs(59)) && server.calls.history === 3)
     await js(button(picker, '최신 글') + '.click()')
-    check('the context menu can deselect one message and the remaining choices persist across pages', await until(
+    check('the context menu can deselect one message and the remaining choices survive a prepend', await until(
       q('.rocketchat-selection-count') + '?.textContent === "3개 선택" && ' +
       'document.querySelectorAll(".rocketchat-message[data-selected]").length === 3'))
     await js(button(picker, '선택 해제') + '.click()')
@@ -206,11 +211,11 @@ async function readInbox(id) {
     await press(tab)
     await until('!!' + q(room))
     await press(room)
-    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    await until(countIs(49))
     await selectMessage(-1)
     await press('.rocketchat-select-person')
-    check('all messages by the selected sender can be chosen', await until(
-      q('.rocketchat-selection-count') + '?.textContent === "29개 선택"'))
+    check('all loaded messages by the selected sender can be chosen', await until(
+      q('.rocketchat-selection-count') + '?.textContent === "24개 선택"'))
     await driver.shot('rocketchat-picker')
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     await until('!!' + q(draft + ' textarea'))
@@ -250,11 +255,16 @@ async function readInbox(id) {
       fs.readFileSync(fileReceived.path).equals(server.attachment))
 
     await press('.rocketchat-rooms [aria-label="토론"] .rocketchat-room')
-    check('all 525 discussion messages load even when the timestamps are identical', await until(
-      q('.rocketchat-history-count') + '?.textContent === "525개" && !' + q(picker + ' [role=status]')))
-    await js(button(picker, '가장 오래된 글') + '.click()')
-    await until(q(picker) + '?.textContent.includes("토론 메시지 0")')
-    await selectMessage(-1)
+    await until(countIs(50))
+    const firstDiscussionRead = server.calls.history
+    for (let batchEnd = 100; batchEnd <= 550; batchEnd += 50) {
+      await js(transcript + '.scrollTop = 0')
+      if (!await until(countIs(Math.min(batchEnd, 525)))) throw new Error('the next history batch did not arrive')
+    }
+    check('525 discussion messages can be loaded in batches even with identical timestamps',
+      server.calls.history === firstDiscussionRead + 10 && await js(q(picker) + '?.textContent.includes("토론 메시지 0")'))
+    const oldestIndex = await js('[...document.querySelectorAll(".rocketchat-message")].findIndex(row => row.dataset.messageId === "discussionMsg0")')
+    await selectMessage(oldestIndex)
     await js(button(picker, '에이전트에게 보내기') + '.click()')
     check('an oldest message beyond the 500-message boundary can be used for a draft', await until(
       q(draft + ' textarea') + '?.value.includes("토론 메시지 0")'))
@@ -296,7 +306,7 @@ async function readInbox(id) {
     await js(button(draft, '취소') + '.click()')
 
     await press(room)
-    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    await until(countIs(49))
     const themeTrigger = q(picker + ' [aria-label^="채팅 테마"]')
     const themeChoice = label => '[...document.querySelectorAll(".rocketchat-picker [role=menuitemradio]")].find(el => el.textContent.trim() === ' +
       JSON.stringify(label) + ')'
@@ -316,7 +326,7 @@ async function readInbox(id) {
     await press(room)
     check('the selected dark chat theme is restored on reopening', await until(
       q(picker) + '?.dataset.chatTheme === "chat-midnight" && getComputedStyle(' + q(picker) +
-      ').colorScheme === "dark" && ' + q('.rocketchat-history-count') + '?.textContent === "59개"'))
+      ').colorScheme === "dark" && ' + countIs(49)))
     const lastRow = '[...document.querySelectorAll(".rocketchat-message")].at(-1)'
     const lastMessagePoint = async () => {
       await js(lastRow + '.scrollIntoView({ block: "center" })')
@@ -370,7 +380,7 @@ async function readInbox(id) {
     await until('!!' + q('.rocketchat-reaction[aria-label^="축하해요,"]'))
     await press(picker + ' [aria-label="대화 닫기"]')
     await press(room)
-    await until(q('.rocketchat-history-count') + '?.textContent === "59개"')
+    await until(countIs(49))
     await driver.openSubmenu(...await lastMessagePoint(), '리액션 더 보기')
     check('after reopening, a more frequent reaction still ranks above a more recent one', await js(
       firstQuick + '?.dataset.emoji === ":rocket:"'))
@@ -387,7 +397,75 @@ async function readInbox(id) {
       lastRow + '?.querySelector(".rocketchat-thread")?.textContent === "스레드 답글" && ' +
       lastRow + '.textContent.includes(' + JSON.stringify(replyText) + ') && !' + reply) &&
       [...server.posted.values()].some(message => message.msg === replyText && message.rid === 'room1' && message.tmid === 'message56'))
+    const atBottom = '(' + transcript + '.scrollHeight - ' + transcript + '.scrollTop - ' + transcript + '.clientHeight < 3)'
+    const liveRow = id => q('.rocketchat-message[data-message-id="' + id + '"]')
+    await until(atBottom)
+    const regularSyncCalls = server.calls.sync
+    const connectedStreams = server.calls.socketReady
+    server.setPresence('hana', 1)
+    server.setTyping('hana', true)
+    check('presence and typing are delivered through WebSocket', await until(
+      q('.rocketchat-room-presence') + '?.textContent === "온라인" && ' +
+      q('.rocketchat-composer-status') + '?.textContent.includes("hana님이 입력 중")', 2500))
+    server.setTyping('hana', false)
+    check('typing clears when the typing activity stops', await until(
+      '!' + q('.rocketchat-composer-status') + '?.textContent.includes("입력 중")', 2500))
+    server.addIncoming('live1', '다른 사람이 지금 보낸 글입니다.')
+    check('an open room receives new messages without reopening and follows the bottom', await until(
+      lastRow + '?.dataset.messageId === "live1" && ' + atBottom, 2500))
+    await js(transcript + '.scrollTop = 150')
+    await setArea(chatInput, '답장을 작성하는 중입니다.')
+    server.editIncoming('live1', '다른 사람이 수정한 글입니다.')
+    server.deleteIncoming('message58')
+    server.addIncoming('live2', '이전 글을 읽는 중 도착한 메시지')
+    check('edits and deletes sync while new messages keep the transcript and draft in place', await until(
+      liveRow('live1') + '?.textContent.includes("다른 사람이 수정한 글입니다.") && !' + liveRow('message58') + ' && ' +
+      transcript + '.scrollTop === 150 && ' + q(chatInput) + '.value === "답장을 작성하는 중입니다." && ' +
+      q('.rocketchat-new-messages') + '?.textContent === "새 메시지 1개"', 2500))
+    await driver.shot('rocketchat-room-sync')
+    await press('.rocketchat-new-messages')
+    check('the new-message button goes to the latest message', await until(
+      lastRow + '?.dataset.messageId === "live2" && ' + atBottom + ' && !' + q('.rocketchat-new-messages')))
+    await sleep(7500)
+    check('a healthy WebSocket delivers updates without repeating REST sync', connectedStreams > 0 &&
+      server.calls.socketReady === connectedStreams && server.calls.sync === regularSyncCalls)
+    server.disconnectStreams()
+    server.limitNextSync()
+    for (let i = 1; i <= 12; i++) server.addIncoming('burst' + i, '연속 수신 ' + i)
+    check('reconnecting catches up all 12 messages sent during the outage, even after a REST 429', await until(
+      '[...document.querySelectorAll(".rocketchat-message[data-message-id^=burst]")].map(row => row.dataset.messageId).join() === ' +
+      JSON.stringify(Array.from({ length: 12 }, (_, i) => 'burst' + (i + 1)).join()), 12_000) &&
+      server.calls.syncLimited === 1 && server.calls.socketReady === connectedStreams + 1)
+
+    const previousPosts = server.posted.size
+    server.startSendLimit()
+    for (let i = 1; i <= 10; i++) {
+      await setArea(chatInput, '연속 전송 ' + i)
+      await press(chatSend)
+      if (!await until(q(chatInput) + '?.value === ""')) throw new Error('valid send ' + i + ' did not reach Rocket.Chat')
+    }
+    await setArea(chatInput, '연속 전송 11')
+    await press(chatSend)
+    check('a 10-per-minute send limit blocks the 11th submission and keeps the draft', await until(
+      q('.rocketchat-composer [role=alert]') + '?.textContent.includes("메시지 전송이 제한되었습니다") && ' +
+      q(chatInput) + '.value === "연속 전송 11"') && server.posted.size === previousPosts + 10 && server.calls.sendLimited === 1)
+    await driver.shot('rocketchat-send-rate-limit')
     await press(picker + ' [aria-label="대화 닫기"]')
+    for (let i = 0; i < 20 && server.activeStreams(); i++) await sleep(50)
+    check('closing the chat also closes its WebSocket', server.activeStreams() === 0)
+    const listRequests = server.calls.rooms
+    const accountConnections = server.calls.accountReady
+    server.updateSubscription('room1', { unread: 7, userMentions: 2 })
+    server.renameRoom('channel2', '새 자료')
+    server.notifyRoom('channel2')
+    check('the account stream updates unread, mentions, renamed rooms and notifications without REST', await until(
+      q(badge) + '?.textContent === "7" && !!' + q('.rocketchat-mentions[aria-label="멘션 2"]') + ' && ' +
+      q('.rocketchat-room-alert') + '?.parentElement.textContent.includes("새 자료")', 2500) && server.calls.rooms === listRequests)
+    server.disconnectAccount()
+    server.updateSubscription('room1', { unread: 8, userMentions: 2 })
+    check('reconnecting the account stream refreshes the room list once to fill in missed changes',
+      await until(q(badge) + '?.textContent === "8"', 8500) &&
+      server.calls.rooms === listRequests + 1 && server.calls.accountReady === accountConnections + 1)
 
     await openSettings()
     await press(settings + ' input[role=switch]')

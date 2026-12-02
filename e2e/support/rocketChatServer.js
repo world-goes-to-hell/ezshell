@@ -1,14 +1,41 @@
 const http = require('node:http')
+const { WebSocket, WebSocketServer } = require('ws')
 
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
-  const calls = { me: 0, rooms: 0, history: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [] }
+  const calls = { me: 0, rooms: 0, history: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
+    sync: 0, syncLimited: 0, sendLimited: 0, socketReady: 0, accountReady: 0 }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
   const files = new Map([
     ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
     ['/file-upload/secondfile/notes.txt', Buffer.from('second attachment')]
   ])
   const posted = new Map()
+  const deleted = []
+  let sendWindow = null
+  let limitNextSync = false
+  let syncResetAt = 0
+  const subscriptions = new Map()
+  const roomStreams = new Set()
+  const accountStreams = new Set()
+  const rooms = [
+    { rid: 'channel1', t: 'c', name: '일반', _updatedAt: '2026-12-01T09:00:00.000Z', unread: 0 },
+    { rid: 'discussion1', t: 'p', prid: 'channel1', fname: '검토 토론', _updatedAt: '2026-12-01T09:00:00.000Z', open: false, unread: 0 },
+    { rid: 'room1', t: 'd', name: 'hana', fname: '하나', unread: 2, userMentions: 1 },
+    { rid: 'channel2', t: 'c', name: '자료', unread: 0 },
+    { rid: 'discussion2', t: 'p', prid: 'channel1', fname: '추가 토론', unread: 0 },
+    { rid: 'room2', t: 'd', name: 'two', fname: '둘', unread: 0 }
+  ]
+  const emit = (collection, eventName, ...args) => {
+    for (const [socket, events] of subscriptions) {
+      if (events.has(eventName) && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ msg: 'changed', collection, id: 'id', fields: { eventName, args } }))
+      }
+    }
+  }
+  const emitMessage = message => emit('stream-room-messages', message.rid, {
+    ...message, ts: { $date: Date.parse(message.ts) }, _updatedAt: { $date: Date.parse(message._updatedAt) }
+  })
   const start = Date.parse('2026-12-01T01:00:00.000Z')
   const dmStart = Date.parse('2026-11-30T14:30:00.000Z')
   const recentText = {
@@ -40,11 +67,26 @@ function startRocketChatServer() {
     u: { username: 'hana', name: '하나' }
   }))
   const findMessage = id => posted.get(id) ?? messages.find(message => message._id === id) ?? discussion.find(message => message._id === id)
+  const addIncoming = (id, msg) => {
+    const timestamp = new Date().toISOString()
+    const message = { _id: id, rid: 'room1', msg, ts: timestamp, _updatedAt: timestamp, u: { username: 'hana', name: '하나' } }
+    messages.push(message)
+    emitMessage(message)
+  }
+  const editIncoming = (id, msg) => {
+    const message = Object.assign(findMessage(id), { msg, _updatedAt: new Date().toISOString() })
+    emitMessage(message)
+  }
+  const deleteIncoming = id => {
+    const [message] = messages.splice(messages.findIndex(item => item._id === id), 1)
+    deleted.push({ _id: id, rid: message.rid, _deletedAt: new Date().toISOString() })
+    emit('stream-notify-room', message.rid + '/deleteMessage', { _id: id })
+  }
   return new Promise(resolve => {
     const server = http.createServer(async (request, response) => {
       const url = new URL(request.url, 'http://127.0.0.1')
-      const json = (data, status = 200) => {
-        response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+      const json = (data, status = 200, headers = {}) => {
+        response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...headers })
         response.end(JSON.stringify(data))
       }
       if (url.pathname === '/redirect-target') {
@@ -78,16 +120,27 @@ function startRocketChatServer() {
           else usernames.delete('fixture-account')
           if (usernames.size) message.reactions[emoji] = { usernames: [...usernames] }
           else delete message.reactions[emoji]
+          message._updatedAt = new Date().toISOString()
+          emitMessage(message)
           return json({ success: true })
         }
         if (url.pathname !== '/api/v1/chat.sendMessage') return json({ success: false }, 405)
+        if (sendWindow) {
+          if (Date.now() >= sendWindow.resetAt) sendWindow = { used: 0, resetAt: Date.now() + 60_000 }
+          if (++sendWindow.used > 10) {
+            calls.sendLimited++
+            return json({ success: false }, 429, { 'X-RateLimit-Reset': String(sendWindow.resetAt) })
+          }
+        }
         const { message, previewUrls } = body
         if (message.msg === '전송 거부 테스트') return json({ success: false, errorType: 'error-not-allowed' }, 403)
         if (!/^[a-f0-9]{32}$/.test(message._id) || !['room1', 'channel1', 'discussion1'].includes(message.rid) ||
           !Array.isArray(previewUrls) || previewUrls.length || posted.has(message._id)) return json({ success: false }, 400)
         if (message.tmid && findMessage(message.tmid)?.rid !== message.rid) return json({ success: false }, 400)
-        const saved = { ...message, ts: new Date().toISOString(), u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
+        const timestamp = new Date().toISOString()
+        const saved = { ...message, ts: timestamp, _updatedAt: timestamp, u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
         posted.set(saved._id, saved)
+        emitMessage(saved)
         if (message.msg === '전송 응답 유실 테스트') return request.socket.destroy()
         return json({ success: true, message: saved })
       }
@@ -111,16 +164,25 @@ function startRocketChatServer() {
       }
       if (url.pathname === '/api/v1/subscriptions.get') {
         calls.rooms++
-        return json({ update: [
-          { rid: 'channel1', t: 'c', name: '일반', _updatedAt: '2026-12-01T09:00:00.000Z', unread: 0 },
-          { rid: 'discussion1', t: 'p', prid: 'channel1', fname: '검토 토론', _updatedAt: '2026-12-01T09:00:00.000Z', open: false, unread: 0 },
-          { rid: 'room1', t: 'd', name: 'hana', fname: '하나', unread: 2, userMentions: 1 },
-          { rid: 'channel2', t: 'c', name: '자료', unread: 0 },
-          { rid: 'discussion2', t: 'p', prid: 'channel1', fname: '추가 토론', unread: 0 },
-          { rid: 'room2', t: 'd', name: 'two', fname: '둘', unread: 0 }
-        ] })
+        return json({ update: rooms })
       }
       const roomId = url.searchParams.get('roomId')
+      if (url.pathname === '/api/v1/chat.syncMessages') {
+        calls.sync++
+        if (limitNextSync) {
+          limitNextSync = false
+          syncResetAt = Date.now() + 1500
+        }
+        if (Date.now() < syncResetAt) {
+          calls.syncLimited++
+          return json({ success: false }, 429, { 'X-RateLimit-Reset': String(syncResetAt) })
+        }
+        const lastUpdate = url.searchParams.get('lastUpdate')
+        return json({ result: {
+          updated: [...messages, ...discussion, ...posted.values()].filter(message => message.rid === roomId && message._updatedAt > lastUpdate),
+          deleted: deleted.filter(item => item.rid === roomId && item._deletedAt > lastUpdate)
+        } })
+      }
       const history = url.pathname === '/api/v1/im.history' && roomId === 'room1' ? messages
         : url.pathname === '/api/v1/groups.history' && roomId === 'discussion1' ? discussion
         : url.pathname === '/api/v1/channels.history' && roomId === 'channel1' ? [] : null
@@ -132,13 +194,65 @@ function startRocketChatServer() {
         const count = Number(url.searchParams.get('count'))
         const replies = [...posted.values()].filter(message => message.rid === roomId)
         return json({ messages: [...history, ...replies].filter(message => (!latest || message.ts < latest || (inclusive && message.ts === latest)) &&
-          (!message.tmid || url.searchParams.get('showThreadMessages') === 'true')).reverse().slice(offset, offset + count) })
+          (!message.tmid || url.searchParams.get('showThreadMessages') === 'true')).reverse()
+          .sort((a, b) => b.ts.localeCompare(a.ts)).slice(offset, offset + count) })
       }
       return json({ success: false }, 404)
     })
+    const stream = new WebSocketServer({ server, path: '/websocket' })
+    stream.on('connection', socket => {
+      let authenticated = false
+      const events = new Set()
+      subscriptions.set(socket, events)
+      socket.on('close', () => {
+        subscriptions.delete(socket)
+        roomStreams.delete(socket)
+        accountStreams.delete(socket)
+      })
+      socket.on('message', data => {
+        const frame = JSON.parse(data.toString())
+        const send = result => socket.send(JSON.stringify(result))
+        if (frame.msg === 'connect' && frame.version === '1') {
+          send({ msg: 'connected', session: 'fixture-session' })
+        } else if (frame.msg === 'method' && frame.method === 'login') {
+          authenticated = frame.params?.[0]?.resume === token
+          send({ msg: 'result', id: frame.id, ...(authenticated ? { result: { id: 'user1' } } : { error: { error: 403 } }) })
+        } else if (frame.msg === 'sub' && authenticated) {
+          events.add(frame.params[0])
+          if (frame.name === 'stream-room-messages') roomStreams.add(socket)
+          if (roomStreams.has(socket) && frame.id === 'deletions') calls.socketReady++
+          if (frame.id === 'rooms-changed') {
+            accountStreams.add(socket)
+            calls.accountReady++
+          }
+          send({ msg: 'ready', subs: [frame.id] })
+        } else if (frame.msg === 'ping') send({ msg: 'pong', id: frame.id })
+      })
+    })
     server.listen(0, '127.0.0.1', () => resolve({
-      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage, attachment,
-      close: () => new Promise(resolveClose => { server.close(resolveClose); server.closeAllConnections() })
+      baseUrl: 'http://127.0.0.1:' + server.address().port, token, calls, posted, findMessage, attachment, addIncoming, editIncoming, deleteIncoming,
+      startSendLimit: () => { sendWindow = { used: 0, resetAt: Date.now() + 60_000 } },
+      limitNextSync: () => { limitNextSync = true },
+      disconnectStreams: () => { for (const socket of roomStreams) socket.terminate() },
+      disconnectAccount: () => { for (const socket of accountStreams) socket.terminate() },
+      activeStreams: () => roomStreams.size,
+      updateSubscription: (id, fields) => {
+        const data = Object.assign(rooms.find(room => room.rid === id), fields, { _updatedAt: new Date().toISOString() })
+        emit('stream-notify-user', 'user1/subscriptions-changed', 'updated', data)
+      },
+      renameRoom: (id, name) => {
+        Object.assign(rooms.find(room => room.rid === id), { name })
+        emit('stream-notify-user', 'user1/rooms-changed', 'updated', { _id: id, name })
+      },
+      notifyRoom: id => emit('stream-notify-user', 'user1/notification', { payload: { rid: id } }),
+      setPresence: (username, code) => emit('stream-notify-logged', 'user-status', ['user2', username, code]),
+      setTyping: (username, active) => emit('stream-notify-room', 'room1/user-activity', username, active ? ['user-typing'] : []),
+      close: () => new Promise(resolveClose => {
+        for (const socket of stream.clients) socket.terminate()
+        stream.close()
+        server.close(resolveClose)
+        server.closeAllConnections()
+      })
     }))
   })
 }
