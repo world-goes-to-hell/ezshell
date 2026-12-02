@@ -3,8 +3,8 @@ const { WebSocket, WebSocketServer } = require('ws')
 
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
-  const calls = { me: 0, rooms: 0, history: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
-    sync: 0, syncLimited: 0, sendLimited: 0, socketReady: 0, accountReady: 0 }
+  const calls = { me: 0, rooms: 0, history: 0, searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
+    sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [] }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
   const files = new Map([
     ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
@@ -12,7 +12,8 @@ function startRocketChatServer() {
   ])
   const posted = new Map()
   const deleted = []
-  let sendWindow = null
+  let socketSendEnabled = true
+  let limitNextSocketSend = false
   let limitNextSync = false
   let syncResetAt = 0
   const subscriptions = new Map()
@@ -34,11 +35,16 @@ function startRocketChatServer() {
       }
     }
   }
-  const emitMessage = message => emit('stream-room-messages', message.rid, {
+  const streamMessage = message => ({
     ...message, ts: { $date: Date.parse(message.ts) }, _updatedAt: { $date: Date.parse(message._updatedAt) }
   })
   const uploads = new Map()
   let rejectUploadName = ''
+  const emitMessage = message => emit('stream-room-messages', message.rid, streamMessage(message))
+  const updateSubscription = (id, fields) => {
+    const data = Object.assign(rooms.find(room => room.rid === id), fields, { _updatedAt: new Date().toISOString() })
+    emit('stream-notify-user', 'user1/subscriptions-changed', 'updated', data)
+  }
   const start = Date.parse('2026-12-01T01:00:00.000Z')
   const dmStart = Date.parse('2026-11-30T14:30:00.000Z')
   const recentText = {
@@ -71,6 +77,16 @@ function startRocketChatServer() {
     u: { username: 'hana', name: '하나' }
   }))
   const findMessage = id => posted.get(id) ?? messages.find(message => message._id === id) ?? discussion.find(message => message._id === id)
+  const saveMessage = (message, previewUrls) => {
+    if (message?.msg === '전송 거부 테스트') return { error: 'error-not-allowed', status: 403 }
+    if (!/^[a-f0-9]{32}$/.test(message?._id) || !['room1', 'channel1', 'discussion1'].includes(message.rid) ||
+      !Array.isArray(previewUrls) || previewUrls.length || posted.has(message._id) ||
+      (message.tmid && findMessage(message.tmid)?.rid !== message.rid)) return { error: 'error-invalid-message', status: 400 }
+    const timestamp = new Date().toISOString()
+    const saved = { ...message, ts: timestamp, _updatedAt: timestamp, u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
+    posted.set(saved._id, saved)
+    return { message: saved }
+  }
   const addIncoming = (id, msg) => {
     const timestamp = new Date().toISOString()
     const message = { _id: id, rid: 'room1', msg, ts: timestamp, _updatedAt: timestamp, u: { username: 'hana', name: '하나' } }
@@ -107,7 +123,6 @@ function startRocketChatServer() {
         return response.end(data)
       }
       if (request.method !== 'GET') {
-        calls.writes++
         if (request.method !== 'POST') return json({ success: false }, 405)
         const chunks = []
         for await (const chunk of request) chunks.push(chunk)
@@ -150,6 +165,13 @@ function startRocketChatServer() {
           emitMessage(saved)
           return json({ success: true, message: saved })
         }
+        if (url.pathname === '/api/v1/subscriptions.read') {
+          if (body.readThreads !== false || !rooms.some(room => room.rid === body.rid)) return json({ success: false }, 400)
+          calls.reads.push(body.rid)
+          updateSubscription(body.rid, { unread: 0, userMentions: 0, groupMentions: 0, alert: undefined, ls: new Date().toISOString() })
+          return json({ success: true })
+        }
+        calls.writes++
         if (url.pathname === '/api/v1/chat.react') {
           const { messageId, emoji, shouldReact } = body
           const message = findMessage(messageId)
@@ -167,24 +189,10 @@ function startRocketChatServer() {
           return json({ success: true })
         }
         if (url.pathname !== '/api/v1/chat.sendMessage') return json({ success: false }, 405)
-        if (sendWindow) {
-          if (Date.now() >= sendWindow.resetAt) sendWindow = { used: 0, resetAt: Date.now() + 60_000 }
-          if (++sendWindow.used > 10) {
-            calls.sendLimited++
-            return json({ success: false }, 429, { 'X-RateLimit-Reset': String(sendWindow.resetAt) })
-          }
-        }
-        const { message, previewUrls } = body
-        if (message.msg === '전송 거부 테스트') return json({ success: false, errorType: 'error-not-allowed' }, 403)
-        if (!/^[a-f0-9]{32}$/.test(message._id) || !['room1', 'channel1', 'discussion1'].includes(message.rid) ||
-          !Array.isArray(previewUrls) || previewUrls.length || posted.has(message._id)) return json({ success: false }, 400)
-        if (message.tmid && findMessage(message.tmid)?.rid !== message.rid) return json({ success: false }, 400)
-        const timestamp = new Date().toISOString()
-        const saved = { ...message, ts: timestamp, _updatedAt: timestamp, u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
-        posted.set(saved._id, saved)
-        emitMessage(saved)
-        if (message.msg === '전송 응답 유실 테스트') return request.socket.destroy()
-        return json({ success: true, message: saved })
+        const result = saveMessage(body.message, body.previewUrls)
+        if (result.error) return json({ success: false, errorType: result.error }, result.status)
+        emitMessage(result.message)
+        return json({ success: true, message: result.message })
       }
       if (url.pathname === '/api/v1/chat.getMessage') {
         calls.lookups++
@@ -209,6 +217,15 @@ function startRocketChatServer() {
         return json({ update: rooms })
       }
       const roomId = url.searchParams.get('roomId')
+      if (url.pathname === '/api/v1/chat.search') {
+        calls.searches++
+        const term = url.searchParams.get('searchText')?.toLowerCase()
+        if (!term || !rooms.some(room => room.rid === roomId)) return json({ success: false }, 400)
+        const offset = Number(url.searchParams.get('offset'))
+        const count = Number(url.searchParams.get('count'))
+        return json({ success: true, messages: [...messages, ...discussion, ...posted.values()]
+          .filter(message => message.rid === roomId && message.msg.toLowerCase().includes(term)).reverse().slice(offset, offset + count) })
+      }
       if (url.pathname === '/api/v1/chat.syncMessages') {
         calls.sync++
         if (limitNextSync) {
@@ -259,6 +276,25 @@ function startRocketChatServer() {
         } else if (frame.msg === 'method' && frame.method === 'login') {
           authenticated = frame.params?.[0]?.resume === token
           send({ msg: 'result', id: frame.id, ...(authenticated ? { result: { id: 'user1' } } : { error: { error: 403 } }) })
+        } else if (frame.msg === 'method' && frame.method === 'stream-notify-room' && authenticated) {
+          calls.typing.push(frame.params)
+          send({ msg: 'result', id: frame.id, result: true })
+        } else if (frame.msg === 'method' && frame.method === 'sendMessage' && authenticated) {
+          calls.socketSends++
+          const reply = data => send({ msg: 'result', id: frame.id, ...data })
+          if (!socketSendEnabled) return reply({ error: { error: 404, reason: "Method 'sendMessage' not found" } })
+          if (limitNextSocketSend) {
+            limitNextSocketSend = false
+            calls.sendLimited++
+            return reply({ error: { error: 'too-many-requests', details: { timeToReset: 1800 } } })
+          }
+          const [message, previewUrls] = frame.params ?? []
+          if (!events.has(message?.rid)) return reply({ error: { error: 'error-not-allowed' } })
+          const result = saveMessage(message, previewUrls)
+          if (result.error) return reply({ error: { error: result.error } })
+          if (message.msg === '전송 응답 유실 테스트') return socket.terminate()
+          reply({ result: streamMessage(result.message) })
+          emitMessage(result.message)
         } else if (frame.msg === 'sub' && authenticated) {
           events.add(frame.params[0])
           if (frame.name === 'stream-room-messages') roomStreams.add(socket)
@@ -280,22 +316,21 @@ function startRocketChatServer() {
         for (const socket of accountStreams) socket.terminate()
       },
       setDirectSubscription: (unread, userMentions) => { Object.assign(rooms.find(room => room.rid === 'room1'), { unread, userMentions }) },
-      startSendLimit: () => { sendWindow = { used: 0, resetAt: Date.now() + 60_000 } },
+      disableSocketSend: () => { socketSendEnabled = false },
+      limitNextSocketSend: () => { limitNextSocketSend = true },
       limitNextSync: () => { limitNextSync = true },
       disconnectStreams: () => { for (const socket of roomStreams) socket.terminate() },
       disconnectAccount: () => { for (const socket of accountStreams) socket.terminate() },
       activeStreams: () => roomStreams.size,
-      updateSubscription: (id, fields) => {
-        const data = Object.assign(rooms.find(room => room.rid === id), fields, { _updatedAt: new Date().toISOString() })
-        emit('stream-notify-user', 'user1/subscriptions-changed', 'updated', data)
-      },
+      updateSubscription,
       renameRoom: (id, name) => {
         Object.assign(rooms.find(room => room.rid === id), { name })
         emit('stream-notify-user', 'user1/rooms-changed', 'updated', { _id: id, name })
       },
       notifyRoom: id => emit('stream-notify-user', 'user1/notification', { payload: { rid: id } }),
       setPresence: (username, code) => emit('stream-notify-logged', 'user-status', ['user2', username, code]),
-      setTyping: (username, active) => emit('stream-notify-room', 'room1/user-activity', username, active ? ['user-typing'] : []),
+      setTyping: (username, active, legacy = false) => emit('stream-notify-room',
+        legacy ? 'room1/typing' : 'room1/user-activity', username, legacy ? active : active ? ['user-typing'] : []),
       close: () => new Promise(resolveClose => {
         for (const socket of stream.clients) socket.terminate()
         stream.close()

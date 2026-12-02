@@ -15,7 +15,9 @@ const roomView = { roomId: 'room1', viewId }
 afterEach(() => {
   for (const { directory, service } of fixtures.splice(0)) {
     service.clear()
-    for (const name of ['rocketchat.json', 'rocketchat.json.tmp']) fs.rmSync(path.join(directory, name), { force: true })
+    for (const name of ['rocketchat.json', 'rocketchat.json.tmp', 'rocketchat-drafts.json', 'rocketchat-drafts.json.tmp']) {
+      fs.rmSync(path.join(directory, name), { force: true })
+    }
     fs.rmdirSync(directory)
   }
   vi.useRealTimers()
@@ -50,7 +52,7 @@ function fixture(fetch, openRoomStream = null, openAccountStream = null) {
   })
   fixtures.push({ directory, service })
   return {
-    fetchImpl, sendToAgent,
+    directory, fetchImpl, sendToAgent,
     notify, service,
     ask: (name, input, context = event) => handlers.get('rocketchat-' + name)(context, input),
     lock() { locked = true; service.clear() },
@@ -147,6 +149,36 @@ describe('Rocket.Chat IPC', () => {
     expect(latest()).toMatchObject({ rooms: [], unread: 0 })
     f.lock()
     expect(first.signal.aborted).toBe(true)
+  })
+
+  it('acknowledges the visible latest room message and waits before marking another new unread state', async () => {
+    vi.useFakeTimers()
+    const recorded = []
+    const room = { rid: 'room1', t: 'd', unread: 1, userMentions: 1, alert: true }
+    const f = fixture(async (raw, options) => {
+      const endpoint = new URL(raw).pathname
+      if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [room] })
+      if (endpoint.endsWith('/subscriptions.read')) {
+        recorded.push(JSON.parse(options.body))
+        return Response.json({ success: true })
+      }
+      return Response.json({ messages: [
+        { _id: 'old', ts: '2026-12-01T08:00:00Z' }, { _id: 'latest', ts: sampleTime }
+      ] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    const candidate = { ...roomView, messageId: 'latest' }
+    expect(await f.ask('read-room', candidate)).toMatchObject({ success: false })
+    await f.ask('history', { ...roomView, start: true })
+    expect(await f.ask('read-room', { ...candidate, messageId: 'old' })).toMatchObject({ success: false })
+    expect(await f.ask('read-room', candidate)).toEqual({ success: true })
+    expect(recorded).toEqual([{ rid: 'room1', readThreads: false }])
+    expect(f.notify.mock.lastCall[1]).toMatchObject({ unread: 0, rooms: [{ alert: false, unread: 0, mentions: 0 }] })
+    await f.ask('rooms')
+    expect(await f.ask('read-room', candidate)).toEqual({ success: true, retryIn: 7000 })
+    expect(recorded).toHaveLength(1)
   })
 
   it('syncs the open view while older pages load and reconciles edits and deletes without duplicate pushes', async () => {
@@ -389,6 +421,102 @@ describe('Rocket.Chat IPC', () => {
     f.lock()
     expect((await f.ask('send-message', input)).success).toBe(false)
     expect(posts).toEqual([{ _id: sent.message.id, rid: 'room1', msg: input.text }])
+  })
+
+  it('seals the unsent text and restores its reply only for the original account and room', async () => {
+    const reply = { _id: 'oldReply', rid: 'room1', ts: sampleTime, msg: '이전 글', u: { _id: 'user1', username: 'tester' } }
+    const f = fixture(async (raw, options) => {
+      const endpoint = new URL(raw).pathname.split('/').at(-1)
+      if (endpoint === 'me') return Response.json({ _id: options.headers['X-User-Id'], username: 'tester' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'd' }] })
+      if (endpoint === 'chat.getMessage') return Response.json({ message: reply })
+      return Response.json({ messages: [] })
+    })
+    const draft = { id: '00000000-0000-4000-8000-000000000009', text: '아직 보내지 않은 메시지', replyToId: reply._id }
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const requests = f.fetchImpl.mock.calls.length
+    expect(await f.ask('room-draft', { ...roomView, draft })).toEqual({ success: true })
+    await f.ask('history-close', viewId)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(requests)
+    expect(fs.readFileSync(path.join(f.directory, 'rocketchat-drafts.json'), 'utf8')).not.toContain(draft.text)
+    const secondRoom = { ...roomView, roomId: 'room2' }
+    expect(await f.ask('history', { ...secondRoom, start: true })).not.toHaveProperty('roomDraft')
+    await f.ask('settings-save', { ...settingsInput, userId: 'user2' })
+    await f.ask('rooms')
+    expect(await f.ask('history', { ...roomView, start: true })).not.toHaveProperty('roomDraft')
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect(await f.ask('history', { ...roomView, start: true })).toMatchObject({ roomDraft: {
+      id: draft.id, text: draft.text, reply: { id: reply._id, text: reply.msg }
+    } })
+    expect(await f.ask('room-draft', { ...roomView, draft: null })).toEqual({ success: true })
+    await f.ask('history-close', viewId)
+    expect(await f.ask('history', { ...roomView, start: true })).not.toHaveProperty('roomDraft')
+  })
+
+  it('restricts search to the open room and preserves a rate-limited request for manual retry', async () => {
+    let requests = 0
+    const f = fixture(async raw => {
+      const url = new URL(raw)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (!url.pathname.endsWith('/chat.search')) return Response.json({ messages: [] })
+      expect(url.searchParams.get('roomId')).toBe('room1')
+      expect(url.searchParams.get('searchText')).toBe('오래된 글')
+      if (++requests === 1) return Response.json({ success: false }, { status: 429 })
+      const message = { _id: 'older', rid: 'room1', ts: sampleTime, msg: '오래된 글' }
+      return Response.json({ messages: [message, { ...message, _id: 'foreign', rid: 'room2' }, { ...message, _id: 'hidden', _hidden: true }] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    const input = { ...roomView, query: ' 오래된 글 ' }
+    expect(await f.ask('search', { ...input, roomId: 'room2' })).toMatchObject({ success: false })
+    expect(await f.ask('search', input)).toMatchObject({ success: false, error: expect.stringContaining('검색 요청이 제한') })
+    expect(requests).toBe(1)
+    expect(await f.ask('search', input)).toMatchObject({ success: true, messages: [{ id: 'older' }], nextOffset: 3 })
+    expect(await f.ask('search-context', { ...roomView, messageId: 'foreign' })).toMatchObject({ success: false })
+  })
+
+  it('limits bursts and rolling minute totals across rooms without making extra send requests', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const start = Date.parse(sampleTime)
+    vi.setSystemTime(start)
+    const sendMessage = vi.fn(async message => ({ result: {
+      ...message, ts: { $date: Date.now() }, u: { _id: 'user1', username: 'tester' }
+    } }))
+    const f = fixture(async raw => {
+      const endpoint = new URL(raw).pathname.split('/').at(-1)
+      if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'd' }] })
+      return Response.json({ messages: [] })
+    }, () => ({ sendMessage, setTyping: () => true }))
+    const secondRoom = { roomId: 'room2', viewId: '00000000-0000-4000-8000-000000000002' }
+    const send = (view, index) => f.ask('send-message', {
+      ...view, draftId: '00000000-0000-4000-8000-000000000009', text: '메시지 ' + index
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    for (let index = 0; index < 5; index++) expect(await send(roomView, index)).toMatchObject({ success: true })
+    expect(await send(roomView, 4)).toMatchObject({ success: true })
+    await f.ask('history', { ...secondRoom, start: true })
+    expect(await send(secondRoom, 5)).toMatchObject({ success: false, retryIn: 1000 })
+    expect(sendMessage).toHaveBeenCalledTimes(5)
+
+    for (let second = 1; second < 6; second++) {
+      vi.setSystemTime(start + second * 1000)
+      for (let index = 0; index < 5; index++) expect(await send(secondRoom, second * 5 + index)).toMatchObject({ success: true })
+    }
+    vi.setSystemTime(start + 6000)
+    expect(await send(secondRoom, 30)).toMatchObject({ success: false, retryIn: 54_000 })
+    expect(sendMessage).toHaveBeenCalledTimes(30)
+    vi.setSystemTime(start + 60_000)
+    expect(await send(secondRoom, 30)).toMatchObject({ success: true })
+    expect(sendMessage).toHaveBeenCalledTimes(31)
+    expect(f.fetchImpl.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
   })
 
   it('only replies inside the active room and reuses the parent thread for a reply to a reply', async () => {

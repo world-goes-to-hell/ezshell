@@ -153,9 +153,8 @@ async function readInbox(id) {
       q(picker) + '.textContent.includes("[첨부: 상태표]") && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
     const older = button(picker, '이전 글 불러오기')
-    await sleep(450)
-    check('opening a room fetches one history page and keeps the unread count', await js(
-      countIs(49) + ' && ' + q(badge) + '?.textContent === "2"') && server.calls.history === 1)
+    check('opening a room fetches one history page and acknowledges the visible latest messages', await until(
+      countIs(49) + ' && !' + q(badge)) && server.calls.history === 1 && server.calls.reads.join() === 'room1')
     check('reading mode groups dates and consecutive messages without selection controls', await js(
       'document.querySelectorAll(".rocketchat-day").length === 2 && ' +
       'document.querySelectorAll(".rocketchat-author").length < 49 && !' +
@@ -197,6 +196,48 @@ async function readInbox(id) {
     await setArea(chatInput, '')
     check('clearing the draft restores the compact height and disables send', await until(
       inputSize + ' === ' + compactHeight + ' && ' + q(chatSend) + '.disabled'))
+
+    const copyRow = '.rocketchat-message[data-message-id="message56"]'
+    const copyButton = q(copyRow + ' .rocketchat-message-copy')
+    const copyBody = q(copyRow + ' .rocketchat-message-text')
+    const wholeBody = await js(copyBody + '.textContent')
+    const fragment = wholeBody.slice(0, 8)
+    await driver.move(...await driver.center(q(picker + ' .modal-title')))
+    check('the copy action stays hidden until its message is hovered', await js(`getComputedStyle(${copyButton}).opacity === '0'`))
+    const [start, end] = await js(`(() => {
+      const node = ${copyBody}.firstChild
+      const range = document.createRange()
+      return [0, ${fragment.length}].map(offset => {
+        range.setStart(node, offset)
+        range.collapse(true)
+        const rect = range.getBoundingClientRect()
+        return { x: rect.left + 1, y: rect.top + rect.height / 2 }
+      })
+    })()`)
+    await driver.move(start.x, start.y)
+    await driver.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 })
+    for (const step of [0.25, 0.5, 0.75, 1]) {
+      await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x + (end.x - start.x) * step, y: end.y,
+        button: 'left', buttons: 1 })
+    }
+    await driver.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', buttons: 0, clickCount: 1 })
+    await js(`document.addEventListener('copy', event => {
+      window.rocketSelectionCopied = window.getSelection().toString()
+      event.preventDefault()
+    }, { once: true })`)
+    const ctrlC = { modifiers: 2, key: 'c', code: 'KeyC', windowsVirtualKeyCode: 67 }
+    await driver.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...ctrlC })
+    await driver.send('Input.dispatchKeyEvent', { type: 'keyUp', ...ctrlC })
+    check('a mouse drag followed by Ctrl+C copies only the selected part of the message', await until(
+      'window.rocketSelectionCopied === ' + JSON.stringify(fragment), 3000))
+    await js(`window.getSelection().removeAllRanges(); navigator.clipboard.writeText = async text => { window.rocketMessageCopied = text }`)
+    check('hovering a message reveals its copy action', await js(`getComputedStyle(${copyButton}).opacity === '1'`))
+    await driver.click(...await driver.center(copyButton))
+    check('the hover button copies the complete multiline body and confirms success', await until(
+      'window.rocketMessageCopied === ' + JSON.stringify(wholeBody) + ' && ' +
+      q('.toast-success .toast-title') + '?.textContent === "채팅 내용을 복사했습니다"'))
+    await js(`delete navigator.clipboard.writeText; ${q('.toast-success .toast-close')}?.click()`)
+
     const boxes = 'Array.from(document.querySelectorAll(".rocketchat-message input"))'
     await selectMessage(-3)
     check('selecting from the context menu checks the message and enables multi-selection', await until(
@@ -310,14 +351,16 @@ async function readInbox(id) {
     check('the agent layout view is restored in the next draft', await until(
       layoutView + '?.getAttribute("aria-pressed") === "true" && !!' + q(draft + ' .agent-target-panes')))
     await js(button(draft, '취소') + '.click()')
-    check('opening rooms and forwarding to an agent never posts to Rocket.Chat', server.calls.writes === 0)
+    check('opening rooms and forwarding to an agent never posts to Rocket.Chat', server.calls.writes === 0 && server.calls.socketSends === 0)
 
+    const socketsBeforeChannel = server.calls.socketReady
     await press('.rocketchat-rooms [aria-label="채널"] .rocketchat-room')
     await until('!!' + q(chatInput) + ' && !' + q(chatInput) + '.disabled')
+    for (let i = 0; i < 30 && server.calls.socketReady === socketsBeforeChannel; i++) await sleep(50)
     await setArea(chatInput, '전송 거부 테스트')
     await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }))')
     await sleep(150)
-    check('confirming an IME composition does not post a message', server.calls.writes === 0)
+    check('confirming an IME composition does not post a message', server.calls.writes === 0 && server.calls.socketSends === 0)
     await press(chatSend)
     check('a server rejection leaves the draft intact', await until(
       q('.rocketchat-composer [role=alert]') + '?.textContent.includes("권한") && ' + q(chatInput) + '.value === "전송 거부 테스트"'))
@@ -325,16 +368,16 @@ async function readInbox(id) {
     await setArea(chatInput, chatText)
     await driver.shot('rocketchat-room-composer')
     await press(chatSend)
-    check('sending multiline chat posts once to the currently open channel and appends the message', await until(
+    check('sending multiline chat uses only the WebSocket and appends one message to the open channel', await until(
       q('.rocketchat-message[data-mine] .rocketchat-message-text') + '?.textContent === ' + JSON.stringify(chatText) + ' && ' + q(chatInput) + '.value === ""') &&
-      server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.writes === 2)
+      server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.socketSends === 2 && server.calls.writes === 0)
     const lostReply = '전송 응답 유실 테스트'
     await setArea(chatInput, lostReply)
     await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))')
     check('a lost response is confirmed by ID and the server stores the message once', await until(
       q(picker) + '?.textContent.includes(' + JSON.stringify(lostReply) + ') && ' + q(chatInput) + '.value === ""') &&
       server.posted.size === 2 && [...server.posted.values()].filter(message => message.msg === lostReply).length === 1 &&
-      server.calls.lookups === 1)
+      server.calls.lookups === 1 && server.calls.socketSends === 3 && server.calls.writes === 0)
     const writesBeforeForwarding = server.calls.writes
     await selectMessage(-1)
     await js(button(picker, '에이전트에게 보내기') + '.click()')
@@ -503,6 +546,20 @@ async function readInbox(id) {
     server.setTyping('hana', false)
     check('typing clears when the typing activity stops', await until(
       '!' + q('.rocketchat-composer-status') + '?.textContent.includes("입력 중")', 2500))
+    server.setTyping('hana', true, true)
+    check('the legacy typing event also shows the typing indicator', await until(
+      q('.rocketchat-composer-status') + '?.textContent.includes("hana님이 입력 중")', 2500))
+    server.setTyping('hana', false, true)
+    const previousTyping = server.calls.typing.length
+    await setArea(chatInput, '입력 표시 테스트')
+    await setArea(chatInput, '입력 표시 테스트 두 번째 글자')
+    await setArea(chatInput, '')
+    await sleep(150)
+    check('typing in ezShell sends one start and one stop without any draft text',
+      JSON.stringify(server.calls.typing.slice(previousTyping)) === JSON.stringify([
+        ['room1/user-activity', 'fixture-account', ['user-typing'], {}],
+        ['room1/user-activity', 'fixture-account', [], {}]
+      ]))
     server.addIncoming('live1', '다른 사람이 지금 보낸 글입니다.')
     check('an open room receives new messages without reopening and follows the bottom', await until(
       lastRow + '?.dataset.messageId === "live1" && ' + atBottom, 2500))
@@ -511,14 +568,25 @@ async function readInbox(id) {
     server.editIncoming('live1', '다른 사람이 수정한 글입니다.')
     server.deleteIncoming('message58')
     server.addIncoming('live2', '이전 글을 읽는 중 도착한 메시지')
+    const previousReads = server.calls.reads.length
+    server.updateSubscription('room1', { unread: 1, userMentions: 0, alert: true })
     check('edits and deletes sync while new messages keep the transcript and draft in place', await until(
       liveRow('live1') + '?.textContent.includes("다른 사람이 수정한 글입니다.") && !' + liveRow('message58') + ' && ' +
       transcript + '.scrollTop === 150 && ' + q(chatInput) + '.value === "답장을 작성하는 중입니다." && ' +
       q('.rocketchat-new-messages') + '?.textContent === "새 메시지 1개"', 2500))
+    await sleep(450)
+    check('messages remain unread while the reader is looking at earlier history',
+      server.calls.reads.length === previousReads && await js(q(badge) + '?.textContent === "1"'))
     await driver.shot('rocketchat-room-sync')
     await press('.rocketchat-new-messages')
     check('the new-message button goes to the latest message', await until(
       lastRow + '?.dataset.messageId === "live2" && ' + atBottom + ' && !' + q('.rocketchat-new-messages')))
+    check('the new-message badge clears once the latest messages are visible',
+      await until('!' + q(badge)) && server.calls.reads.length === previousReads + 1)
+    server.notifyRoom('room1')
+    await sleep(150)
+    check('a late standalone notification cannot recreate a cleared alert',
+      await js('!' + q('.rocketchat-room-alert') + ' && !' + q(badge)))
     await sleep(7500)
     check('a healthy WebSocket delivers updates without repeating REST sync', connectedStreams > 0 &&
       server.calls.socketReady === connectedStreams && server.calls.sync === regularSyncCalls)
@@ -531,26 +599,89 @@ async function readInbox(id) {
       server.calls.syncLimited === 1 && server.calls.socketReady === connectedStreams + 1)
 
     const previousPosts = server.posted.size
-    server.startSendLimit()
-    for (let i = 1; i <= 10; i++) {
-      await setArea(chatInput, '연속 전송 ' + i)
-      await press(chatSend)
-      if (!await until(q(chatInput) + '?.value === ""')) throw new Error('valid send ' + i + ' did not reach Rocket.Chat')
-    }
-    await setArea(chatInput, '연속 전송 11')
+    const previousSocketSends = server.calls.socketSends
+    const previousRestWrites = server.calls.writes
+    server.limitNextSocketSend()
+    await setArea(chatInput, '전송 제한 테스트')
     await press(chatSend)
-    check('a 10-per-minute send limit blocks the 11th submission and keeps the draft', await until(
-      q('.rocketchat-composer [role=alert]') + '?.textContent.includes("메시지 전송이 제한되었습니다") && ' +
-      q(chatInput) + '.value === "연속 전송 11"') && server.posted.size === previousPosts + 10 && server.calls.sendLimited === 1)
+    check('a WebSocket rate limit shows the remaining seconds, disables send and keeps the draft', await until(
+      q('.rocketchat-composer [role=alert]') + '?.textContent.includes("초 후") && ' + q(chatSend) + '?.disabled && ' +
+      q(chatInput) + '.value === "전송 제한 테스트"') && server.posted.size === previousPosts && server.calls.sendLimited === 1 &&
+      server.calls.socketSends === previousSocketSends + 1 && server.calls.writes === previousRestWrites)
     await driver.shot('rocketchat-send-rate-limit')
+    check('after the countdown the draft can be sent again without an automatic retry', await until('!' + q(chatSend) + '?.disabled') &&
+      server.posted.size === previousPosts && server.calls.socketSends === previousSocketSends + 1)
+    await press(chatSend)
+    check('retrying after the cooldown sends the draft once over WebSocket', await until(q(chatInput) + '?.value === ""') &&
+      server.posted.size === previousPosts + 1 && server.calls.socketSends === previousSocketSends + 2 && server.calls.writes === previousRestWrites)
+    server.disableSocketSend()
+    for (const draftText of ['REST 호환 전송', 'REST 후속 전송']) {
+      await setArea(chatInput, draftText)
+      await press(chatSend)
+      if (!await until(q(chatInput) + '?.value === ""')) throw new Error('REST fallback did not deliver ' + draftText)
+    }
+    check('a missing WebSocket method falls back to REST and is only probed once', server.posted.size === previousPosts + 3 &&
+      server.calls.socketSends === previousSocketSends + 3 && server.calls.writes === previousRestWrites + 2)
     await press(picker + ' [aria-label="대화 닫기"]')
     for (let i = 0; i < 20 && server.activeStreams(); i++) await sleep(50)
     check('closing the chat also closes its WebSocket', server.activeStreams() === 0)
+
+    await press(room)
+    await until('!' + q(chatInput) + '?.disabled')
+    const foundInput = '.rocketchat-search input[type=search]'
+    const resultRow = '.rocketchat-search li button'
+    await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f", ctrlKey: true, bubbles: true, cancelable: true }))')
+    check('Ctrl+F opens room search and focuses its input', await until(
+      '!!' + q(foundInput) + ' && document.activeElement === ' + q(foundInput)))
+    const historyBeforeSearch = server.calls.history
+    const setSearch = value => js(`(() => {
+      const field = ${q(foundInput)}
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(value)})
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })()`)
+    await setSearch('연속 수신 12')
+    check('search finds loaded messages without a Rocket.Chat request', await until(
+      q(resultRow) + '?.textContent.includes("연속 수신 12")') && server.calls.searches === 0)
+    await press(resultRow)
+    check('selecting a loaded result highlights its message without loading history', await until(
+      q('.rocketchat-message[data-search-target][data-message-id=burst12]') + ' === document.activeElement') &&
+      server.calls.history === historyBeforeSearch)
+    await setSearch('테스트 메시지 9')
+    await press('.rocketchat-search button[type=submit]')
+    check('explicit search queries Rocket.Chat for older messages once', await until(
+      q(resultRow) + '?.textContent.includes("테스트 메시지 9")') && server.calls.searches === 1)
+    await press(resultRow)
+    check('an older result opens the target with its earlier messages without changing live history', await until(
+      '!!' + q('[aria-label="검색 결과의 대화 기록"] [data-search-target][data-message-id=message9]') + ' && !!' +
+      q('[aria-label="검색 결과의 대화 기록"] [data-message-id=message8]') + ' && ' + transcript + '.hidden') &&
+      server.calls.history === historyBeforeSearch + 1)
+    await driver.shot('rocketchat-room-search')
+    await js(q(foundInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))')
+    check('Escape returns to the live transcript while keeping the room open', await until(
+      '!' + q('.rocketchat-search') + ' && ' + transcript + '?.hidden === false'))
+    await press('.rocketchat-picker-header [aria-label="대화 검색"]')
+    await press('.rocketchat-search [aria-label="검색 닫기"]')
+    check('closing search with its own button leaves the chat open', await until('!' + q('.rocketchat-search') + ' && !!' + q(chatInput)))
+
+    await setArea(chatInput, '방을 닫아도 남는 초안')
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await until('!' + q(picker))
+    await press('.rocketchat-rooms [aria-label="채널"] .rocketchat-room')
+    check('drafts are isolated by room', await until('!!' + q(chatInput) + ' && !' + q(chatInput) + '.disabled && ' + q(chatInput) + '.value === ""'))
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await until('!' + q(picker))
+    await press(room)
+    check('reopening the original room restores its unsent draft', await until(
+      q(chatInput) + '?.value === "방을 닫아도 남는 초안"'))
+    await setArea(chatInput, '')
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await until('!' + q(picker))
+
     const listRequests = server.calls.rooms
     const accountConnections = server.calls.accountReady
     server.updateSubscription('room1', { unread: 7, userMentions: 2 })
     server.renameRoom('channel2', '새 자료')
-    server.notifyRoom('channel2')
+    server.updateSubscription('channel2', { alert: true })
     check('the account stream updates unread, mentions, renamed rooms and notifications without REST', await until(
       q(badge) + '?.textContent === "7" && !!' + q('.rocketchat-mentions[aria-label="멘션 2"]') + ' && ' +
       q('.rocketchat-room-alert') + '?.parentElement.textContent.includes("새 자료")', 2500) && server.calls.rooms === listRequests)

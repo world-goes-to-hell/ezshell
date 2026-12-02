@@ -349,6 +349,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatRooms: () => ipcRenderer.invoke('rocketchat-rooms'),
   rocketChatHistory: (input) => ipcRenderer.invoke('rocketchat-history', input),
   rocketChatHistoryClose: (viewId) => ipcRenderer.invoke('rocketchat-history-close', viewId),
+  rocketChatRoomDraft: (input) => ipcRenderer.invoke('rocketchat-room-draft', input),
+  rocketChatSearch: (input) => ipcRenderer.invoke('rocketchat-search', input),
+  rocketChatSearchContext: (input) => ipcRenderer.invoke('rocketchat-search-context', input),
+  rocketChatReadRoom: (input) => ipcRenderer.invoke('rocketchat-read-room', input),
+  rocketChatTyping: (input) => ipcRenderer.invoke('rocketchat-typing', input),
   onRocketChatRoomSync: (callback) => {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('rocketchat-room-sync', listener);

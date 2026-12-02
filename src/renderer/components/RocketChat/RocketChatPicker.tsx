@@ -1,12 +1,14 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiArrowDownSLine, RiArrowGoBackLine, RiArrowUpSLine, RiChat3Line, RiCloseLine,
-  RiAttachment2, RiFileLine, RiPaletteLine, RiSendPlaneLine } from 'react-icons/ri'
+  RiAttachment2, RiFileCopyLine, RiFileLine, RiPaletteLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
 import { formatBytes } from '../../lib/mcpLabels'
+import { toast } from '../../stores/toastStore'
 import { CHAT_PRESETS, chatAppearance, FOLLOW_APP_CHAT_THEME } from '../../themes/chatThemes'
 import type { RocketChatAgentDraft, RocketChatMessage, RocketChatRoom, RocketChatRoomSync } from '../../types'
 import { SelectMenu } from '../ui/SelectMenu'
 import { RocketChatMessageMenu } from './RocketChatMessageMenu'
+import { RocketChatSearch } from './RocketChatSearch'
 import { REACTION_CHOICES, quickReactions, readReactionUsage, recordReactionUse } from './rocketChatReactions'
 
 const MAX_SELECTION = 200
@@ -52,25 +54,29 @@ function captureScrollAnchor(list: HTMLUListElement | null): ScrollAnchor | null
   return null
 }
 
-function MessageTranscript({ messages, list, selecting, selected, composing, canReact, onToggle, onMenu, onReact, onScroll, onReachTop }: {
+function MessageTranscript({ messages, list, selecting, selected, composing, canReact, onToggle, onMenu, onReact, onScroll, onReachTop,
+  hidden, preview, highlightedId }: {
   messages: RocketChatMessage[]
   list: RefObject<HTMLUListElement | null>
   selecting: boolean
   selected: ReadonlySet<string>
   composing: boolean
   canReact: boolean
-  onToggle: (message: RocketChatMessage, shift: boolean) => void
-  onMenu: (menu: MessageMenu) => void
-  onReact: (message: RocketChatMessage, emoji: string) => void
-  onScroll: () => void
-  onReachTop: () => void
+  onToggle?: (message: RocketChatMessage, shift: boolean) => void
+  onMenu?: (menu: MessageMenu) => void
+  onReact?: (message: RocketChatMessage, emoji: string) => void
+  onScroll?: () => void
+  onReachTop?: () => void
+  hidden?: boolean
+  preview?: boolean
+  highlightedId?: string
 }) {
   const Row = selecting ? 'label' : 'div'
   return (
-    <ul className="rocketchat-messages" ref={list} onScroll={onScroll} aria-label="대화 기록" tabIndex={0}
-      onWheel={event => { if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) onReachTop() }}
+    <ul className="rocketchat-messages" ref={list} onScroll={onScroll} aria-label={preview ? '검색 결과의 대화 기록' : '대화 기록'} tabIndex={0} hidden={hidden}
+      onWheel={event => { if (event.deltaY < 0 && event.currentTarget.scrollTop <= 1) onReachTop?.() }}
       onKeyDown={event => {
-        if (event.currentTarget.scrollTop <= 1 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) onReachTop()
+        if (event.currentTarget.scrollTop <= 1 && ['ArrowUp', 'PageUp', 'Home'].includes(event.key)) onReachTop?.()
       }}>
       {messages.map((message, index) => {
         const previous = messages[index - 1]
@@ -86,25 +92,27 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
           <li key={message.id}>
             {startsDay && <div className="rocketchat-day"><span>{day}</span></div>}
             <Row className="rocketchat-message" data-message-id={message.id} data-group-start={startsGroup || undefined}
+              data-search-target={highlightedId === message.id || undefined}
               data-mine={message.mine || undefined}
               data-selecting={selecting || undefined} data-selected={selecting && selected.has(message.id) || undefined}
               tabIndex={selecting ? undefined : 0}
-              aria-keyshortcuts={selecting ? undefined : 'Shift+F10'}
+              aria-keyshortcuts={selecting || preview ? undefined : 'Shift+F10'}
               onContextMenu={event => {
+                if (!onMenu) return
                 event.preventDefault()
                 const row = event.currentTarget
                 ;(row.querySelector('input') ?? row).focus({ preventScroll: true })
                 onMenu({ id: message.id, row, x: event.clientX, y: event.clientY })
               }}
               onKeyDown={event => {
-                if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                if (!onMenu || (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10'))) return
                 if (event.target !== event.currentTarget && !(event.target instanceof HTMLInputElement)) return
                 event.preventDefault()
                 const { left, bottom } = event.currentTarget.getBoundingClientRect()
                 onMenu({ id: message.id, row: event.currentTarget, x: left, y: bottom })
               }}>
               {selecting && <input type="checkbox" checked={selected.has(message.id)} readOnly disabled={composing}
-                onClick={event => onToggle(message, event.shiftKey)} aria-keyshortcuts="Shift+F10" aria-label={`${name} ${time} 메시지`} />}
+                onClick={event => onToggle?.(message, event.shiftKey)} aria-keyshortcuts="Shift+F10" aria-label={`${name} ${time} 메시지`} />}
               {startsGroup && !message.mine && <span className="rocketchat-avatar" aria-hidden="true">{[...name.trim()][0] || '?'}</span>}
               <span className="rocketchat-message-content">
                 {startsGroup && <strong className="rocketchat-author">{message.mine ? '나' : name}</strong>}
@@ -120,10 +128,19 @@ function MessageTranscript({ messages, list, selecting, selected, composing, can
                     ))}
                   </span>
                   <time className="rocketchat-message-time" dateTime={message.ts}>{time}</time>
+                  {!selecting && message.text && <button type="button" className="rocketchat-message-copy"
+                    aria-label="채팅 내용 복사" title="채팅 내용 복사" onClick={() => {
+                      void navigator.clipboard.writeText(message.text).then(
+                        () => toast.success('채팅 내용을 복사했습니다'),
+                        () => toast.error('복사 실패', '클립보드에 접근할 수 없습니다')
+                      )
+                    }}>
+                    <RiFileCopyLine size={14} aria-hidden="true" />복사
+                  </button>}
                 </span>
                 {message.reactions.length > 0 && <span className="rocketchat-reactions">
                   {message.reactions.map(reaction => <ReactionChip key={reaction.emoji} reaction={reaction}
-                    onClick={selecting ? undefined : () => onReact(message, reaction.emoji)} disabled={!canReact} />)}
+                    onClick={selecting || !onReact ? undefined : () => onReact(message, reaction.emoji)} disabled={!canReact} />)}
                 </span>}
               </span>
             </Row>
@@ -180,12 +197,26 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   const [draft, setDraft] = useState('')
   const [files, setFiles] = useState<{ id: string; file: File }[]>([])
   const [replyTo, setReplyTo] = useState<RocketChatMessage | null>(null)
+  const [missingReplyId, setMissingReplyId] = useState<string>()
+  const [draftError, setDraftError] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [highlightedId, setHighlightedId] = useState<string>()
+  const [removedSearchIds, setRemovedSearchIds] = useState<ReadonlySet<string>>(new Set())
+  const [searchContext, setSearchContext] = useState<RocketChatMessage[] | null>(null)
+  const showingSearchContext = searchContext !== null
+  const searchInput = useRef<HTMLInputElement>(null)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const contextList = useRef<HTMLUListElement>(null)
+  const contextRequest = useRef(0)
+  const searchReturnTop = useRef<number | null>(null)
+  const jumpTo = useRef<string | null>(null)
   const [menu, setMenu] = useState<MessageMenu | null>(null)
   const [reactionUsage, setReactionUsage] = useState(readReactionUsage)
   const [reacting, setReacting] = useState(false)
   const [reactionError, setReactionError] = useState('')
   const [posting, setPosting] = useState(false)
   const [postError, setPostError] = useState('')
+  const [retrySeconds, setRetrySeconds] = useState(0)
   const [composing, setComposing] = useState(false)
   const [limited, setLimited] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -205,17 +236,24 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   const previousScrollTop = useRef(0)
   const draftId = useRef<string | null>(null)
   const postInFlight = useRef(false)
+  const retryUntil = useRef(0)
   const reactionInFlight = useRef(false)
   const hasMessages = messages.length > 0
   const menuTarget = menu && messages.find(message => message.id === menu.id)
+  const latestMessageId = messages[messages.length - 1]?.id
+  const coolingDown = retrySeconds > 0
   const postBlocked = room.encrypted ? '종단간 암호화가 설정된 방입니다. 로켓챗에서 메시지를 보내 주세요.'
     : room.archived ? '보관된 방입니다.' : ''
-  const canPost = Boolean(draft.trim() || files.length)
+  const canPost = !missingReplyId && Boolean(draft.trim() || files.length)
 
   const receiveRoomSync = useEffectEvent((change: RocketChatRoomSync) => {
     if (view.current?.id !== change.viewId) return
     if ('typing' in change) {
       setTyping(change.typing)
+      return
+    }
+    if ('draftError' in change) {
+      setDraftError(change.draftError)
       return
     }
     if ('error' in change) {
@@ -227,7 +265,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     if (!added.length && !updated.length && !removed.length) return
     const deleted = new Set(removed)
     const edited = new Map(updated.map(message => [message.id, message]))
-    const follow = nearBottom(list.current)
+    const follow = !searchContext && nearBottom(list.current)
     if (follow) scrollAfterUpdate.current = true
     setMessages(value => {
       const changed = value.filter(message => !deleted.has(message.id)).map(message => edited.get(message.id) ?? message)
@@ -240,6 +278,11 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
       setNewMessages(current => new Set([...current].filter(id => !deleted.has(id)).concat(added.map(message => message.id))))
     }
     if (deleted.size) {
+      if (searchOpen) setRemovedSearchIds(ids => new Set([...ids, ...deleted]))
+      if (highlightedId && deleted.has(highlightedId)) {
+        contextRequest.current++
+        setHighlightedId(undefined)
+      }
       setSelected(current => new Set([...current].filter(id => !deleted.has(id))))
       if (last.current && deleted.has(last.current)) last.current = null
       if (selectedSender && deleted.has(selectedSender.id)) setSelectedSender(null)
@@ -251,6 +294,8 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
     }
     const editedReply = replyTo && edited.get(replyTo.id)
     if (editedReply) setReplyTo(editedReply)
+    if (searchContext) setSearchContext(context => context?.filter(message => !deleted.has(message.id))
+      .map(message => edited.get(message.id) ?? message) ?? null)
   })
 
   const loadInitialHistory = useEffectEvent(() => { void loadHistory() })
@@ -288,6 +333,12 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
       }
       opened.started = true
       opened.done = result.done
+      if (result.roomDraft) {
+        draftId.current = result.roomDraft.id
+        setDraft(result.roomDraft.text)
+        setReplyTo(result.roomDraft.reply)
+        setMissingReplyId(result.roomDraft.missingReplyId)
+      }
       setHistoryDone(result.done)
       setReady(true)
     } catch {
@@ -304,7 +355,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 
   function handleTranscriptScroll() {
     const transcript = list.current
-    if (!transcript) return
+    if (!transcript || searchContext) return
     const previous = previousScrollTop.current
     previousScrollTop.current = transcript.scrollTop
     if (nearBottom(transcript)) clearNewMessages()
@@ -313,18 +364,93 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 
   useLayoutEffect(() => {
     const transcript = list.current
-    if (!transcript) return
+    if (!transcript || showingSearchContext) return
+    const returnTop = searchReturnTop.current
+    searchReturnTop.current = null
     const anchor = scrollAnchor.current
     scrollAnchor.current = null
     if (scrollAfterUpdate.current) {
       transcript.scrollTop = transcript.scrollHeight
       scrollAfterUpdate.current = false
+    } else if (returnTop !== null) {
+      transcript.scrollTop = returnTop
     } else if (anchor) {
       const row = transcript.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchor.id)}"]`)
       if (row) transcript.scrollTop += row.getBoundingClientRect().top - transcript.getBoundingClientRect().top - anchor.offset
     }
-    if (anchor || nearBottom(transcript)) previousScrollTop.current = transcript.scrollTop
-  }, [messages])
+    if (returnTop !== null || anchor || nearBottom(transcript)) previousScrollTop.current = transcript.scrollTop
+  }, [messages, showingSearchContext])
+
+  useLayoutEffect(() => {
+    const id = jumpTo.current
+    const transcript = searchContext ? contextList.current : list.current
+    if (!transcript || !id) return
+    const row = transcript.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`)
+    if (!row) return
+    jumpTo.current = null
+    row.scrollIntoView({ block: 'center' })
+    row.focus({ preventScroll: true })
+    if (!searchContext) previousScrollTop.current = transcript.scrollTop
+  }, [highlightedId, searchContext])
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || (event.code !== 'KeyF' && event.key.toLowerCase() !== 'f') ||
+          event.altKey || event.shiftKey || event.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (searchInput.current) searchInput.current.focus()
+      else setSearchOpen(true)
+    }
+    menuContainer?.addEventListener('keydown', shortcut, true)
+    return () => menuContainer?.removeEventListener('keydown', shortcut, true)
+  }, [menuContainer])
+
+  useEffect(() => {
+    const opened = view.current
+    const transcript = list.current
+    if (!ready || !opened || !transcript || showingSearchContext || !latestMessageId || (!room.unread && !room.mentions && !room.alert)) return
+    const readTarget = { roomId: room.id, viewId: opened.id, messageId: latestMessageId }
+    let stopped = false
+    let timer: number
+    const canRead = () => view.current === opened && document.visibilityState === 'visible' &&
+      document.hasFocus() && nearBottom(transcript)
+    function scheduleRead(delay = 250) {
+      window.clearTimeout(timer)
+      if (!canRead()) return
+      timer = window.setTimeout(async () => {
+        if (!canRead()) return
+        try {
+          const result = await window.electronAPI.rocketChatReadRoom(readTarget)
+          if (!stopped && result.success && result.retryIn) scheduleRead(result.retryIn)
+        } catch { /* Retry after another visible update or focus. */ }
+      }, delay)
+    }
+    const refresh = () => scheduleRead()
+    scheduleRead()
+    transcript.addEventListener('scroll', refresh)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('blur', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      transcript.removeEventListener('scroll', refresh)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('blur', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [ready, latestMessageId, room.id, room.unread, room.mentions, room.alert, room.updatedAt, showingSearchContext])
+
+  useEffect(() => {
+    if (!coolingDown) return
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((retryUntil.current - Date.now()) / 1000))
+      setRetrySeconds(remaining)
+      if (!remaining) setPostError('')
+    }, 200)
+    return () => window.clearInterval(timer)
+  }, [coolingDown])
 
   useLayoutEffect(() => {
     const transcript = list.current
@@ -402,6 +528,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 
   function changeSelectionMode(next: boolean) {
     rememberTranscriptBottom()
+    if (next) sendTyping(false)
     setSelecting(next)
   }
 
@@ -418,14 +545,74 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
   }
 
   function showLatest() {
+    if (searchContext) {
+      contextRequest.current++
+      setSearchContext(null)
+      setHighlightedId(undefined)
+      scrollAfterUpdate.current = true
+    }
     clearNewMessages()
     if (list.current) list.current.scrollTop = list.current.scrollHeight
   }
 
+  function closeSearch() {
+    contextRequest.current++
+    jumpTo.current = null
+    setSearchContext(null)
+    setHighlightedId(undefined)
+    setRemovedSearchIds(new Set())
+    setSearchOpen(false)
+    searchButton.current?.focus({ preventScroll: true })
+  }
+
+  async function openMatch(message: RocketChatMessage) {
+    const request = ++contextRequest.current
+    const opened = view.current
+    if (!opened?.started) return
+    jumpTo.current = message.id
+    setHighlightedId(message.id)
+    if (messages.some(item => item.id === message.id)) {
+      setSearchContext(null)
+      const row = list.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`)
+      if (!searchContext && row) {
+        row.scrollIntoView({ block: 'center' })
+        row.focus({ preventScroll: true })
+        if (list.current) previousScrollTop.current = list.current.scrollTop
+        jumpTo.current = null
+      }
+      return
+    }
+    if (!searchContext) searchReturnTop.current = list.current?.scrollTop ?? null
+    setSearchContext([message])
+    try {
+      const result = await window.electronAPI.rocketChatSearchContext({ roomId: room.id, viewId: opened.id, messageId: message.id })
+      if (request !== contextRequest.current || opened !== view.current || !result.success) return
+      const context = result.messages
+      jumpTo.current = message.id
+      setSearchContext((context.some(item => item.id === message.id) ? context : [...context, message]).sort(byTime))
+    } catch { /* The search hit remains visible. */ }
+  }
+
+  function saveDraft(text: string, replyToId: string | null) {
+    const opened = view.current
+    if (!opened?.started) return
+    const content = text || replyToId ? { id: draftId.current ??= crypto.randomUUID(), text, replyToId } : null
+    void window.electronAPI.rocketChatRoomDraft({ roomId: room.id, viewId: opened.id, draft: content }).then(result => {
+      if (view.current === opened) setDraftError(result.success ? '' : result.error)
+    }).catch(() => { if (view.current === opened) setDraftError('초안을 저장하지 못했습니다.') })
+  }
+
+  function sendTyping(active: boolean) {
+    const opened = view.current
+    if (opened?.started) void window.electronAPI.rocketChatTyping({ roomId: room.id, viewId: opened.id, active }).catch(() => {})
+  }
+
   function changeReply(message: RocketChatMessage | null) {
     rememberTranscriptBottom()
-    if (message?.id !== replyTo?.id) draftId.current = null
+    if (message?.id !== (replyTo?.id ?? missingReplyId)) draftId.current = null
     setReplyTo(message ? { ...message } : null)
+    setMissingReplyId(undefined)
+    saveDraft(draft, message?.id ?? null)
     setPostError('')
   }
 
@@ -484,7 +671,8 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
 
   async function postDraft() {
     const opened = view.current
-    if (!opened?.started || postBlocked || !canPost || postInFlight.current) return
+    if (!opened?.started || postBlocked || !canPost || coolingDown || postInFlight.current) return
+    sendTyping(false)
     draftId.current ??= crypto.randomUUID()
     postInFlight.current = true
     setPosting(true)
@@ -508,8 +696,10 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
           setFiles(current => current.filter(file => !delivered.has(file.id)))
           draftId.current = null
           setDraft('')
+          saveDraft('', result.error ? replyTo?.id ?? null : null)
         }
-        if (result.error) setPostError(result.error)
+        if (!result.success) postFailure(result.error, result.retryIn)
+        else if (result.error) setPostError(result.error)
         else if (result.success) setReplyTo(null)
         return
       }
@@ -518,18 +708,27 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
       })
       if (opened !== view.current) return
       if (!result.success) {
-        setPostError(result.error)
+        postFailure(result.error, result.retryIn)
         return
       }
       appendPosted([result.message])
       draftId.current = null
       setDraft('')
       setReplyTo(null)
+      saveDraft('', null)
     } catch {
       if (opened === view.current) setPostError('전송 결과를 확인하지 못했습니다. 같은 내용을 다시 보내면 기존 전송도 확인합니다.')
     } finally {
       postInFlight.current = false
       if (opened === view.current) setPosting(false)
+    }
+  }
+
+  function postFailure(reason: string, wait?: number) {
+    setPostError(reason)
+    if (wait && wait > 0) {
+      retryUntil.current = Date.now() + wait
+      setRetrySeconds(Math.ceil(wait / 1000))
     }
   }
 
@@ -557,13 +756,17 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
         <span title={rocketRoomName(room)}>{rocketRoomName(room)}</span>
       </Dialog.Title>
       {room.presence && <span className="rocketchat-room-presence" data-presence={room.presence}>{PRESENCE_LABELS[room.presence]}</span>}
+      <button type="button" ref={searchButton} className="modal-close-btn" aria-label="대화 검색" title="대화 검색 (Ctrl+F)"
+        aria-pressed={searchOpen} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}>
+        <RiSearchLine size={17} aria-hidden="true" />
+      </button>
       <SelectMenu ariaLabel="채팅 테마" value={theme} options={THEME_OPTIONS} onChange={onTheme}
         icon={<RiPaletteLine size={16} aria-hidden="true" />} iconOnly size="compact" portalContainer={menuContainer} />
       <Dialog.Close className="modal-close-btn" aria-label="대화 닫기" title="닫기"><RiCloseLine size={18} aria-hidden="true" /></Dialog.Close>
     </header>
     <div className="rocketchat-history-bar">
       <nav className="rocketchat-picker-tools" aria-label="대화 기록 이동">
-        <button type="button" className="btn-secondary" disabled={!ready || loading || historyDone || Boolean(loadError)}
+        <button type="button" className="btn-secondary" disabled={!ready || loading || historyDone || showingSearchContext || Boolean(loadError)}
           onClick={handleTopReached}><RiArrowUpSLine size={15} aria-hidden="true" />이전 글 불러오기</button>
         <button type="button" className="btn-secondary" disabled={!messages.length}
           onClick={showLatest}><RiArrowDownSLine size={15} aria-hidden="true" />최신 글</button>
@@ -575,15 +778,20 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
         <span className="rocketchat-history-count">{messages.length.toLocaleString('ko-KR')}개</span>
       </div>
     </div>
+    {searchOpen && <RocketChatSearch roomId={room.id} viewId={ready ? view.current?.id : undefined} encrypted={room.encrypted}
+      messages={messages} removed={removedSearchIds} input={searchInput} onClose={closeSearch} onSelect={message => void openMatch(message)} />}
     {syncError && <div className="rocketchat-picker-tools rocketchat-history-error" role="status">{syncError}</div>}
     {loadError && <div className="rocketchat-picker-tools rocketchat-history-error">
       <span className="rocketchat-error" role="alert">{loadError}</span>
       <button type="button" className="btn-secondary" onClick={() => void loadHistory()}>다시 불러오기</button>
     </div>}
     {messages.length ? <MessageTranscript messages={messages} list={list} selecting={selecting} selected={selected}
+      hidden={showingSearchContext} highlightedId={highlightedId}
       composing={composing} onToggle={toggle} canReact={!postBlocked && !reacting} onReact={(message, emoji) => void react(message, emoji)}
       onMenu={setMenu} onScroll={handleTranscriptScroll} onReachTop={handleTopReached} />
-      : <p className="rocketchat-empty">{loading || loadError ? '' : '표시할 메시지가 없습니다.'}</p>}
+      : !showingSearchContext && <p className="rocketchat-empty">{loading || loadError ? '' : '표시할 메시지가 없습니다.'}</p>}
+    {searchContext && <MessageTranscript messages={searchContext} list={contextList} selecting={false} selected={selected}
+      composing={false} canReact={false} preview highlightedId={highlightedId} />}
     {menu && menuTarget && <RocketChatMessageMenu
       key={`${menu.id}:${menu.x}:${menu.y}`} position={menu} portalContainer={menuContainer}
       message={menuTarget} quick={quickReactions(reactionUsage)}
@@ -617,11 +825,11 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
             event.currentTarget.value = ''
           }} />
         <div className="rocketchat-compose-box">
-          {replyTo && <div className="rocketchat-reply">
+          {(replyTo || missingReplyId) && <div className="rocketchat-reply">
             <RiArrowGoBackLine size={15} aria-hidden="true" />
             <div>
-              <strong>{author(replyTo)}에게 답글</strong>
-              <span>{replyTo.text || replyTo.attachments[0]?.title || '첨부 메시지'}</span>
+              <strong>{replyTo ? `${author(replyTo)}에게 답글` : '답글 원문을 찾을 수 없습니다.'}</strong>
+              <span>{replyTo ? replyTo.text || replyTo.attachments[0]?.title || '첨부 메시지' : '계속 작성하려면 답글 대상을 해제해 주세요.'}</span>
             </div>
             <button type="button" className="modal-close-btn" aria-label="답글 취소" disabled={posting}
               onClick={() => { changeReply(null); input.current?.focus() }}><RiCloseLine size={16} aria-hidden="true" /></button>
@@ -632,8 +840,16 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
           </ul>}
           <textarea ref={input} aria-label="로켓챗 메시지" placeholder={replyTo ? '답글 쓰기' : '메시지 쓰기'} rows={1} maxLength={MAX_DRAFT_LENGTH}
             disabled={!ready} readOnly={posting} value={draft}
-            aria-describedby={postError ? 'rocketchat-compose-help rocketchat-compose-error' : 'rocketchat-compose-help'}
-            onChange={event => { setDraft(event.target.value); draftId.current = null; setPostError('') }}
+            aria-describedby={postError || coolingDown || draftError ? 'rocketchat-compose-help rocketchat-compose-error' : 'rocketchat-compose-help'}
+            onChange={event => {
+              const text = event.target.value
+              setDraft(text)
+              sendTyping(Boolean(text.trim()))
+              draftId.current = null
+              saveDraft(text, replyTo?.id ?? missingReplyId ?? null)
+              setPostError('')
+            }}
+            onBlur={() => sendTyping(false)}
             onPaste={event => {
               const pasted = Array.from(event.clipboardData.files)
               if (!pasted.length) return
@@ -655,7 +871,7 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
               <span><kbd>Enter</kbd> 전송</span>
               <span><kbd>Shift+Enter</kbd> 줄바꿈</span>
             </div>
-            <button type="submit" className="btn-primary rocketchat-post" disabled={!ready || posting || !canPost}>
+            <button type="submit" className="btn-primary rocketchat-post" disabled={!ready || posting || coolingDown || !canPost}>
               <RiSendPlaneLine size={15} aria-hidden="true" />{posting ? (files.length ? '첨부 보내는 중…' : '보내는 중…') : replyTo ? '답글 보내기' : '보내기'}
             </button>
           </div>
@@ -663,7 +879,9 @@ function RoomMessages({ room, onCompose, menuContainer, theme, onTheme }: {
         {typing.length > 0 && <div className="rocketchat-composer-status" role="status">
           {typing.length === 1 ? `${typing[0]}님이 입력 중…` : `${typing.length}명이 입력 중…`}
         </div>}
-        {postError && <p className="rocketchat-composer-error rocketchat-error" id="rocketchat-compose-error" role="alert">{postError}</p>}
+        {(postError || coolingDown || draftError) && <p className="rocketchat-composer-error rocketchat-error" id="rocketchat-compose-error" role="alert">
+          {coolingDown ? `전송이 제한되었습니다. ${retrySeconds}초 후 다시 보낼 수 있습니다.` : postError || draftError}
+        </p>}
       </form>)}
     {selecting && <footer className="rocketchat-selection-bar">
       <div className="rocketchat-picker-tools">
@@ -705,6 +923,10 @@ export function RocketChatPicker({ room, onClose, onCompose }: {
       <Dialog.Portal>
         <Dialog.Overlay className="modal-overlay" />
         <Dialog.Content ref={setMenuContainer} className="modal-content rocketchat-picker" aria-describedby={undefined}
+          onEscapeKeyDown={event => {
+            const close = menuContainer?.querySelector<HTMLButtonElement>('.rocketchat-search [aria-label="검색 닫기"]')
+            if (close && !event.defaultPrevented) { event.preventDefault(); close.click() }
+          }}
           data-chat-theme={theme} style={appearance?.style}>
           <RoomMessages key={room.id} room={room} onCompose={onCompose} menuContainer={menuContainer}
             theme={theme} onTheme={selectTheme} />

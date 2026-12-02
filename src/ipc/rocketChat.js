@@ -16,6 +16,12 @@ const MAX_BACKOFF_MS = 600_000
 const ROOM_SYNC_MS = 7000
 const RECONNECT_MS = 2000
 const TYPING_TIMEOUT_MS = 5000
+const TYPING_PULSE_MS = 3000
+const READ_INTERVAL_MS = 7000
+const SEND_BURST_LIMIT = 5
+const SEND_BURST_MS = 1000
+const SEND_MINUTE_LIMIT = 30
+const SEND_WINDOW_MS = 60_000
 const PRESENCE = ['offline', 'online', 'away', 'busy']
 const LOCKED = '본창에서 잠금을 해제해 주세요.'
 const CHANGED = '로켓챗 설정 또는 잠금 상태가 바뀌었습니다.'
@@ -24,6 +30,8 @@ const CLOSED = '열린 대화에서 다시 시도해 주세요.'
 const UNAVAILABLE = '설정에서 로켓챗 연결을 확인해 주세요.'
 const DRAFT_EXPIRED = '원본 메시지를 다시 선택해 주세요.'
 const DRAFT_LIFETIME_MS = 15 * 60_000
+const SAVE_DRAFT_MS = 250
+const MAX_SEARCH_LENGTH = 200
 const fail = error => ({ success: false, error })
 
 function panelMessage({ updatedAt, ...message }) {
@@ -58,20 +66,60 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   fetchImpl, canSendToAgent, sendToAgent, notify = () => {}, openRoomStream = openRocketChatRoomStream,
   openAccountStream = openRocketChatAccountStream }) {
   const file = path.join(userDataPath, 'rocketchat.json')
+  const draftsFile = path.join(userDataPath, 'rocketchat-drafts.json')
+  function saveLocal(target, value) {
+    const temporary = target + '.tmp'
+    if (!saveToFile(temporary, value, { quiet: true })) return false
+    try {
+      fs.renameSync(temporary, target)
+      return true
+    } catch {
+      return false
+    }
+  }
   const settings = createRocketChatSettings({
     load: () => loadFromFile(file, {}, { quiet: true }),
-    save: value => {
-      const temporary = file + '.tmp'
-      if (!saveToFile(temporary, value, { quiet: true })) return false
-      try {
-        fs.renameSync(temporary, file)
-        return true
-      } catch {
-        return false
-      }
-    },
+    save: value => saveLocal(file, value),
     sealer
   })
+  const readDrafts = () => loadFromFile(draftsFile, {}, { quiet: true }) ?? {}
+  function roomDraft(key) {
+    try {
+      const sealed = readDrafts()[key]
+      if (typeof sealed !== 'string' || !sealer.isAvailable()) return null
+      const saved = JSON.parse(sealer.unseal(sealed))
+      return validRoomDraft(saved) ? saved : null
+    } catch {
+      return null
+    }
+  }
+  function validRoomDraft(input) {
+    return input && typeof input.id === 'string' && VIEW_ID.test(input.id) &&
+      !validateMessageText(input.text, { allowEmpty: true }) && (input.replyToId === null || isRocketChatId(input.replyToId))
+  }
+  function flushRoomDraft(view) {
+    clearTimeout(view.draftTimer)
+    if (view.pendingDraft === undefined) return true
+    const all = { ...readDrafts() }
+    try {
+      if (view.pendingDraft) {
+        const sealed = sealer.isAvailable() && sealer.seal(JSON.stringify(view.pendingDraft))
+        if (!sealed) return false
+        all[view.draftKey] = sealed
+      } else {
+        if (!Object.hasOwn(all, view.draftKey)) {
+          view.pendingDraft = undefined
+          return true
+        }
+        delete all[view.draftKey]
+      }
+      if (!saveLocal(draftsFile, all)) return false
+      view.pendingDraft = undefined
+      return true
+    } catch {
+      return false
+    }
+  }
   let generation = new AbortController()
   let rooms = new Map()
   let roomsLoaded = false
@@ -80,6 +128,10 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   let accountConnection = null
   let roomListVersion = -1
   const presence = new Map()
+  let nextReadAt = 0
+  let readPending = false
+  let socketSendUnavailable = false
+  const sendAttempts = new Map()
   let historyView = null
   let draft = null
   let timer = null
@@ -91,9 +143,11 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     event.senderFrame === event.sender?.mainFrame && !isLocked()
   function closeHistory() {
     if (historyView) {
+      flushRoomDraft(historyView)
       clearTimeout(historyView.syncTimer)
       clearTimeout(historyView.reconnectTimer)
       clearRoomTyping(historyView)
+      stopSendingTyping(historyView)
       historyView.abort.abort()
     }
     historyView = null
@@ -111,13 +165,16 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     accountConnection = null
     roomListVersion = -1
     presence.clear()
-    accountName = ''
+    nextReadAt = 0
+    readPending = false
+    socketSendUnavailable = false
     closeHistory()
+    accountName = ''
     draft = null
   }
   const current = (signal, event) => !signal.aborted && allowed(event)
   const client = (credentials, signal) => createRocketChatClient({ ...credentials, username: accountName, signal, fetchImpl })
-  const listRoomsForPanel = () => sortRooms([...rooms.values()]).map(({ subscriptionId, ...room }) => ({
+  const listRoomsForPanel = () => sortRooms([...rooms.values()]).map(({ subscriptionId, lastSeen, hasUnreadThreads, ...room }) => ({
     ...room, ...(room.type === 'd' && presence.has(room.name) && { presence: presence.get(room.name) })
   }))
 
@@ -239,12 +296,6 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       }
       return changed
     }
-    if (kind === 'notification') {
-      const room = rooms.get(args[0]?.payload?.rid)
-      if (!room || room.alert) return false
-      rooms.set(room.id, { ...room, alert: true })
-      return true
-    }
     const [action, raw] = args
     if (!raw || typeof raw !== 'object' || !['inserted', 'updated', 'changed', 'removed'].includes(action)) return false
     if (kind === 'subscriptions-changed') {
@@ -320,10 +371,12 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const removed = []
     const added = []
     for (const id of changes.deleted) {
-      if (view.byId.get(id)) removed.push(id)
+      if (view.byId.get(id) || view.draftReply?.id === id || view.searchResults.has(id)) removed.push(id)
       view.deleted.add(id)
       view.byId.delete(id)
       view.deferredUpdates.delete(id)
+      view.searchResults.delete(id)
+      if (view.draftReply?.id === id) view.draftReply = null
     }
     for (const message of changes.updated) {
       const { id } = message
@@ -353,7 +406,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     if (!openRoomStream || !current(signal, event)) return
     const credentials = settings.credentials()
     if (!credentials) return
-    openRoomStream({
+    view.socket = openRoomStream({
       ...credentials, signal, roomId: view.roomId,
       onReady() {
         if (!current(signal, event)) return
@@ -384,6 +437,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       onClose() {
         if (!current(signal, event)) return
         view.streamReady = false
+        stopSendingTyping(view)
         if (view.typing.size) {
           clearRoomTyping(view)
           publishRoomTyping(view)
@@ -400,6 +454,12 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   function clearRoomTyping(view) {
     for (const timer of view.typing.values()) clearTimeout(timer)
     view.typing.clear()
+  }
+
+  function stopSendingTyping(view) {
+    clearTimeout(view.typingIdle)
+    if (view.lastTyping !== undefined) view.socket?.setTyping(accountName, false)
+    view.lastTyping = undefined
   }
 
   function publishRoomTyping(view) {
@@ -517,6 +577,8 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       closeHistory()
       historyView = {
         id: viewId, roomId, abort: new AbortController(), byId: new Map(),
+        draftKey: createHash('sha256').update(JSON.stringify([credentials.baseUrl, credentials.userId, roomId])).digest('hex'),
+        searchResults: new Map(),
         historyIds: new Set(), deleted: new Set(), deferredUpdates: new Map(),
         latest: undefined, offset: 0, pending: false, done: false, ready: false, sending: false, reacting: false,
         syncDelay: ROOM_SYNC_MS, writeRevision: 0, reconnectDelay: RECONNECT_MS, streamGeneration: 0, streamSince: '', typing: new Map(), fileSends: new Map()
@@ -561,14 +623,26 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       }
       view.offset = oldestTs === view.latest ? view.offset + boundaryCount : boundaryCount
       view.latest = oldestTs ?? undefined
+      let restored
       if (!view.ready) {
+        const saved = roomDraft(view.draftKey)
+        if (saved) {
+          let reply = saved.replyToId ? view.byId.get(saved.replyToId) : null
+          if (saved.replyToId && reply === undefined && !room.encrypted) {
+            reply = await client(credentials, signal).findReply(roomId, saved.replyToId)
+            if (!current(signal, event)) return fail(CHANGED)
+            view.draftReply = reply
+          }
+          restored = { id: saved.id, text: saved.text, reply: reply ? panelMessage(reply) : null,
+            ...(saved.replyToId && !reply && { missingReplyId: saved.replyToId }) }
+        }
         view.ready = true
         view.newestTs = messages.at(-1)?.ts
         view.syncSince = syncSince
         scheduleRoomSync(view, event)
         connectRoomStream(view, event)
       }
-      return { success: true, done: view.done, messages: visible }
+      return { success: true, done: view.done, messages: visible, ...(restored && { roomDraft: restored }) }
     } catch (error) {
       if (error instanceof RocketChatError && error.status === 401 && current(signal, event)) requireToken(signal)
       throw error
@@ -580,6 +654,142 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     if (historyView?.id === viewId) closeHistory()
     return { success: true }
   })
+  register('room-draft', (_event, { roomId, viewId, draft: input } = {}) => {
+    const view = historyView
+    if (!view?.ready || view.roomId !== roomId || view.id !== viewId || !rooms.has(roomId)) return fail(CLOSED)
+    if (input !== null && !validRoomDraft(input)) return fail('작성 중인 메시지를 확인해 주세요.')
+    if (input && !sealer.isAvailable()) return fail('이 PC에서 초안을 안전하게 저장할 수 없습니다.')
+    view.pendingDraft = input === null ? null : { id: input.id, text: input.text, replyToId: input.replyToId }
+    clearTimeout(view.draftTimer)
+    if (input === null) return flushRoomDraft(view) ? { success: true } : fail('초안을 지우지 못했습니다.')
+    view.draftTimer = setTimeout(() => {
+      if (!flushRoomDraft(view)) notify('rocketchat-room-sync', { viewId, draftError: '초안을 저장하지 못했습니다.' })
+    }, SAVE_DRAFT_MS)
+    view.draftTimer.unref?.()
+    return { success: true }
+  })
+
+  register('search', async (event, { roomId, viewId, query, offset = 0 } = {}) => {
+    const view = historyView
+    const room = rooms.get(roomId)
+    if (!room || !view?.ready || view.roomId !== roomId || view.id !== viewId) return fail(CLOSED)
+    if (room.encrypted) return fail('종단간 암호화 대화의 이전 기록은 로켓챗에서 검색해 주세요.')
+    if (typeof query !== 'string' || !query.trim() || query.length > MAX_SEARCH_LENGTH || !Number.isSafeInteger(offset) || offset < 0) {
+      return fail('검색어를 다시 확인해 주세요.')
+    }
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    if (view.searching) return fail('이전 기록을 검색하는 중입니다.')
+    const signal = view.abort.signal
+    view.searching = true
+    try {
+      const result = await client(credentials, signal).search(roomId, query.trim(), offset)
+      if (!current(signal, event)) return fail(CHANGED)
+      if (!offset) view.searchResults.clear()
+      const messages = result.messages.filter(message => !view.deleted.has(message.id))
+      for (const message of messages) view.searchResults.set(message.id, message)
+      return { success: true, messages: messages.map(panelMessage), nextOffset: result.nextOffset }
+    } catch (error) {
+      if (error.status === 401 && current(signal, event)) requireToken(signal)
+      if (error.status === 429) return fail('검색 요청이 제한되었습니다. 잠시 후 다시 시도해 주세요.')
+      throw error
+    } finally {
+      view.searching = false
+    }
+  })
+
+  register('search-context', async (event, { roomId, viewId, messageId } = {}) => {
+    const view = historyView
+    const room = rooms.get(roomId)
+    if (!view?.ready || view.roomId !== roomId || view.id !== viewId || !room || room.encrypted) return fail(CLOSED)
+    const target = view.searchResults.get(messageId)
+    if (!target || view.deleted.has(messageId)) return fail('검색 결과의 메시지를 찾지 못했습니다.')
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    const signal = view.abort.signal
+    try {
+      const { messages } = await client(credentials, signal).history(room, { latest: target.ts, inclusive: true, count: 25, retryRateLimit: false })
+      if (!current(signal, event)) return fail(CHANGED)
+      return { success: true, messages: messages.filter(message => !message.system && !view.deleted.has(message.id)).map(panelMessage) }
+    } catch (error) {
+      if (error.status === 401 && current(signal, event)) requireToken(signal)
+      throw error
+    }
+  })
+  register('read-room', async (event, { roomId, viewId, messageId } = {}) => {
+    const view = historyView
+    const room = rooms.get(roomId)
+    if (!room || !view?.ready || view.id !== viewId || view.roomId !== roomId) return fail(CLOSED)
+    const seen = view.byId.get(messageId)
+    if (!seen || [...view.byId.values()].some(message => message && message.ts > seen.ts)) return fail(CLOSED)
+    if (!room.unread && !room.mentions && (!room.alert || room.hasUnreadThreads)) return { success: true }
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    const remaining = nextReadAt - Date.now()
+    if (readPending || remaining > 0) return { success: true, retryIn: Math.max(remaining, 500) }
+    readPending = true
+    nextReadAt = Date.now() + READ_INTERVAL_MS
+    // The read receipt can finish after the dialog closes, since the user already saw this point.
+    const signal = generation.signal
+    try {
+      await client(credentials, signal).markRoomRead(roomId)
+      if (!current(signal, event)) return fail(CHANGED)
+      const latest = rooms.get(roomId)
+      if (latest && latest.updatedAt === room.updatedAt && latest.unread === room.unread &&
+          latest.mentions === room.mentions && latest.alert === room.alert) {
+        rooms.set(roomId, { ...latest, unread: 0, mentions: 0, alert: latest.hasUnreadThreads && latest.alert })
+        publish()
+      }
+      return { success: true }
+    } catch (error) {
+      if (!current(signal, event)) return fail(CHANGED)
+      if (error.status === 401) requireToken(signal)
+      if (error.status === 429) {
+        nextReadAt = Date.now() + POLL_MS
+        return { success: true, retryIn: POLL_MS }
+      }
+      throw error
+    } finally {
+      if (!signal.aborted) readPending = false
+    }
+  })
+  register('typing', (_event, { roomId, viewId, active } = {}) => {
+    const view = historyView
+    const room = rooms.get(roomId)
+    if (!room || !view?.ready || view.id !== viewId || view.roomId !== roomId || typeof active !== 'boolean') return fail(CLOSED)
+    if (!active) stopSendingTyping(view)
+    else if (view.streamReady && accountName && !room.encrypted && !room.archived) {
+      const now = Date.now()
+      if ((view.lastTyping === undefined || now - view.lastTyping >= TYPING_PULSE_MS) && view.socket?.setTyping(accountName, true)) {
+        view.lastTyping = now
+      }
+      if (view.lastTyping !== undefined) {
+        clearTimeout(view.typingIdle)
+        view.typingIdle = setTimeout(() => stopSendingTyping(view), TYPING_TIMEOUT_MS)
+        view.typingIdle.unref?.()
+      }
+    }
+    return { success: true }
+  })
+
+  function reserveSendSlot(key) {
+    const now = Date.now()
+    for (const [account, bucket] of sendAttempts) {
+      if (bucket.times.at(-1) <= now - SEND_WINDOW_MS && bucket.pausedUntil <= now) sendAttempts.delete(account)
+    }
+    const bucket = sendAttempts.get(key) ?? { times: [], pausedUntil: 0 }
+    const recent = bucket.times.filter(time => time > now - SEND_WINDOW_MS)
+    const burst = recent.at(-SEND_BURST_LIMIT)
+    const wait = Math.max(0, bucket.pausedUntil - now, burst === undefined ? 0 : burst + SEND_BURST_MS - now,
+      recent.length < SEND_MINUTE_LIMIT ? 0 : recent[0] + SEND_WINDOW_MS - now)
+    if (!wait) {
+      recent.push(now)
+      bucket.times = recent
+      sendAttempts.set(key, bucket)
+    }
+    return wait
+  }
+
   async function postRoomFiles(view, room, files, text, threadId, api, event, signal) {
     const sent = []
     for (const file of files) {
@@ -630,7 +840,8 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const credentials = settings.credentials()
     if (!credentials) return fail(UNAVAILABLE)
     if (view.sending) return fail('메시지를 보내는 중입니다.')
-    const target = view.byId.get(replyToId)
+    const target = view.deleted.has(replyToId) ? null : view.byId.get(replyToId) ??
+      (view.draftReply?.id === replyToId ? view.draftReply : null)
     if (replyToId !== undefined && !target) return fail('답글을 달 메시지를 다시 선택해 주세요.')
     const threadId = target ? target.threadId || target.id : null
 
@@ -638,9 +849,12 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     if (withFiles && !attachments) return fail('첨부파일을 확인해 주세요. 최대 10개, 파일당 20 MB, 전체 50 MB까지 보낼 수 있습니다.')
     // A retry from a text draft must reuse the Rocket.Chat message ID.
     const id = withFiles ? null
-      : createHash('sha256').update(view.id).update(draftId).update(threadId ?? '').update('\0').update(text).digest('hex').slice(0, 32)
+      : createHash('sha256').update(JSON.stringify([view.draftKey, draftId, threadId, text])).digest('hex').slice(0, 32)
     const previous = id && view.byId.get(id)
     if (previous) return { success: true, message: panelMessage(previous) }
+    const account = JSON.stringify([credentials.baseUrl, credentials.userId])
+    const retryIn = reserveSendSlot(account)
+    if (retryIn) return { ...fail('짧은 시간에 메시지를 많이 보냈습니다.'), retryIn }
     const signal = AbortSignal.any([generation.signal, view.abort.signal])
     view.sending = true
     view.writeRevision++
@@ -654,7 +868,10 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
         if (!current(signal, event)) return fail(CHANGED)
       }
       if (attachments) return await postRoomFiles(view, room, attachments, text.trim() ? text : '', threadId, api, event, signal)
-      const message = await api.sendMessage(roomId, id, text, threadId)
+      const message = await api.sendMessage(roomId, id, text, threadId, {
+        sendOverSocket: socketSendUnavailable ? undefined : view.socket?.sendMessage,
+        onUnsupported: () => { if (current(signal, event)) socketSendUnavailable = true }
+      })
       if (!current(signal, event)) return fail(CHANGED)
       const streamed = view.byId.get(message.id)
       if (view.deleted.has(message.id)) return fail('보낸 메시지가 삭제되었습니다.')
@@ -662,6 +879,12 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       view.byId.set(message.id, message)
       return { success: true, message: panelMessage(message) }
     } catch (error) {
+      if (error instanceof RocketChatError && error.status === 429 && current(signal, event)) {
+        const wait = error.retryIn ?? 3000
+        const bucket = sendAttempts.get(account)
+        if (bucket) bucket.pausedUntil = Math.max(bucket.pausedUntil, Date.now() + wait)
+        return { ...fail(error.message), retryIn: wait }
+      }
       if (error instanceof RocketChatError && error.status === 401 && current(signal, event)) requireToken(signal)
       throw error
     } finally {

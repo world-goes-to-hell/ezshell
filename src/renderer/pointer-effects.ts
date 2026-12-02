@@ -3,6 +3,7 @@ import {
 } from './lib/pointerEffects'
 import { addDesktopMove, createFillTrack, resetFill } from './lib/pointerFill'
 import type { DesktopPointerConfig, DesktopPointerFrame } from './lib/pointerDesktop'
+import { createPointerFrameLoop, sizePointerCanvas } from './lib/pointerFrameLoop'
 import { ghostCursor } from './lib/pointerImages'
 
 declare global {
@@ -18,12 +19,8 @@ let state = createEffectState()
 const track = createFillTrack()
 let prefs: DesktopPointerConfig | undefined
 let config: EffectConfig | undefined
-let frame = 0
-let last = 0
-
 function release() {
-  if (frame) cancelAnimationFrame(frame)
-  frame = 0
+  loop.stop()
   canvas.width = canvas.height = 0
 }
 
@@ -33,29 +30,20 @@ function clear() {
   release()
 }
 
-function draw(time: number) {
-  frame = 0
-  if (!config) return
+const loop = createPointerFrameLoop((time, elapsed) => {
+  if (!config) return false
   const width = window.innerWidth
   const height = window.innerHeight
-  const dpr = Math.min(2, window.devicePixelRatio || 1)
-  const pixelsWide = Math.round(width * dpr)
-  const pixelsHigh = Math.round(height * dpr)
-  if (canvas.width !== pixelsWide || canvas.height !== pixelsHigh) {
-    canvas.width = pixelsWide
-    canvas.height = pixelsHigh
-  }
-  context.setTransform(dpr, 0, 0, dpr, 0, 0)
-  drawFrame(context, state, width, height, time, Math.max(0, Math.min(40, time - last)), config)
-  last = time
-  if (needsFrame(state, config)) frame = requestAnimationFrame(draw)
-  else if (!state.spot.visible) release()
-}
+  sizePointerCanvas(context, width, height, window.devicePixelRatio || 1)
+  drawFrame(context, state, width, height, time, elapsed, config)
+  if (needsFrame(state, config)) return true
+  if (!state.spot.visible) release()
+  return false
+})
 
 function wake() {
-  if (frame || !config || (!state.spot.visible && !needsFrame(state, config))) return
-  last = performance.now()
-  frame = requestAnimationFrame(draw)
+  if (!config || (!state.spot.visible && !needsFrame(state, config))) return
+  loop.wake()
 }
 
 window.pointerEffectsOverlay?.onFrame(packet => {

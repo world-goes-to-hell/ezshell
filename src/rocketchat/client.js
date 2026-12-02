@@ -16,11 +16,12 @@ const ID_PATTERN = /^[A-Za-z0-9]{1,64}$/
 const REACTION_PATTERN = /^:[A-Za-z0-9_+.-]{1,64}:$/
 
 class RocketChatError extends Error {
-  constructor(message, { status, code } = {}) {
+  constructor(message, { status, code, retryIn } = {}) {
     super(message)
     this.name = 'RocketChatError'
     this.status = status
     this.code = code
+    this.retryIn = retryIn
   }
 }
 
@@ -61,6 +62,11 @@ function normalizeRoom(item, previous) {
   const type = item?.t ?? previous?.type
   if (!Object.hasOwn(HISTORY_ENDPOINTS, type) || !isRocketChatId(item?.rid)) return null
   const name = typeof item.name === 'string' ? label(item.name) : previous?.name ?? ''
+  const lastSeen = rocketChatTime(item.ls) ?? previous?.lastSeen ?? ''
+  const unread = item.unread === undefined ? previous?.unread ?? 0 : countOf(item.unread)
+  const mentions = item.userMentions === undefined && item.groupMentions === undefined ? previous?.mentions ?? 0
+    : countOf(item.userMentions) + countOf(item.groupMentions)
+  const nowRead = lastSeen > (previous?.lastSeen ?? '') && unread === 0 && mentions === 0
   return {
     id: item.rid, type, name,
     subscriptionId: isRocketChatId(item._id) ? item._id : previous?.subscriptionId,
@@ -68,10 +74,9 @@ function normalizeRoom(item, previous) {
     encrypted: typeof item.encrypted === 'boolean' ? item.encrypted : previous?.encrypted ?? false,
     archived: typeof item.archived === 'boolean' ? item.archived : previous?.archived ?? false,
     displayName: typeof item.fname === 'string' ? label(item.fname) || name : previous?.displayName || name,
-    unread: item.unread === undefined ? previous?.unread ?? 0 : countOf(item.unread),
-    mentions: item.userMentions === undefined && item.groupMentions === undefined ? previous?.mentions ?? 0
-      : countOf(item.userMentions) + countOf(item.groupMentions),
-    alert: typeof item.alert === 'boolean' ? item.alert : previous?.alert ?? false,
+    lastSeen, unread, mentions,
+    hasUnreadThreads: Array.isArray(item.tunread) ? item.tunread.length > 0 : previous?.hasUnreadThreads ?? false,
+    alert: typeof item.alert === 'boolean' ? item.alert : !nowRead && (previous?.alert ?? false),
     updatedAt: rocketChatTime(item._updatedAt) ?? previous?.updatedAt ?? ''
   }
 }
@@ -107,13 +112,35 @@ const fileIdOf = message => message?.file?._id ?? message?.files?.[0]?._id
 const ambiguousWrite = error => error.code === 'network' || error.code === 'bad-response' || error.status >= 500
 
 // X-RateLimit-Reset is the epoch ms when the window opens again
-function rateLimitWait(response, nowMs) {
+function rateLimitWait(response, nowMs, ceiling = MAX_WAIT_MS) {
   const reset = Number(response.headers.get('x-ratelimit-reset'))
   const retryAfter = Number(response.headers.get('retry-after'))
   let wait = 5000
   if (Number.isFinite(reset) && reset > 0) wait = reset - nowMs
   else if (Number.isFinite(retryAfter) && retryAfter > 0) wait = retryAfter * 1000
-  return Math.min(Math.max(wait, 1000), MAX_WAIT_MS) + 200
+  return Math.min(Math.max(wait, 1000), ceiling) + 200
+}
+
+function missingSendMethod(error) {
+  const code = error?.error
+  const reason = error?.reason || error?.message
+  return code === 'method-not-found' || code === 'error-method-not-found' ||
+    ((code === 404 || code === '404') && typeof reason === 'string' && /\bmethod\b.*\b(?:not found|does not exist)\b/i.test(reason))
+}
+
+function socketSendError(error) {
+  const code = error?.error
+  const status = code === 'too-many-requests' || code === 'error-too-many-requests' ? 429
+    : typeof code === 'number' || typeof code === 'string' ? Number(code) : undefined
+  const rejected = sendRejection(status, code)
+  if (rejected || (status >= 400 && status < 500)) {
+    const wait = error?.details?.timeToReset
+    return new RocketChatError(rejected ?? '로켓챗에서 메시지 전송을 거부했습니다.', {
+      status, code: 'send-rejected',
+      ...(status === 429 && { retryIn: wait > 0 && Number.isFinite(wait) ? Math.min(wait + 200, 300_000) : 3000 })
+    })
+  }
+  return new RocketChatError('메시지 전송 응답을 확인하지 못했습니다.', { code: 'bad-response' })
 }
 
 // Attachment links stay in main. The renderer sees only a display name and kind.
@@ -160,7 +187,8 @@ function createRocketChatClient({
     throw new RocketChatError('유저 ID와 토큰이 필요합니다.', { code: 'no-credentials' })
   }
 
-  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false, requestTimeout = timeoutMs } = {}) {
+  async function request(endpoint, { params = {}, post, rejectWrite = sendRejection, trackTime = false,
+    requestTimeout = timeoutMs, retryRateLimit = true } = {}) {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) query.set(key, String(value))
@@ -187,14 +215,17 @@ function createRocketChatClient({
       } catch {
         throw new RocketChatError('로켓챗 서버에 연결하지 못했습니다.', { code: 'network' })
       }
-      if (!writing && response.status === 429 && attempt < MAX_RETRY_429) {
+      if (!writing && retryRateLimit && response.status === 429 && attempt < MAX_RETRY_429) {
         await sleep(rateLimitWait(response, now()), signal)
         continue
       }
       if (response.status === 401) throw new RocketChatError('토큰이 올바르지 않거나 만료되었습니다.', { status: 401, code: 'unauthorized' })
       const body = response.ok || writing ? await response.json().catch(() => null) : null
       const rejection = writing && rejectWrite(response.status, body?.errorType)
-      if (rejection) throw new RocketChatError(rejection, { status: response.status, code: 'send-rejected' })
+      if (rejection) throw new RocketChatError(rejection, {
+        status: response.status, code: 'send-rejected',
+        ...(response.status === 429 && { retryIn: rateLimitWait(response, now(), 300_000) })
+      })
       if (!response.ok) throw new RocketChatError(`로켓챗 요청이 실패했습니다 (${response.status}).`, { status: response.status, code: 'http' })
       if (!body || typeof body !== 'object' || Array.isArray(body) || body.success === false) {
         throw new RocketChatError('로켓챗 응답을 확인하지 못했습니다.', { code: 'bad-response' })
@@ -324,12 +355,39 @@ function createRocketChatClient({
       return sortRooms((Array.isArray(body.update) ? body.update : []).map(item => normalizeRoom(item)).filter(Boolean))
     },
 
+    async markRoomRead(roomId) {
+      if (!isRocketChatId(roomId)) throw new RocketChatError('열린 대화를 다시 확인해 주세요.')
+      await request('subscriptions.read', { post: { rid: roomId, readThreads: false }, rejectWrite: () => null })
+    },
+
     async threadRoot(roomId, id) {
       const raw = await getMessage(roomId, id)
       if (raw.t || raw.tmid) throw new RocketChatError('스레드의 원본 메시지를 확인하지 못했습니다.')
     },
 
-    async sendMessage(roomId, id, text, threadId = null) {
+    async findReply(roomId, id) {
+      try {
+        const result = await request('chat.getMessage', { params: { msgId: id }, retryRateLimit: false })
+        const raw = checkedMessage(result, roomId, id)
+        return raw.t || raw._hidden ? null : normalizeMessage(raw, username, userId)
+      } catch {
+        return null
+      }
+    },
+
+    async search(roomId, query, offset) {
+      const count = 50
+      const result = await request('chat.search', { params: { roomId, searchText: query, count, offset }, retryRateLimit: false })
+      if (!Array.isArray(result.messages)) throw new RocketChatError('로켓챗 검색 결과를 확인하지 못했습니다.')
+      const page = result.messages.slice(0, count)
+      return {
+        nextOffset: page.length ? offset + page.length : null,
+        messages: page.filter(raw => raw?.rid === roomId && isRocketChatId(raw._id) && rocketChatTime(raw.ts) && !raw.t && !raw._hidden)
+          .map(raw => normalizeMessage(raw, username, userId))
+      }
+    },
+
+    async sendMessage(roomId, id, text, threadId = null, { sendOverSocket, onUnsupported } = {}) {
       if (!isRocketChatId(roomId) || !isRocketChatId(id) || (threadId !== null && !isRocketChatId(threadId))) {
         throw new RocketChatError('메시지를 보낼 방과 스레드를 확인해 주세요.')
       }
@@ -337,6 +395,14 @@ function createRocketChatClient({
       if (invalid) throw new RocketChatError(invalid)
       try {
         const message = { _id: id, rid: roomId, msg: text, ...(threadId && { tmid: threadId }) }
+        const pending = sendOverSocket?.(message)
+        if (pending) {
+          const result = await pending
+          if (!result.error) return confirmedMessage(checkedMessage({ message: result.result }, roomId, id), threadId)
+          if (!missingSendMethod(result.error)) throw socketSendError(result.error)
+          onUnsupported?.()
+        }
+        signal?.throwIfAborted()
         const result = await request('chat.sendMessage', { post: { message, previewUrls: [] } })
         return confirmedMessage(checkedMessage(result, roomId, id), threadId)
       } catch (error) {
@@ -386,12 +452,12 @@ function createRocketChatClient({
 
     // Read a page oldest first. An inclusive boundary and offset keep messages with the same timestamp together.
     // The server may cap count lower than asked, so "more" is only known by getting an empty page.
-    async history(room, { count = 50, latest, oldest, inclusive = false, offset = 0 } = {}) {
+    async history(room, { count = 50, latest, oldest, inclusive = false, offset = 0, retryRateLimit = true } = {}) {
       const endpoint = Object.hasOwn(HISTORY_ENDPOINTS, room?.type) ? HISTORY_ENDPOINTS[room.type] : null
       if (!endpoint || !isRocketChatId(room.id)) throw new RocketChatError('지원하지 않는 방입니다.', { code: 'bad-room' })
       const limit = Math.min(Math.max(Math.trunc(count) || 50, 1), MAX_PAGE)
       const { body, syncSince } = await request(endpoint, {
-        trackTime: true,
+        trackTime: true, retryRateLimit,
         params: { roomId: room.id, count: limit, latest, oldest, inclusive: inclusive ? 'true' : undefined,
           offset: offset || undefined, showThreadMessages: 'true' }
       })

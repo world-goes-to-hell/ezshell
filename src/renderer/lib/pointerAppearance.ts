@@ -19,6 +19,7 @@ import {
 } from './pointerEffects'
 import { effectInk } from './pointerInk'
 import { cursorImageUrl, ghostCursor } from './pointerImages'
+import { createPointerFrameLoop, sizePointerCanvas } from './pointerFrameLoop'
 import { createSystemPointerSync } from './pointerSystem'
 
 function autoCursor(target: Element, x: number, y: number): CursorState {
@@ -78,8 +79,6 @@ function createOverlay(initial: PointerPrefs) {
   document.body.appendChild(canvas)
   const ctx = canvas.getContext('2d')!
   const state = createEffectState()
-  let frame = 0
-  let last = 0
   let ink: { ink: string; dark: boolean } | null = null
   let size = { width: 0, height: 0 }
   // The backing store is sized only while something is drawn (0×0 when stopped gives its memory back)
@@ -99,39 +98,33 @@ function createOverlay(initial: PointerPrefs) {
   const running = () => pageAllowsEffects(page())
 
   const resize = () => {
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
     size = { width: window.innerWidth, height: window.innerHeight }
-    canvas.width = Math.round(size.width * dpr)
-    canvas.height = Math.round(size.height * dpr)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    const dpr = window.devicePixelRatio || 1
+    sizePointerCanvas(ctx, size.width, size.height, dpr)
     sized = true
     // A move to a screen with another scale, or a zoom change: size again
     resolution?.removeEventListener('change', onResolution)
-    resolution = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+    resolution = matchMedia(`(resolution: ${dpr}dppx)`)
     resolution.addEventListener('change', onResolution)
   }
   const onResolution = () => { if (sized) resize() }
   const onResize = () => { if (sized) resize() }
 
-  const tick = (time: number) => {
-    frame = 0
-    const dt = Math.max(0, Math.min(40, time - last))
-    last = time
+  const loop = createPointerFrameLoop((time, dt) => {
     const c = config()
     drawFrame(ctx, state, size.width, size.height, time, dt, c)
-    if (keepRunning(state, c, page())) frame = requestAnimationFrame(tick)
-    else release()
-  }
+    if (keepRunning(state, c, page())) return true
+    release()
+    return false
+  })
   const wake = () => {
-    if (frame || !running()) return
+    if (!running()) return
     if (!sized) resize()
-    last = performance.now()
-    frame = requestAnimationFrame(tick)
+    loop.wake()
   }
   /** Nothing left to draw (or the window went away): the canvas gives its memory back */
   const release = () => {
-    if (frame) cancelAnimationFrame(frame)
-    frame = 0
+    loop.stop()
     canvas.width = 0
     canvas.height = 0
     sized = false
@@ -150,7 +143,7 @@ function createOverlay(initial: PointerPrefs) {
     if (!visible && c.move !== 'spot') return
     addMove(state, c.move, event.clientX, event.clientY, performance.now(), c.moveLevel, c.ink, c.dark, visible,
       c.move === 'ghost' ? () => ghostAt(event, prefs) : undefined)
-    if (visible || frame) wake()
+    if (visible) wake()
   }
   const onDown = (event: PointerEvent) => {
     if (!running()) return
