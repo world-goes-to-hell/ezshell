@@ -71,7 +71,7 @@ function registerDetachedWindows(ctx) {
     state: chatState,
     notify: notifyChatWindow,
     close() { if (chatWindow && !chatWindow.isDestroyed()) chatWindow.close(); },
-    open(roomId, existingOnly) {
+    open(roomId = null, existingOnly = false) {
       if (!chatWindow || chatWindow.isDestroyed()) {
         if (existingOnly) return false;
         const minimum = { width: 460, height: 360 };
@@ -110,9 +110,11 @@ function registerDetachedWindows(ctx) {
         if (chatWindow.isMinimized()) chatWindow.restore();
         if (chatWindow.isVisible()) chatWindow.focus();
       }
-      if (!chatTabs.includes(roomId)) chatTabs = [...chatTabs, roomId];
-      activeChat = roomId;
-      notifyChatWindow('rocketchat-window-tabs', chatState());
+      if (roomId !== null) {
+        if (!chatTabs.includes(roomId)) chatTabs = [...chatTabs, roomId];
+        activeChat = roomId;
+        notifyChatWindow('rocketchat-window-tabs', chatState());
+      }
       return true;
     },
     select(roomId) {

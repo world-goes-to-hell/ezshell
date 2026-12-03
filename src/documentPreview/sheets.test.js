@@ -3,12 +3,14 @@ import { readSheets } from './sheets'
 import { parseXml } from './xml'
 
 const relationshipNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 const relationships = content => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${content}</Relationships>`
 const relation = (id, type, target, mode = '') =>
   `<Relationship Id="${id}" Type="${relationshipNamespace}/${type}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`
 const workbook = content => `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${relationshipNamespace}"><sheets>${content}</sheets></workbook>`
 const worksheet = content => `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${content}</sheetData></worksheet>`
-const odsDocument = content => `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+const odsDocument = content => `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">
   <office:body><office:spreadsheet>${content}</office:spreadsheet></office:body>
 </office:document-content>`
 
@@ -16,9 +18,14 @@ function archive(parts) {
   return {
     names: Object.keys(parts),
     opened: [],
+    imagesRead: [],
     async xml(name) {
       this.opened.push(name)
       return Object.hasOwn(parts, name) ? parseXml(parts[name]) : null
+    },
+    async bytes(name) {
+      this.imagesRead.push(name)
+      return Buffer.isBuffer(parts[name]) ? parts[name] : null
     }
   }
 }
@@ -71,9 +78,62 @@ describe('XLSX preview', () => {
     expect(sheet.rows[0]).toHaveLength(1)
     expect(sheet.rows[0][0]).toBe(value.slice(0, 4096))
   })
+
+  it('anchors embedded and floating pictures by sheet relationships while refusing external and out-of-preview pictures', async () => {
+    const picture = (id, name) => `<pic><nvPicPr><cNvPr descr="${name}"/></nvPicPr><blipFill><blip r:embed="${id}"/></blipFill></pic>`
+    const file = archive({
+      'xl/workbook.xml': workbook('<sheet name="그림" r:id="sheet"/>'),
+      'xl/_rels/workbook.xml.rels': relationships(relation('sheet', 'worksheet', 'worksheets/a.xml') +
+        relation('meta', 'sheetMetadata', 'metadata.xml') + relation('data', 'rdRichValue', 'rich/data.xml') +
+        relation('struct', 'rdRichValueStructure', 'rich/struct.xml') + relation('rels', 'richValueRel', 'rich/images.xml')),
+      'xl/worksheets/a.xml': `<worksheet xmlns:r="${relationshipNamespace}"><sheetData>
+        <row><c r="A1"><v>7</v></c></row><row r="2"><c r="C2" vm="1" t="e"><v>#VALUE!</v></c>
+        <c r="D2" vm="2" t="e"><v>#VALUE!</v></c></row></sheetData><drawing r:id="art"/></worksheet>`,
+      'xl/worksheets/_rels/a.xml.rels': relationships(relation('art', 'drawing', '../drawings/art.xml')),
+      'xl/drawings/art.xml': `<wsDr xmlns:r="${relationshipNamespace}">
+        <twoCellAnchor><from><row>4</row><col>1</col></from>${picture('inside', '셀 위')}</twoCellAnchor>
+        <absoluteAnchor><pos x="609600" y="190500"/>${picture('inside', '절대 좌표')}</absoluteAnchor>
+        <oneCellAnchor><from><row>1000</row><col>0</col></from>${picture('offscreen', '범위 밖')}</oneCellAnchor>
+        <oneCellAnchor><from><row>0</row><col>0</col></from>${picture('external', '외부 주소')}</oneCellAnchor>
+      </wsDr>`,
+      'xl/drawings/_rels/art.xml.rels': relationships(relation('inside', 'image', '../media/image.png') +
+        relation('offscreen', 'image', '../media/oversized.png') + relation('external', 'image', '../media/secret.png', 'External')),
+      'xl/metadata.xml': '<metadata><metadataTypes><metadataType name="XLDAPR"/><metadataType name="XLRICHVALUE"/></metadataTypes>' +
+        '<futureMetadata name="XLRICHVALUE"><bk><extLst><ext><rvb i="0"/></ext></extLst></bk></futureMetadata>' +
+        '<valueMetadata><bk><rc t="2" v="0"/></bk><bk><rc t="1" v="0"/></bk></valueMetadata></metadata>',
+      'xl/rich/data.xml': '<rvData><rv s="0"><v>셀 안</v><v>0</v></rv></rvData>',
+      'xl/rich/struct.xml': '<rvStructures><s t="_localImage"><k n="Text"/><k n="_rvRel:LocalImageIdentifier"/></s></rvStructures>',
+      'xl/rich/images.xml': `<richValueRels xmlns:r="${relationshipNamespace}"><rel r:id="picture"/></richValueRels>`,
+      'xl/rich/_rels/images.xml.rels': relationships(relation('picture', 'image', '../media/image.png')),
+      'xl/media/image.png': png
+    })
+    const [sheet] = (await readSheets('xlsx', file)).sheets
+    expect(sheet.rows).toEqual([['7'], ['', '', '', '#VALUE!']])
+    expect(sheet.images.map(({ row, column, mime, alt }) => [row, column, mime, alt])).toEqual([
+      [1, 2, 'image/png', '셀 안'], [4, 1, 'image/png', '셀 위'], [1, 1, 'image/png', '절대 좌표']
+    ])
+    expect(sheet.truncated).toBe(true)
+    expect(file.imagesRead).toEqual(['xl/media/image.png'])
+  })
 })
 
 describe('ODS preview', () => {
+  it('keeps package pictures in repeated cells and on sheets that only contain images', async () => {
+    const file = archive({
+      'content.xml': odsDocument(`<table:table table:name="그림 표"><table:table-row>
+        <table:table-cell table:number-columns-repeated="2"/>
+        <table:table-cell table:number-columns-repeated="2"><draw:frame><draw:image xlink:href="Pictures/image.png"/><svg:desc>사진</svg:desc></draw:frame></table:table-cell>
+        <table:table-cell><draw:frame><draw:image xlink:href="https://example.invalid/tracker.png"/></draw:frame></table:table-cell>
+        </table:table-row></table:table><table:table table:name="그림만"><table:shapes>
+          <draw:frame svg:x="64px" svg:y="40px"><draw:image xlink:href="./Pictures/image.png"/></draw:frame>
+        </table:shapes></table:table>`),
+      'Pictures/image.png': png
+    })
+    const [table, pictures] = (await readSheets('ods', file)).sheets
+    expect(table.images.map(({ row, column, alt }) => [row, column, alt])).toEqual([[0, 2, '사진'], [0, 3, '사진']])
+    expect(pictures).toMatchObject({ rows: [], images: [{ row: 2, column: 1, mime: 'image/png' }] })
+    expect(file.imagesRead).toEqual(['Pictures/image.png'])
+  })
   it('keeps repeated cells and rows, covers merged cells, and uses stored values without evaluating formulas', async () => {
     const result = await readSheets('ods', archive({
       'content.xml': odsDocument(`<table:table table:name="목록">

@@ -2,6 +2,7 @@
 
 const path = require('node:path').posix
 const { attr, child, descendants, elements, resolvePart, text } = require('./xml')
+const { rasterImageMime } = require('./images')
 
 const MAX_BLOCKS = 800
 const MAX_CHARACTERS = 160_000
@@ -12,15 +13,6 @@ const MAX_IMAGES = 20
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024
 const MAX_ALL_IMAGES_BYTES = 6 * 1024 * 1024
 const MAX_SECTIONS = 48
-
-function imageMime(bytes) {
-  if (bytes.length < 12) return null
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png'
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return 'image/jpeg'
-  if (/^GIF8[79]a$/.test(bytes.toString('ascii', 0, 6))) return 'image/gif'
-  if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
-  return null
-}
 
 function makePreview() {
   const blocks = []
@@ -57,11 +49,12 @@ function makePreview() {
         ...(heading && { heading })
       })
     },
-    table(rows) {
+    table(rows, pictures = []) {
       if (!rows.length) return
-      add({ kind: 'table', rows: bounded(rows, MAX_ROWS).map(row => bounded(row, MAX_COLUMNS).map(copyText)) })
+      add({ kind: 'table', rows: bounded(rows, MAX_ROWS).map(row => bounded(row, MAX_COLUMNS).map(copyText)),
+        ...(pictures.length && { images: pictures }) })
     },
-    async image(read, alt) {
+    async image(read, alt, show = picture => add({ kind: 'image', ...picture })) {
       if (images === 0 || imageBytes === 0) { truncated = true; return }
       let bytes
       try {
@@ -72,11 +65,11 @@ function makePreview() {
         return
       }
       if (!bytes) return
-      const mime = imageMime(bytes)
+      const mime = rasterImageMime(bytes)
       if (!mime) { truncated = true; return }
       imageBytes -= bytes.length
       images--
-      add({ kind: 'image', mime, bytes: Uint8Array.from(bytes), ...(alt && { alt: copyText(alt) }) })
+      show({ mime, bytes: Uint8Array.from(bytes), ...(alt && { alt: copyText(alt) }) })
     }
   }
 }
@@ -150,6 +143,32 @@ function wordCellText(cell) {
   ).join('\n')
 }
 
+async function cellPictures(output, pictures, archive, references, row, column) {
+  for (const { part, alt } of references) {
+    await output.image(limit => archive.bytes(part, limit), alt.slice(0, 200), image => pictures.push({ row, column, ...image }))
+  }
+}
+
+function* wordPictures(node, images) {
+  const properties = descendants(node, 'docPr')[0]
+  const alt = attr(properties, 'descr') || attr(properties, 'title')
+  for (const image of [...descendants(node, 'blip'), ...descendants(node, 'imagedata')]) {
+    const part = images.get(attr(image, 'embed') || attr(image, 'id'))
+    if (part) yield { part, alt }
+  }
+}
+
+function* wordCellPictures(cell, images) {
+  for (const paragraph of descendants(cell, 'p')) {
+    for (const run of walk(paragraph, node => WORD_INLINE.has(node.localName))) {
+      if (run.localName !== 'r') continue
+      for (const part of elements(run)) {
+        if (part.localName === 'drawing' || part.localName === 'pict') yield* wordPictures(part, images)
+      }
+    }
+  }
+}
+
 const WORD_INLINE = new Set(['hyperlink', 'ins', 'moveTo', 'sdt', 'sdtContent', 'smartTag', 'customXml', 'fldSimple'])
 const WORD_BLOCK_WRAPPERS = new Set(['sdt', 'sdtContent', 'ins', 'moveTo', 'customXml'])
 const WORD_NS = /^http:\/\/(?:schemas\.openxmlformats\.org\/wordprocessingml\/2006|purl\.oclc\.org\/ooxml\/wordprocessingml)\/main$/
@@ -177,15 +196,19 @@ async function readDocx(archive, output) {
   for (const node of walk(body, element => WORD_BLOCK_WRAPPERS.has(element.localName))) {
     if (output.full()) { output.omit(); break }
     if (node.localName === 'tbl') {
-      output.table(output.bounded(elements(node, 'tr'), MAX_ROWS).map(row => {
+      const rows = []
+      const pictures = []
+      for (const row of output.bounded(elements(node, 'tr'), MAX_ROWS)) {
         const cells = []
         for (const cell of elements(row, 'tc')) {
           if (cells.length === MAX_COLUMNS) { output.omit(); break }
+          await cellPictures(output, pictures, archive, wordCellPictures(cell, images), rows.length, cells.length)
           cells.push(wordCellText(cell))
           cells.push(...repeated('', positive(attr(child(child(cell, 'tcPr'), 'gridSpan'), 'val')) - 1, MAX_COLUMNS - cells.length, output))
         }
-        return cells
-      }))
+        rows.push(cells)
+      }
+      output.table(rows, pictures)
     }
     if (node.localName !== 'p') continue
     const properties = child(node, 'pPr')
@@ -205,13 +228,9 @@ async function readDocx(archive, output) {
       }
       for (const part of elements(run)) {
         if (part.localName === 'drawing' || part.localName === 'pict') {
-          const alt = attr(descendants(part, 'docPr')[0], 'descr') || attr(descendants(part, 'docPr')[0], 'title')
-          const references = [...descendants(part, 'blip'), ...descendants(part, 'imagedata')]
-          for (const image of references) {
-            const name = images.get(attr(image, 'embed') || attr(image, 'id'))
-            if (!name) continue
+          for (const { part: image, alt } of wordPictures(part, images)) {
             paragraph.flush()
-            await output.image(limit => archive.bytes(name, limit), alt)
+            await output.image(limit => archive.bytes(image, limit), alt)
           }
           continue
         }
@@ -239,25 +258,37 @@ function hwpxPath(known, target) {
   return known.has(absolute) ? absolute : resolvePart('Contents/content.hpf', target)
 }
 
-function hwpxTable(node, output) {
-  return output.bounded(elements(node, 'tr'), MAX_ROWS).map(row => {
+async function hwpxTable(node, output, archive, picturesIn) {
+  const rows = []
+  const pictures = []
+  for (const row of output.bounded(elements(node, 'tr'), MAX_ROWS)) {
     const cells = []
     for (const cell of elements(row, 'tc')) {
       if (cells.length >= MAX_COLUMNS) { output.omit(); break }
+      await cellPictures(output, pictures, archive, picturesIn(cell), rows.length, cells.length)
       const paragraphs = descendants(cell, 'p')
       cells.push(paragraphs.map(paragraph =>
         elements(paragraph, 'run').flatMap(run => elements(run, 't').map(hwpxText)).join('')
       ).join('\n'))
       cells.push(...repeated('', positive(attr(child(cell, 'cellSpan'), 'colSpan')) - 1, MAX_COLUMNS - cells.length, output))
     }
-    return cells
-  })
+    rows.push(cells)
+  }
+  output.table(rows, pictures)
 }
 
 async function readHwpx(archive, output) {
   const known = new Set(archive.names)
   const manifest = await archive.xml('Contents/content.hpf')
   const items = new Map(descendants(manifest, 'item').map(node => [attr(node, 'id'), hwpxPath(known, attr(node, 'href'))]))
+  function* picturesIn(node) {
+    for (const picture of node.localName === 'pic' ? [node] : descendants(node, 'pic')) {
+      const ref = attr(descendants(picture, 'img')[0], 'binaryItemIDRef')
+      if (!ref) continue
+      const part = items.get(ref) ?? archive.names.find(name => name.startsWith(`BinData/${ref}.`))
+      if (part) yield { part, alt: text(child(picture, 'shapeComment')) }
+    }
+  }
   const sections = manifest
     ? descendants(manifest, 'itemref').map(node => items.get(attr(node, 'idref')))
       .filter(name => /^Contents\/section[^/]*\.xml$/i.test(name ?? '') && known.has(name))
@@ -293,14 +324,13 @@ async function readHwpx(archive, output) {
           if (part.localName === 't') paragraph.run({ text: hwpxText(part), ...format })
           if (part.localName === 'tbl') {
             paragraph.flush()
-            output.table(hwpxTable(part, output))
+            await hwpxTable(part, output, archive, picturesIn)
           }
           if (part.localName === 'pic') {
-            const ref = attr(descendants(part, 'img')[0], 'binaryItemIDRef')
-            const image = items.get(ref) ?? archive.names.find(name => name.startsWith(`BinData/${ref}.`))
-            if (!ref || !image) continue
-            paragraph.flush()
-            await output.image(limit => archive.bytes(image, limit), text(child(part, 'shapeComment')))
+            for (const { part: image, alt } of picturesIn(part)) {
+              paragraph.flush()
+              await output.image(limit => archive.bytes(image, limit), alt)
+            }
           }
         }
       }
@@ -323,21 +353,35 @@ function* odtInline(node, inherited = {}, styles = new Map(), depth = 0) {
   }
 }
 
-function odtTableRows(table, output) {
+function odtPicture(frame, archive) {
+  const part = resolvePart('content.xml', attr(child(frame, 'image'), 'href'))
+  return part && archive.names.includes(part) ? { part, alt: text(child(frame, 'desc')) || text(child(frame, 'title')) } : null
+}
+
+async function odtTable(table, output, archive) {
   const rows = []
+  const pictures = []
   for (const row of walk(table, node => ['table-rows', 'table-header-rows', 'table-row-group'].includes(node.localName))) {
     if (row.localName !== 'table-row') continue
     if (rows.length >= MAX_ROWS) { output.omit(); break }
     const cells = []
+    const images = new Map()
     for (const cell of elements(row)) {
       if (cell.localName !== 'table-cell' && cell.localName !== 'covered-table-cell') continue
       if (cells.length >= MAX_COLUMNS) { output.omit(); break }
       const value = elements(cell, 'p').map(p => [...odtInline(p)].map(run => run.text ?? '').join('')).join('\n')
-      cells.push(...repeated(value, positive(attr(cell, 'number-columns-repeated')), MAX_COLUMNS - cells.length, output))
+      const values = repeated(value, positive(attr(cell, 'number-columns-repeated')), MAX_COLUMNS - cells.length, output)
+      const refs = descendants(cell, 'frame').map(frame => odtPicture(frame, archive)).filter(Boolean)
+      if (refs.length) for (let offset = 0; offset < values.length; offset++) images.set(cells.length + offset, refs)
+      cells.push(...values)
     }
-    rows.push(...repeated(cells, positive(attr(row, 'number-rows-repeated')), MAX_ROWS - rows.length, output))
+    const repeatedRows = repeated(cells, positive(attr(row, 'number-rows-repeated')), MAX_ROWS - rows.length, output)
+    for (const repeatedRow of repeatedRows) {
+      for (const [column, refs] of images) await cellPictures(output, pictures, archive, refs, rows.length, column)
+      rows.push(repeatedRow)
+    }
   }
-  return rows
+  output.table(rows, pictures)
 }
 
 async function readOdt(archive, output) {
@@ -361,18 +405,17 @@ async function readOdt(archive, output) {
   const wrappers = new Set(['section', 'list', 'list-item', 'list-header', 'numbered-paragraph'])
   for (const node of walk(body, element => wrappers.has(element.localName))) {
     if (output.full()) { output.omit(); break }
-    if (node.localName === 'table') output.table(odtTableRows(node, output))
+    if (node.localName === 'table') await odtTable(node, output, archive)
     if (node.localName !== 'p' && node.localName !== 'h' && node.localName !== 'frame') continue
     const heading = node.localName === 'h' ? Math.min(6, positive(attr(node, 'outline-level'))) : undefined
     const paragraph = paragraphWriter(output, heading, node.parentNode?.localName === 'list-item' ? '• ' : '')
     const inlines = node.localName === 'frame' ? [{ frame: node }] : odtInline(node, {}, styles)
     for (const run of inlines) {
       if (!run.frame) { paragraph.run(run); continue }
-      const image = child(run.frame, 'image')
-      const target = resolvePart('content.xml', attr(image, 'href'))
-      if (!target || !archive.names.includes(target)) continue
+      const picture = odtPicture(run.frame, archive)
+      if (!picture) continue
       paragraph.flush()
-      await output.image(limit => archive.bytes(target, limit), text(child(run.frame, 'title')))
+      await output.image(limit => archive.bytes(picture.part, limit), picture.alt)
     }
     paragraph.end()
   }

@@ -1,4 +1,4 @@
-/* Light themes that pair with the dark presets (themes/lightPresets.ts holds the same colors).
+/* Light themes (themes/lightPresets.ts holds the same app palettes).
    --on-accent and --error-text are picked for 4.5:1 contrast, as in variables.css. */
 
 /* ===== Catppuccin Latte ===== */
@@ -191,4 +191,86 @@
   --shadow-md: 0 6px 16px rgba(92, 97, 102, 0.12);
   --shadow-lg: 0 12px 32px rgba(92, 97, 102, 0.16);
   --shadow-glow: 0 0 0 1px rgba(255, 170, 51, 0.6);
+}
+
+[data-theme="light-dark-terminal"] {
+  --bg-primary: #f5f6f8;
+  --bg-secondary: #edf0f4;
+  --bg-tertiary: #e3e8ef;
+  --bg-hover: #e5ebf4;
+  --bg-active: #3a68ad;
+  --bg-modifier-hover: rgba(58, 104, 173, 0.08);
+  --bg-modifier-selected: rgba(58, 104, 173, 0.16);
+  --text-primary: #1b2939;
+  --text-secondary: #3f5167;
+  --text-muted: #535f73;
+  --text-link: #286aa5;
+  --accent: #3a68ad;
+  --on-accent: #ffffff;
+  --accent-hover: #305b9c;
+  --accent-active: #284e88;
+  --success: #236443;
+  --warning: #7b4e17;
+  --error: #a8323d;
+  --error-text: #a8323d;
+  --info: #2a5d8e;
+  --border: #c5ceda;
+  --border-strong: #5b6473;
+  --code-keyword: #673e88;
+  --code-string: var(--success);
+  --code-number: var(--warning);
+  --code-function: var(--text-link);
+  --code-property: #344c70;
+  --code-type: #1d606b;
+  --code-tag: var(--error-text);
+  --gradient-accent: linear-gradient(0deg, var(--accent), var(--accent));
+  --gradient-primary: linear-gradient(0deg, var(--bg-primary), var(--bg-primary));
+  --shadow-sm: 0 1px 2px rgba(27, 41, 57, 0.08);
+  --shadow-md: 0 6px 16px rgba(27, 41, 57, 0.14);
+  --shadow-lg: 0 12px 32px rgba(27, 41, 57, 0.2);
+  --shadow-glow: 0 0 0 1px rgba(58, 104, 173, 0.56);
+}
+
+/* Match the padding and scrollbars around a live xterm to its canvas. */
+[data-theme="light-dark-terminal"] :is(.local-terminal-host, .terminal-container, .split-terminal-content, .terminal-window-content):has(> .xterm) {
+  background-color: var(--terminal-background);
+  color-scheme: dark;
+}
+
+[data-theme="celadon-light"] {
+  --bg-primary: #f4f8f4;
+  --bg-secondary: #e8f0e9;
+  --bg-tertiary: #dce8e0;
+  --bg-hover: #e0ede5;
+  --bg-active: #235e51;
+  --bg-modifier-hover: rgba(35, 94, 81, 0.08);
+  --bg-modifier-selected: rgba(35, 94, 81, 0.16);
+  --text-primary: #1d302b;
+  --text-secondary: #344b42;
+  --text-muted: #495e54;
+  --text-link: #1c625f;
+  --accent: #235e51;
+  --on-accent: #ffffff;
+  --accent-hover: #1f5549;
+  --accent-active: #19483e;
+  --success: #2e6541;
+  --warning: #775320;
+  --error: #a23d48;
+  --error-text: #a23d48;
+  --info: #2c5974;
+  --border: #baccc2;
+  --border-strong: #6d8278;
+  --code-keyword: #634888;
+  --code-string: var(--success);
+  --code-number: var(--warning);
+  --code-function: var(--info);
+  --code-property: #36584b;
+  --code-type: var(--text-link);
+  --code-tag: var(--error-text);
+  --gradient-accent: linear-gradient(0deg, var(--accent), var(--accent));
+  --gradient-primary: linear-gradient(0deg, var(--bg-primary), var(--bg-primary));
+  --shadow-sm: 0 1px 2px rgba(29, 48, 43, 0.08);
+  --shadow-md: 0 6px 16px rgba(29, 48, 43, 0.14);
+  --shadow-lg: 0 12px 32px rgba(29, 48, 43, 0.2);
+  --shadow-glow: 0 0 0 1px rgba(35, 94, 81, 0.56);
 }

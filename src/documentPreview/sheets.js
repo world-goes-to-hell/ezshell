@@ -1,7 +1,8 @@
 'use strict'
 
 const path = require('node:path').posix
-const { attr, child, elements, resolvePart, text } = require('./xml')
+const { attr, child, elements, text } = require('./xml')
+const { createImageReader, relationships, xlsxDrawings, xlsxCellPictures, odsPictures } = require('./sheetImages')
 
 const MAX_SHEETS = 32
 const MAX_ROWS = 1000
@@ -23,8 +24,9 @@ function sheetName(name, index) {
   return name.trim().slice(0, 255) || `시트 ${index + 1}`
 }
 
-function createGrid(budget) {
+function createGrid(budget, readImage) {
   const rows = []
+  const images = []
   let truncated = false
   return {
     set(row, column, value) {
@@ -48,24 +50,20 @@ function createGrid(budget) {
       budget.text = availableText - shown.length
       truncated ||= shown.length < value.length
     },
+    async image(row, column, { part, alt }) {
+      if (row < MAX_ROWS && column < MAX_COLUMNS) {
+        const image = await readImage(part).catch(() => null)
+        if (image) {
+          images.push({ row, column, ...image, ...(alt && { alt: alt.slice(0, 200) }) })
+          return true
+        }
+      }
+      truncated = true
+      return false
+    },
     limit() { truncated = true },
-    result(name) { return truncated ? { name, rows, truncated: true } : { name, rows } }
+    result(name) { return { name, rows, ...(images.length && { images }), ...(truncated && { truncated: true }) } }
   }
-}
-
-async function relationships(archive, part) {
-  const name = part ? path.join(path.dirname(part), '_rels', path.basename(part) + '.rels') : '_rels/.rels'
-  const file = (await archive.xml(name))?.documentElement
-  const targets = new Map()
-  for (const relation of elements(file, 'Relationship')) {
-    if (attr(relation, 'TargetMode').toLowerCase() === 'external') continue
-    const target = resolvePart(part, attr(relation, 'Target'))
-    const id = attr(relation, 'Id')
-    if (!target || !id) continue
-    const type = attr(relation, 'Type').split('/').pop()
-    targets.set(id, { target, type })
-  }
-  return targets
 }
 
 // SpreadsheetML strings can be split into rich-text runs. Skip phonetic guide runs.
@@ -103,8 +101,7 @@ function xlsxValue(cell, sharedString) {
   return value
 }
 
-function xlsxRows(worksheet, sharedString, budget, name) {
-  const grid = createGrid(budget)
+async function xlsxRows(worksheet, sharedString, grid, cellPicture) {
   let nextRow = 0
   for (const row of elements(child(worksheet, 'sheetData'), 'row')) {
     const cells = elements(row, 'c')
@@ -113,15 +110,17 @@ function xlsxRows(worksheet, sharedString, budget, name) {
     let nextColumn = 0
     for (const cell of cells) {
       const column = columnOfReference(attr(cell, 'r'), nextColumn)
-      grid.set(rowNumber, column, xlsxValue(cell, sharedString))
+      const picture = attr(cell, 'vm') && cellPicture?.(cell)
+      const shown = picture && await grid.image(rowNumber, column, picture)
+      if (!shown || attr(cell, 't') !== 'e') grid.set(rowNumber, column, xlsxValue(cell, sharedString))
+      if (!cellPicture && attr(cell, 'vm')) grid.limit()
       nextColumn = column + 1
     }
     nextRow = rowNumber + 1
   }
-  return grid.result(name)
 }
 
-async function xlsxSheets(archive, budget) {
+async function xlsxSheets(archive, makeGrid) {
   const root = await relationships(archive, '')
   const workbookPath = [...root.values()].find(relation => relation.type === 'officeDocument')?.target || 'xl/workbook.xml'
   const workbook = (await archive.xml(workbookPath))?.documentElement
@@ -141,11 +140,19 @@ async function xlsxSheets(archive, budget) {
     const relation = parts.get(attr(sheet, 'r:id') || attr(sheet, 'id'))
     return relation?.type === 'worksheet' ? [{ relation, name: sheetName(attr(sheet, 'name'), index) }] : []
   })
+  const cellPicture = await xlsxCellPictures(archive, parts).catch(() => null)
   const sheets = []
   for (const { relation, name } of definitions.slice(0, MAX_SHEETS)) {
     const worksheet = (await archive.xml(relation.target))?.documentElement
     if (worksheet?.localName !== 'worksheet') throw new Error('Invalid worksheet')
-    sheets.push(xlsxRows(worksheet, sharedString, budget, name))
+    const grid = makeGrid()
+    await xlsxRows(worksheet, sharedString, grid, cellPicture)
+    try {
+      for await (const picture of xlsxDrawings(archive, relation.target, worksheet)) {
+        await grid.image(picture.row, picture.column, picture)
+      }
+    } catch { grid.limit() }
+    sheets.push(grid.result(name))
   }
   return { sheets, truncated: sheets.length < declaredSheets.length }
 }
@@ -196,8 +203,18 @@ function odsValue(cell) {
   return attr(cell, 'string-value') || attr(cell, 'date-value') || attr(cell, 'time-value') || attr(cell, 'value')
 }
 
-function odsSheet(sheet, budget, name) {
-  const grid = createGrid(budget)
+async function odsCellImages(cell, grid, row, column, rowRepeat, columnRepeat) {
+  for (const picture of odsPictures(cell)) {
+    for (let y = row; y < Math.min(row + rowRepeat, MAX_ROWS); y++) {
+      for (let x = column; x < Math.min(column + columnRepeat, MAX_COLUMNS); x++) {
+        if (!await grid.image(y, x, picture)) return
+      }
+    }
+    if (row + rowRepeat > MAX_ROWS || column + columnRepeat > MAX_COLUMNS) grid.limit()
+  }
+}
+
+async function odsSheet(sheet, grid, name) {
   let rowNumber = 0
   for (const row of odsRows(sheet)) {
     const rowRepeat = repeatOf(row, 'number-rows-repeated')
@@ -216,25 +233,32 @@ function odsSheet(sheet, budget, name) {
         }
         if (rowNumber + rowRepeat > MAX_ROWS || column + columnRepeat > MAX_COLUMNS) grid.limit()
       }
+      if (child(cell, 'frame') || child(cell, 'p')) await odsCellImages(cell, grid, rowNumber, column, rowRepeat, columnRepeat)
       column = Math.min(Number.MAX_SAFE_INTEGER, column + columnRepeat)
     }
     rowNumber = Math.min(Number.MAX_SAFE_INTEGER, rowNumber + rowRepeat)
   }
+  for (const picture of odsPictures(child(sheet, 'shapes'))) await grid.image(picture.row, picture.column, picture)
   return grid.result(name)
 }
 
-async function odsSheets(archive, budget) {
+async function odsSheets(archive, makeGrid) {
   const root = (await archive.xml('content.xml'))?.documentElement
   const document = child(child(root, 'body'), 'spreadsheet')
   if (!document) throw new Error('Invalid OpenDocument spreadsheet')
   const definitions = elements(document, 'table')
-  const sheets = definitions.slice(0, MAX_SHEETS).map((sheet, index) => odsSheet(sheet, budget, sheetName(attr(sheet, 'name'), index)))
+  const sheets = []
+  for (const sheet of definitions.slice(0, MAX_SHEETS)) {
+    sheets.push(await odsSheet(sheet, makeGrid(), sheetName(attr(sheet, 'name'), sheets.length)))
+  }
   return { sheets, truncated: definitions.length > MAX_SHEETS }
 }
 
 async function readSheets(format, archive) {
   const budget = { cells: MAX_WORKBOOK_CELLS, text: MAX_WORKBOOK_TEXT }
-  const { sheets, truncated } = await (format === 'ods' ? odsSheets(archive, budget) : xlsxSheets(archive, budget))
+  const readImage = createImageReader(archive)
+  const makeGrid = () => createGrid(budget, readImage)
+  const { sheets, truncated } = await (format === 'ods' ? odsSheets(archive, makeGrid) : xlsxSheets(archive, makeGrid))
   return { kind: 'spreadsheet', sheets, ...(truncated ? { truncated: true } : {}) }
 }
 

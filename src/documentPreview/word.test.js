@@ -29,7 +29,8 @@ describe('word document previews', () => {
         '<w:p><w:pPr><w:pStyle w:val="LocalTitle"/></w:pPr><w:r><w:t>안내</w:t></w:r></w:p>' +
         '<w:p><w:ins><w:r><w:rPr><w:b/><w:i/><w:u w:val="single"/></w:rPr><w:t>본문</w:t><w:tab/><w:t>002</w:t></w:r></w:ins>' +
         '<w:del><w:r><w:t>삭제된 원문</w:t></w:r></w:del></w:p>' +
-        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>첫 셀</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>끝 셀</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+        '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>첫 셀</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>끝 셀</w:t>' +
+        '<w:drawing><a:blip r:embed="internal"/></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl>' +
         '<w:p><w:r><w:drawing><a:blip r:embed="internal"/><a:blip r:embed="external"/><a:blip r:embed="traversal"/></w:drawing></w:r></w:p>' +
         '</w:body></w:document>',
       'custom/_rels/body.xml.rels': '<Relationships><Relationship Id="style" Type="' + relations + '/styles" Target="format.xml"/>' +
@@ -45,11 +46,11 @@ describe('word document previews', () => {
       blocks: [
         { kind: 'paragraph', heading: 2, runs: [{ text: '안내' }] },
         { kind: 'paragraph', runs: ['본문', '\t', '002'].map(text => ({ text, bold: true, italic: true, underline: true })) },
-        { kind: 'table', rows: [['첫 셀', '끝 셀']] },
+        { kind: 'table', rows: [['첫 셀', '끝 셀']], images: [{ row: 0, column: 1, mime: 'image/png', bytes: Uint8Array.from(png) }] },
         { kind: 'image', mime: 'image/png', bytes: Uint8Array.from(png) }
       ]
     })
-    expect(zip.opened).toEqual(['media/thumbnail.png'])
+    expect(zip.opened).toEqual(['media/thumbnail.png', 'media/thumbnail.png'])
   })
 
   it('reads HWPX spine order and preserves inline objects between text blocks', async () => {
@@ -61,7 +62,8 @@ describe('word document previews', () => {
       'Contents/header.xml': '<hh:head xmlns:hh="' + hancom + '/head"><hh:refList><hh:charPr id="4"><hh:bold/><hh:italic/></hh:charPr></hh:refList></hh:head>',
       'Contents/section0.xml': section('<hp:p><hp:run><hp:t>마지막</hp:t></hp:run></hp:p>'),
       'Contents/section1.xml': section('<hp:p><hp:run charPrIDRef="4"><hp:t>앞<hp:lineBreak/></hp:t></hp:run></hp:p>' +
-        '<hp:p><hp:run><hp:t>표 앞</hp:t><hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>0100</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl>' +
+        '<hp:p><hp:run><hp:t>표 앞</hp:t><hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run><hp:t>0100</hp:t>' +
+        '<hp:pic><hc:img binaryItemIDRef="image1"/></hp:pic></hp:run></hp:p></hp:subList></hp:tc></hp:tr></hp:tbl>' +
         '<hp:pic><hc:img binaryItemIDRef="image1"/><hp:shapeComment>사진</hp:shapeComment></hp:pic><hp:t>사진 뒤</hp:t></hp:run></hp:p>'),
       'BinData/image1.png': png
     })
@@ -69,7 +71,7 @@ describe('word document previews', () => {
     expect(preview.blocks).toEqual([
       { kind: 'paragraph', runs: [{ text: '앞\n', bold: true, italic: true }] },
       { kind: 'paragraph', runs: [{ text: '표 앞' }] },
-      { kind: 'table', rows: [['0100']] },
+      { kind: 'table', rows: [['0100']], images: [{ row: 0, column: 0, mime: 'image/png', bytes: Uint8Array.from(png) }] },
       { kind: 'image', alt: '사진', mime: 'image/png', bytes: Uint8Array.from(png) },
       { kind: 'paragraph', runs: [{ text: '사진 뒤' }] },
       { kind: 'paragraph', runs: [{ text: '마지막' }] }
@@ -91,6 +93,24 @@ describe('word document previews', () => {
     expect(result.blocks[2].rows[0]).toEqual(Array(32).fill('001'))
   })
 
+  it('keeps ODT pictures in the document body and in the row and column of their table cell', async () => {
+    const frame = '<draw:frame><draw:image xlink:href="Pictures/photo.png"/><svg:desc>사진</svg:desc></draw:frame>'
+    const zip = archive({
+      'content.xml': `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
+        <office:body><office:text><text:p>${frame}</text:p><table:table><table:table-row>
+          <table:table-cell><text:p>글</text:p></table:table-cell><table:table-cell><text:p>${frame}</text:p></table:table-cell>
+        </table:table-row></table:table></office:text></office:body></office:document-content>`,
+      'Pictures/photo.png': png
+    })
+    const result = await readWord('odt', zip)
+    expect(result.blocks).toEqual([
+      { kind: 'image', mime: 'image/png', bytes: Uint8Array.from(png), alt: '사진' },
+      { kind: 'table', rows: [['글', '']], images: [{ row: 0, column: 1, mime: 'image/png', bytes: Uint8Array.from(png), alt: '사진' }] }
+    ])
+  })
+
   it('reads HWP5 CFB sections in numeric order, strips controls, and resolves included pictures', async () => {
     const data = cfb.utils.cfb_new()
     const header = Buffer.alloc(256)
@@ -110,12 +130,16 @@ describe('word document previews', () => {
     const paragraph = payload => Buffer.concat([record(66, 0, Buffer.alloc(22)), record(67, 1, payload)])
     const picture = Buffer.alloc(73)
     picture.writeUInt16LE(2, 71)
+    const table = Buffer.alloc(8)
+    table.writeUInt16LE(1, 4)
+    table.writeUInt16LE(1, 6)
     const chapter = text => deflateRawSync(paragraph(Buffer.from(text + '\r', 'utf16le')))
     cfb.utils.cfb_add(data, 'BodyText/Section10', chapter('맨 뒤'))
     cfb.utils.cfb_add(data, 'BodyText/Section2', chapter('다음 구역'))
     cfb.utils.cfb_add(data, 'BodyText/Section0', deflateRawSync(Buffer.concat([
       paragraph(Buffer.concat([control, Buffer.from('첫 구역\r', 'utf16le')])),
-      record(85, 3, picture)
+      record(85, 3, picture),
+      record(71, 1, Buffer.from(' lbt')), record(77, 2, table), record(72, 2, Buffer.alloc(32)), record(85, 5, picture)
     ])))
     cfb.utils.cfb_add(data, 'DocInfo', deflateRawSync(Buffer.concat([
       record(18, 0, Buffer.alloc(6)), // Linked picture
@@ -126,6 +150,7 @@ describe('word document previews', () => {
     expect((await readWord('hwp', null, bytes)).blocks).toEqual([
       { kind: 'paragraph', runs: [{ text: '첫 구역' }] },
       { kind: 'image', mime: 'image/png', bytes: Uint8Array.from(png) },
+      { kind: 'table', rows: [['']], images: [{ row: 0, column: 0, mime: 'image/png', bytes: Uint8Array.from(png) }] },
       { kind: 'paragraph', runs: [{ text: '다음 구역' }] },
       { kind: 'paragraph', runs: [{ text: '맨 뒤' }] }
     ])

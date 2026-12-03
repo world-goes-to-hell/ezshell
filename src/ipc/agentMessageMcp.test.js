@@ -340,6 +340,105 @@ describe('the MCP bridge for an agent started in a local terminal', () => {
     }
   })
 
+  it('restores a long-running typed Claude only with its exact credential and the same CLI during handoff', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-expired-mcp-handoff-'))
+    const sockets = []
+    const ids = new Map()
+    let at = Date.now()
+    let sameLiveCli = true
+    const start = options => createAgentMessages({
+      notify: () => {}, isLocked: () => false, now: () => at,
+      bindLocalAgent: async ({ shellId }) => ({ agentId, authorizeBinding }) => {
+        authorizeBinding(ids.get(shellId), false, sameLiveCli)
+        if (!ids.has(shellId)) ids.set(shellId, agentId)
+        return { agentId: ids.get(shellId), shellId, detach: () => true }
+      },
+      ...options
+    })
+    const old = start()
+    let next
+    try {
+      await old.ready()
+      const first = old.registerShell('local:1')
+      const late = old.registerShell('local:2')
+      const connect = (shell, reconnectToken) => watch(shell.EZSHELL_AGENT_PIPE, {
+        shellToken: shell.EZSHELL_SHELL_TOKEN, cwd: root, kind: 'claude', reconnectToken
+      }, sockets)
+      const before = (await connect(first)).result
+      const lateBefore = (await connect(late)).result
+      expect(before.success && lateBefore.success).toBe(true)
+      old.sendAsUser({ to: ids.get('local:1'), text: '메시지 유지' })
+
+      at += 25 * 60 * 60 * 1000
+      const record = old.exportHandoff()
+      old.stop({ handOver: true })
+      next = start({ handoffEndpoint: record.endpoint })
+      await next.ready()
+      expect(next.importHandoff(record)).toBe(true)
+      next.retireLostShells(['local:1', 'local:2'])
+
+      sameLiveCli = false
+      expect((await connect(first, before.reconnectToken)).result.success).toBe(false)
+      sameLiveCli = true
+      expect((await connect(first, lateBefore.reconnectToken)).result.success).toBe(false)
+      const restored = (await connect(first, before.reconnectToken)).result
+      expect(restored.success).toBe(true)
+      expect(restored.reconnectToken).not.toBe(before.reconnectToken)
+      expect((await connect(first, before.reconnectToken)).result.success).toBe(false)
+      expect(await rpc({ method: 'inbox', unread: true }, { pipe: first.EZSHELL_AGENT_PIPE, token: restored.token }))
+        .toMatchObject({ success: true, messages: [{ to: ids.get('local:1'), text: '메시지 유지' }] })
+
+      at += 5 * 60 * 1000
+      expect((await connect(late, lateBefore.reconnectToken)).result.success).toBe(false)
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      next?.stop()
+      old.stop()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the local shell handoff when Aside is connected and retires old clients with no shell', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-standalone-mcp-handoff-'))
+    const bridgeFile = path.join(root, 'agent-message-connection')
+    const sockets = []
+    const start = options => createAgentMessages({ notify: () => {}, isLocked: () => false, bridgeFile, ...options })
+    const old = start()
+    let next
+    try {
+      await old.enableExternalBridge()
+      const [, , pipe, token] = fs.readFileSync(bridgeFile, 'utf8').split(/\r?\n/)
+      const managed = old.register('codex', 'local:1', root, {}).env
+      const aside = (await watch(pipe, { token, kind: 'aside', cwd: root }, sockets)).result
+      const external = (await watch(pipe, { token, kind: 'claude', cwd: root }, sockets)).result
+      expect(aside.success && external.success).toBe(true)
+      const asideId = old.snapshot().agents.find(agent => agent.kind === 'aside').id
+      old.sendAsUser({ to: asideId, text: '이전 Aside 메시지' })
+
+      const record = old.exportHandoff()
+      old.stop({ handOver: true })
+      next = start({ handoffEndpoint: record.endpoint })
+      await next.enableExternalBridge()
+      expect(next.importHandoff(record)).toBe(true)
+      expect((await watch(pipe, { token: aside.token, kind: 'aside', cwd: root }, sockets)).result.success).toBe(false)
+      expect((await watch(pipe, { token: external.token, cwd: root }, sockets)).result.success).toBe(false)
+      next.retireLostShells(['local:1'])
+
+      expect(next.snapshot().agents).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: asideId, active: false, status: 'ended' }),
+        expect.objectContaining({ id: managed.EZSHELL_AGENT_ID, active: true })
+      ]))
+      expect(next.snapshot().agents).toHaveLength(2)
+      expect(next.snapshot().messages).toMatchObject([{ to: asideId, text: '이전 Aside 메시지' }])
+      expect((await watch(pipe, { token: managed.EZSHELL_AGENT_TOKEN, cwd: root }, sockets)).result.success).toBe(true)
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      next?.stop()
+      old.stop()
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('requires the sleeping shell to authorize its first wake lease', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-wake-credential-'))
     const bridgeFile = path.join(root, 'agent-message-connection')

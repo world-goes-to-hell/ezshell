@@ -20,6 +20,7 @@ const { check, finish } = createChecks()
 
   const rootVar = name => js(`document.documentElement.style.getPropertyValue('${name}')`)
   const card = selector => `document.querySelector('.pointer-settings ${selector}')`
+  const states = ['default', 'pointer', 'text', 'wait', 'progress', 'not-allowed', 'grab', 'grabbing', 'col-resize', 'row-resize', 'crosshair']
   const pick = async selector => {
     await js(`${card(selector)}.scrollIntoView({ block: 'center' })`)
     await sleep(150)
@@ -39,8 +40,79 @@ const { check, finish } = createChecks()
   const previews = `[...document.querySelectorAll('.pointer-settings [data-set] img')]`
   await js(`Promise.all(${previews}.map(img => img.decode().catch(() => null)))`)
   check('each set card previews three pointers from blob: images', await until(`
-    ${previews}.length === 54 && ${previews}.every(img => img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0)
-  `, 4000), await js(`${previews}.filter(img => !(img.complete && img.naturalWidth > 0)).map(img => img.closest('[data-set]').dataset.set + ':' + img.naturalWidth).slice(0, 6).join(' ')`))
+    ${previews}.length === 54 && ${previews}.every(img => img.src.startsWith('blob:') && img.complete && img.naturalWidth === 32 && img.naturalHeight === 32)
+  `, 4000), await js(`${previews}.filter(img => !(img.complete && img.naturalWidth === 32)).map(img => img.closest('[data-set]').dataset.set + ':' + img.naturalWidth).slice(0, 6).join(' ')`))
+
+  // Read exactly the images and hotspots that the app applies, at all supported sizes.
+  const graphics = await js(String.raw`(async () => {
+    const key = 'pointerPrefs'
+    const saved = localStorage.getItem(key)
+    const prefs = JSON.parse(saved ?? '{}')
+    const sets = [...document.querySelectorAll('.pointer-settings [data-set]')]
+      .map(card => card.dataset.set).filter(set => set !== 'system')
+    const samples = []
+    try {
+      for (const set of sets) {
+        for (const size of [32, 48, 64]) {
+          localStorage.setItem(key, JSON.stringify({ ...prefs, set, size }))
+          dispatchEvent(new StorageEvent('storage', { key }))
+          for (const state of ${JSON.stringify(states)}) {
+            const css = document.documentElement.style.getPropertyValue('--ez-cursor-' + state)
+            samples.push({ set, size, state, css })
+          }
+        }
+      }
+    } finally {
+      if (saved === null) localStorage.removeItem(key)
+      else localStorage.setItem(key, saved)
+      dispatchEvent(new StorageEvent('storage', { key }))
+    }
+
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const failures = []
+    for (const { set, size, state, css } of samples) {
+      const label = set + '/' + size + '/' + state
+      const match = /^url\("(blob:[^"]+)"\) (\d+) (\d+), /.exec(css)
+      if (!match) {
+        failures.push(label + ' missing CSS image')
+        continue
+      }
+      const [, url, x, y] = match
+      const img = new Image()
+      img.src = url
+      const decoded = await img.decode().then(() => true, () => false)
+      if (!decoded || img.naturalWidth !== size || img.naturalHeight !== size) {
+        failures.push(label + ' invalid image size')
+        continue
+      }
+      canvas.width = canvas.height = size
+      ctx.drawImage(img, 0, 0)
+      const pixels = ctx.getImageData(0, 0, size, size).data
+      // Leave room for faint antialiasing pixels along the border.
+      const visible = (x, y) => pixels[4 * (y * size + x) + 3] >= 100
+      const border = size - 1
+      const indices = Array.from({ length: size }, (_, i) => i)
+      if (indices.some(i =>
+        visible(i, 0) || visible(i, border) || visible(0, i) || visible(border, i))) {
+        failures.push(label + ' touches image border')
+      }
+      if (['default', 'pointer', 'progress'].includes(state) &&
+          (Number(x) >= size || Number(y) >= size || !visible(Number(x), Number(y)))) {
+        failures.push(label + ' hotspot misses artwork')
+      }
+      if (state === 'text') {
+        const columns = indices.filter(x => indices.some(y => visible(x, y)))
+        const width = columns.length ? columns.at(-1) - columns[0] + 1 : 0
+        if (!width || width > Math.ceil(9 * size / 32)) {
+          failures.push(label + ' I-beam width is ' + width + 'px')
+        }
+      }
+    }
+    return { count: samples.length, failures }
+  })()`)
+  check('custom pointers fit the bitmap, clickable hotspots land on the image, and I-beams stay narrow',
+    graphics.count === 17 * states.length * 3 && graphics.failures.length === 0, JSON.stringify(graphics.failures.slice(0, 12)))
 
   await pick('[data-set="moon"]')
   check('a new set can be selected and saved', await until(`
@@ -51,7 +123,6 @@ const { check, finish } = createChecks()
   await shot('pointer-settings-new-sets')
   await pick('[data-set="paw"]')
   check('choosing a set marks it and sets the root', await until(`document.documentElement.dataset.cursorSet === 'paw' && ${card('[data-set="paw"]')}.getAttribute('aria-checked') === 'true'`))
-  const states = ['default', 'pointer', 'text', 'wait', 'progress', 'not-allowed', 'grab', 'grabbing', 'col-resize', 'row-resize', 'crosshair']
   const values = await js(`(${JSON.stringify(states)}).map(state => document.documentElement.style.getPropertyValue('--ez-cursor-' + state))`)
   check('all eleven cursor variables are blob: images with the OS pointer as fallback',
     values.every((value, i) => /^url\("blob:[^"]+"\) \d+ \d+, /.test(value) && value.endsWith(', ' + states[i])), values[0])
@@ -82,7 +153,7 @@ const { check, finish } = createChecks()
   const big = await rootVar('--ez-cursor-default')
   // Read through an image (the page's CSP refuses fetch of blob: URLs, which is fine: only images use them)
   const bigWidth = await js(`(() => { const img = new Image(); img.src = ${JSON.stringify(big.match(/blob:[^"]+/)?.[0] ?? '')}; return img.decode().then(() => img.naturalWidth, () => 0) })()`)
-  check('the largest size draws a 64px image and scales the hotspot to the arrow tip', / 3 3, default$/.test(big) && bigWidth === 64, `${big} (${bigWidth}px)`)
+  check('the largest size draws a 64px image and scales the hotspot to the arrow tip', / 7 7, default$/.test(big) && bigWidth === 64, `${big} (${bigWidth}px)`)
 
   // A small titled button near the top has room for its hint below, but not for the cursor at the old gap.
   const hint = '포인터 크기 확인'

@@ -417,8 +417,10 @@ describe('the quick screen capture', () => {
       { listAgents: () => [agent], storeAttachment, sendCapture, onSent }
     )
     expect(await capture.start()).toBe(true)
-    const projects = [{ folder: agent.cwd, name: `${path.basename(process.cwd())} / service`, agents: [agent] }]
-    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects.map(project => ({ ...project, short: 'service', agents: [{ ...agent, place: null }], terminals: [] })))}, "", null, null, "list", null)`)
+    const { id, kind, cwd, role } = agent
+    const projects = [{ folder: cwd, name: `${path.basename(process.cwd())} / service`,
+      agents: [{ id, kind, cwd, role, place: null }], short: 'service', terminals: [] }]
+    expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(`window.chooseCaptureTarget(${JSON.stringify(projects)}, "", null, null, "list", null)`)
     expect(windows[0].webContents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('다시 시도'))
     expect(sendCapture).toHaveBeenCalledTimes(2)
     expect(onSent).toHaveBeenCalledExactlyOnceWith(agent)
@@ -600,7 +602,7 @@ describe('the quick work picker layout view', () => {
     expect(cleanPaneMap(null)).toEqual([])
   })
 
-  it('draws each tab holding the project agents, names other projects and plain shells, and keeps shell ids in main', () => {
+  it('draws the agents of every project in a shared tab and keeps shell ids in main', () => {
     const root = path.resolve('work', 'shop')
     const own = { id: 'claude-1', shellId: 'local:1', cwd: root }
     const nested = { id: 'codex-2', shellId: 'local:2', cwd: path.join(root, 'backend') }
@@ -618,10 +620,10 @@ describe('the quick work picker layout view', () => {
     expect(shop.agents.map(agent => agent.place)).toEqual([null, 'backend'])
     expect(shop.terminals).toEqual([{ title: '터미널 1', panes: [
       { x: 0, y: 0, w: 0.5, h: 1, agentId: 'claude-1', elsewhere: false },
-      { x: 0.5, y: 0, w: 0.5, h: 0.5, agentId: null, elsewhere: true },
+      { x: 0.5, y: 0, w: 0.5, h: 0.5, agentId: 'codex-9', elsewhere: true },
       { x: 0.5, y: 0.5, w: 0.5, h: 0.5, agentId: null, elsewhere: false }
     ] }])
-    expect(JSON.stringify(shop)).not.toContain('"shellId":"local:9"')
+    expect(JSON.stringify(shop)).not.toContain('"shellId"')
     // The agents main sends to are left as they were
     expect(projects[0].agents[1]).not.toHaveProperty('place')
   })

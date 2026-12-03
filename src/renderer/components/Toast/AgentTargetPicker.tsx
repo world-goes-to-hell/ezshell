@@ -92,20 +92,22 @@ export function AgentTargetPicker({ agents, agentId, disabled, onChange }: {
     void window.electronAPI.agentSendTargetView?.(next).catch(() => {})
   }
 
-  function agentButton(agent: AgentMessageSession, style?: CSSProperties) {
+  function agentButton(project: Project, agent: AgentMessageSession, style?: CSSProperties) {
+    const otherProject = project !== current
     return <button key={agent.id} type="button" className="agent-target-agent" data-agent-id={agent.id}
       data-status={agent.status} aria-pressed={agent.id === agentId} disabled={disabled} style={style}
-      title={agent.cwd ?? undefined} onClick={() => onChange(agent.id, current?.folder || null)}>
+      title={agent.cwd ?? undefined} onClick={() => onChange(agent.id, project.folder || null)}>
       <span className="agent-target-agent-name">{agentIdentityLabel(agent)}</span>
       <span className="agent-target-agent-meta">
         {agent.kind === 'claude' ? 'Claude Code' : agent.kind === 'codex' ? 'Codex' : agent.kind}
         {STATUS[agent.status ?? ''] ? ` · ${STATUS[agent.status ?? '']}` : ''}
+        {otherProject && ` · ${project.name}`}
       </span>
     </button>
   }
 
   function terminalLayout(project: Project) {
-    const byId = new Map(project.agents.map(agent => [agent.id, agent]))
+    const byId = new Map(projects.flatMap(owner => owner.agents.map(agent => [agent.id, { owner, agent }] as const)))
     const placed = new Set<string>()
     const tabs = project.terminals.map(({ title, panes }, tabIndex) => {
       const columns = paneTracks(panes, 'x', 'w')
@@ -121,10 +123,12 @@ export function AgentTargetPicker({ agents, agentId, disabled, onChange }: {
             const gridRow = rows.spans[index]
             if (!gridColumn || !gridRow) return null
             const style = { gridColumn, gridRow }
-            const agent = pane.agentId && byId.get(pane.agentId)
-            if (!agent) return <span className="agent-target-pane-empty" key={index} style={style}>{pane.elsewhere ? '다른 프로젝트' : '셸'}</span>
-            placed.add(agent.id)
-            return agentButton(agent, style)
+            const target = pane.agentId ? byId.get(pane.agentId) : undefined
+            if (!target) return <span className="agent-target-pane-empty" key={index} style={style}>
+              {pane.agentId ? '전송 불가' : '셸'}
+            </span>
+            placed.add(target.agent.id)
+            return agentButton(target.owner, target.agent, style)
           })}
         </div>
       </div>
@@ -134,7 +138,7 @@ export function AgentTargetPicker({ agents, agentId, disabled, onChange }: {
       {tabs}
       {remaining.length > 0 && <div className="agent-target-layout-rest">
         <small>{tabs.length ? '칸 배치 밖의 에이전트' : '칸 배치를 확인할 수 없는 에이전트'}</small>
-        {remaining.map(agent => agentButton(agent))}
+        {remaining.map(agent => agentButton(project, agent))}
       </div>}
     </>
   }
@@ -195,7 +199,7 @@ export function AgentTargetPicker({ agents, agentId, disabled, onChange }: {
             </div>
           </div>
           <div className="agent-target-agent-list" role="group" aria-label="에이전트" onKeyDown={event => moveFocus(event, '.agent-target-agent')}>
-            {current && (view === 'layout' ? terminalLayout(current) : current.agents.map(agent => agentButton(agent)))}
+            {current && (view === 'layout' ? terminalLayout(current) : current.agents.map(agent => agentButton(current, agent)))}
           </div>
         </div>
       </div>

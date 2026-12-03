@@ -63,30 +63,42 @@ interface Tools {
 }
 
 const ARROW = 'M6 3V24.5L11 19.7L14.4 27.2L18.2 25.5L14.8 18.1H21.4Z'
-/** Where the arrow's visible tip goes (also its hotspot): inside the image, so no edge cuts it off */
-export const ARROW_TIP = 1.5
-// The outline reaches past the tip vertex along this direction (away from the arrow's inside angle).
-// Its sharp corner is folded (miter limit) so it reaches about half the outline width, like a round one:
-// a full miter at that angle went 2.65 times as far, past the top of the image.
-const TIP_OUT = [0.387, 0.922] as const
-const tipReach = (style: Pick<Style, 'sw'>, k: number) => style.sw * k
-const RESIZE = '<path d="M3.5 16L10 10.5V21.5Z"/><path d="M28.5 16L22 10.5V21.5Z"/><rect x="9" y="14.8" width="14" height="2.4"/><rect x="14.5" y="6" width="3" height="20" rx="1.5"/>'
+/** The vertex and hotspot share a position on the grid, with room for the outline. */
+const ARROW_TIP = 3.5
+const ARROW_SCALE = 0.9
+const HAND = '<path d="M11 17.4V6C11 4.1 12 3 13.5 3S16 4.1 16 6V13C17.2 11.7 19.4 12 20 14' +
+  'C21.3 13 23.5 13.5 24 15.4C25.6 14.9 27 15.8 27 17.6V21C27 24 24.5 26 23.5 28H13' +
+  'C12 26.2 10.9 24.4 9.6 23L5.8 18.8C4.6 17.5 4.9 15.7 6.3 14.9C7.4 14.2 8.4 14.8 9.2 15.6Z"/>'
+const OPEN_HAND = '<path d="M9 16V10.3C9 8.1 11.7 7.5 12.6 9.3V7.2C12.6 4.9 16.1 4.6 16.6 6.9' +
+  'C17.3 5.3 20.1 5.6 20.4 7.6V9C21.3 7.3 24.3 7.5 24.8 9.6L26 17.8' +
+  'C26.5 22.2 24.8 25.1 23.1 28H12.7C11.4 25.2 9.8 23 7.9 21L5.4 18.5' +
+  'C4.1 17.1 4.8 15.3 6.3 14.9C7.2 14.7 8.2 15.2 9 16Z"/>'
+const CLOSED_HAND = '<path d="M8.2 16.6V13.4C8.2 11 11 10.2 12.6 11.8C12.9 9 16.2 8.2 17.7 10.5' +
+  'C19.1 8.9 22.1 9.8 22.5 12C24.4 10.9 26.2 12.3 26.5 14.2L26.8 19.8' +
+  'C27 23.2 24.8 25.6 23.3 28H12.7C11.7 25.6 10.1 23.7 8.5 21.8L6.5 19.5' +
+  'C5.2 18 6.4 16.2 8.2 16.6Z"/>'
+const RESIZE = '<path d="M5 16L11 11V14.5H14.5V6H17.5V14.5H21V11L27 16L21 21V17.5H17.5V26H14.5V17.5H11V21Z" stroke-miterlimit="2"/>'
 
 /**
  * The text pointer (I-beam). Its stem is a 1-unit line on the hotspot's pixel column (x 16..17) with at most a
  * 1-unit outline, whatever the set's line width: a stem as wide as a character (the high contrast one was 7 units)
- * hid which gap between two characters a drag starts from. The serifs keep the set's width so it stays visible.
+ * hid which gap between two characters a drag starts from.
  */
 export const TEXT_STEM = { x: 16.5, width: 1, maxOutline: 1 }
 function textBeam(o: Style, outline: string) {
   const edge = Math.min(o.sw, TEXT_STEM.maxOutline)
-  const serifs = `M${TEXT_STEM.x - 4.5} 5h9M${TEXT_STEM.x - 4.5} 27h9`
+  const serifWidth = Math.min(o.lw, 2)
+  const serifOutline = serifWidth + edge * 2
+  // Round caps add half the outlined stroke at each end. Count that in the 9-unit width.
+  const serifLength = 9 - (o.cap === 'round' ? serifOutline : 0)
+  const serifX = TEXT_STEM.x - serifLength / 2
+  const serifs = `M${serifX} 5h${serifLength}M${serifX} 27h${serifLength}`
   const stem = `M${TEXT_STEM.x} 5v22`
   // Every outline first, then the colors: the stem's outline does not cut through the serifs
   return `<g fill="none" stroke-linecap="${o.cap}" stroke-linejoin="${o.join}">` +
-    `<path d="${serifs}" stroke="${outline}" stroke-width="${o.lw + o.sw * 2}"/>` +
+    `<path d="${serifs}" stroke="${outline}" stroke-width="${serifOutline}"/>` +
     `<path d="${stem}" stroke="${outline}" stroke-width="${TEXT_STEM.width + edge * 2}" stroke-linecap="butt"/>` +
-    `<path d="${serifs}" stroke="${o.line}" stroke-width="${o.lw}"/>` +
+    `<path d="${serifs}" stroke="${o.line}" stroke-width="${serifWidth}"/>` +
     `<path d="${stem}" stroke="${o.line}" stroke-width="${TEXT_STEM.width}" stroke-linecap="butt"/></g>`
 }
 
@@ -101,19 +113,15 @@ function vectorSet(style: Partial<Style>, override?: (tools: Tools) => Partial<S
     `<g fill="${o.stroke}" stroke="${o.stroke}" stroke-width="${o.sw * 2}" stroke-linejoin="${o.join}" stroke-linecap="${o.cap}">${inner}</g><g fill="${fill || o.fill}">${inner}</g>`
   const line = (d: string, color: string, width: number) =>
     `<g fill="none" stroke-linecap="${o.cap}" stroke-linejoin="${o.join}"><path d="${d}" stroke="${outline}" stroke-width="${width + o.sw * 2}"/><path d="${d}" stroke="${color}" stroke-width="${width}"/></g>`
-  const arrow = (extra = o.arrowDetail, k = o.k, fill?: string) => {
-    const reach = tipReach(o, k)
-    const x = ARROW_TIP + reach * TIP_OUT[0]
-    const y = ARROW_TIP + reach * TIP_OUT[1]
-    return `<g transform="translate(${x.toFixed(2)} ${y.toFixed(2)}) scale(${k}) translate(-6 -3)">${two(`<path d="${o.arrowPath}" stroke-miterlimit="2"/>`, fill)}${extra}</g>`
-  }
-  const handShape = '<rect x="11" y="3" width="5" height="16" rx="2.5"/><rect x="7" y="14" width="19" height="14" rx="6"/>'
+  const arrow = (extra = o.arrowDetail, k = o.k, fill?: string) =>
+    `<g transform="translate(${ARROW_TIP} ${ARROW_TIP}) scale(${(k * ARROW_SCALE).toFixed(3)}) translate(-6 -3)">${two(`<path d="${o.arrowPath}" stroke-miterlimit="2"/>`, fill)}${extra}</g>`
+  const seams = (d: string) => `<path d="${d}" fill="none" stroke="${o.stroke}" stroke-width="1.1" stroke-linecap="round"/>`
   const ring = (r: number, width: number, color: string) =>
     `<circle cx="16" cy="16" r="${r}" fill="none" stroke="${o.stroke}" stroke-width="${width + o.sw * 2}"/><circle cx="16" cy="16" r="${r}" fill="none" stroke="${color}" stroke-width="${width}"/>`
   const shapes: Shapes = {
     default: { svg: arrow(), hotspot: [ARROW_TIP, ARROW_TIP] },
     pointer: {
-      svg: two(handShape) + `<path d="M13 22v3M17.5 21v4M22 22v3" fill="none" stroke="${o.stroke}" stroke-width="1.1" stroke-linecap="round"/>`,
+      svg: two(HAND) + seams('M16 13v3M20 14v2.5M24 15.5v2'),
       hotspot: [13.5, 3]
     },
     text: { svg: textBeam(o, outline), hotspot: [16, 16] },
@@ -122,9 +130,9 @@ function vectorSet(style: Partial<Style>, override?: (tools: Tools) => Partial<S
       hotspot: [16, 16]
     },
     progress: {
-      svg: arrow(o.arrowDetail, o.k * 0.8) +
-        `<circle cx="23" cy="23" r="5" fill="none" stroke="${o.stroke}" stroke-width="${3 + o.sw * 2}"/><circle cx="23" cy="23" r="5" fill="none" stroke="${o.fill}" stroke-width="3"/>` +
-        `<path d="M23 18A5 5 0 0 1 28 23" fill="none" stroke="${o.accent}" stroke-width="3" stroke-linecap="round"/>`,
+      svg: arrow(o.arrowDetail, o.k * 0.78) +
+        `<circle cx="23" cy="23" r="4.5" fill="none" stroke="${o.stroke}" stroke-width="${2.6 + o.sw * 2}"/><circle cx="23" cy="23" r="4.5" fill="none" stroke="${o.fill}" stroke-width="2.6"/>` +
+        `<path d="M23 18.5A4.5 4.5 0 0 1 27.5 23" fill="none" stroke="${o.accent}" stroke-width="2.6" stroke-linecap="round"/>`,
       hotspot: [ARROW_TIP, ARROW_TIP]
     },
     'not-allowed': {
@@ -133,33 +141,33 @@ function vectorSet(style: Partial<Style>, override?: (tools: Tools) => Partial<S
       hotspot: [16, 16]
     },
     grab: {
-      svg: two('<rect x="7" y="13" width="18" height="14" rx="6"/><circle cx="10.6" cy="12.5" r="2.8"/><circle cx="15" cy="10.8" r="2.8"/><circle cx="19.4" cy="10.8" r="2.8"/><circle cx="23" cy="12.8" r="2.6"/>'),
+      svg: two(OPEN_HAND) + seams('M12.6 9.3V15M16.6 6.9V14M20.4 9v6M9 16l3 3'),
       hotspot: [16, 16]
     },
     grabbing: {
-      svg: two('<rect x="7" y="15" width="18" height="12" rx="5"/><circle cx="10.6" cy="15" r="2.6"/><circle cx="14.9" cy="14.2" r="2.6"/><circle cx="19.2" cy="14.2" r="2.6"/><circle cx="23" cy="15.5" r="2.4"/>'),
+      svg: two(CLOSED_HAND) + seams('M12.6 12v4M17.7 11v4.8M22.5 12v4M8.4 16.6l4.8.5 2.4 4.5'),
       hotspot: [16, 16]
     },
     'col-resize': { svg: two(RESIZE), hotspot: [16, 16] },
     'row-resize': { svg: `<g transform="rotate(90 16 16)">${two(RESIZE)}</g>`, hotspot: [16, 16] },
     crosshair: {
-      svg: line('M16 3v10M16 19v10M3 16h10M19 16h10', o.line, o.lw * 0.8) +
+      svg: line('M16 5v8M16 19v8M5 16h8M19 16h8', o.line, o.lw * 0.8) +
         `<circle cx="16" cy="16" r="2.1" fill="${o.accent}" stroke="${o.stroke}" stroke-width="1"/>` +
         (o.ring ? `<circle cx="16" cy="16" r="6.5" fill="none" stroke="${o.stroke}" stroke-width="${1.2 + o.sw}"/><circle cx="16" cy="16" r="6.5" fill="none" stroke="${o.line}" stroke-width="1"/>` : ''),
       hotspot: [16, 16]
     }
   }
-  return override ? { ...shapes, ...override({ o, two, arrow, handShape }) } : shapes
+  return override ? { ...shapes, ...override({ o, two, arrow, handShape: HAND }) } : shapes
 }
 
-/* Pixel retro: a 16x16 grid in 2-unit cells. '#' black, 'o' white, anything else pink */
-function grid(rows: string[], px = 2) {
+/* Pixel retro: 2-unit cells with a 1-unit margin. '#' black, 'o' white, anything else pink. */
+function grid(rows: string[]) {
   let rects = ''
   rows.forEach((row, y) => {
     [...row].forEach((c, x) => {
       if (c === '.') return
       const color = c === '#' ? '#000' : c === 'o' ? '#fff' : '#ff3b6b'
-      rects += `<rect x="${x * px}" y="${y * px}" width="${px}" height="${px}" fill="${color}"/>`
+      rects += `<rect x="${x * 2 + 1}" y="${y * 2 + 1}" width="2" height="2" fill="${color}"/>`
     })
   })
   return `<g shape-rendering="crispEdges">${rects}</g>`
@@ -178,20 +186,22 @@ function blocks(rects: Rect[], fill = '#fff', accents: Rect[] = []) {
 
 const PX_ARROW = ['#...............', '##..............', '#o#.............', '#oo#............', '#ooo#...........', '#oooo#..........',
   '#ooooo#.........', '#oooooo#........', '#ooooooo#.......', '#oooo#####......', '#oo#o#..........', '#o#.#o#.........',
-  '##..#o#.........', '#....#o#........', '.....#o#........', '......##........']
+  '##..#o#.........', '#....#o#........', '......##........']
 const PX_HAND = ['....##..........', '...#oo#.........', '...#oo#.........', '...#oo#.........', '...#oo#####.....', '.###oo#oo#oo##..',
   '#oo#oooooooooo#.', '#ooooooooooooo#.', '.#oooooooooooo#.', '..#ooooooooooo#.', '..#oooooooooo#..', '...#ooooooooo#..',
-  '...#ooooooooo#..', '....#oooooo#....', '....#oooooo#....', '....########....']
+  '...#ooooooooo#..', '....#oooooo#....', '....########....']
 const turned = (rects: Rect[]): Rect[] => rects.map(([x, y, w, h]) => [y, x, h, w])
 const PX_COL: Rect[] = [[4, 15, 24, 2], [4, 15, 2, 2], [6, 13, 2, 6], [8, 11, 2, 10], [26, 15, 2, 2], [24, 13, 2, 6], [22, 11, 2, 10], [15, 6, 2, 20]]
 
 const PIXEL: Shapes = {
-  default: { svg: grid(PX_ARROW), hotspot: [1, 1] },
-  pointer: { svg: grid(PX_HAND), hotspot: [9, 1] },
+  default: { svg: grid(PX_ARROW), hotspot: [2, 2] },
+  pointer: { svg: grid(PX_HAND), hotspot: [10, 2] },
   // The stem is one unit on the hotspot's column with a one-unit edge (TEXT_STEM), not a 2-unit block in a 2-unit frame
   text: {
-    svg: '<rect x="15" y="4" width="3" height="24" fill="#000" shape-rendering="crispEdges"/>' + blocks([[8, 4, 16, 2], [8, 26, 16, 2]]) +
-      '<rect x="16" y="4" width="1" height="24" fill="#fff" shape-rendering="crispEdges"/>',
+    svg: '<g shape-rendering="crispEdges"><path d="M12 3h9v4h-9zM12 25h9v4h-9z" fill="#000"/>' +
+      '<rect x="15" y="4" width="3" height="24" fill="#000"/>' +
+      '<path d="M13 4h7v2h-7zM13 26h7v2h-7z" fill="#fff"/>' +
+      '<rect x="16" y="4" width="1" height="24" fill="#fff"/></g>',
     hotspot: [16, 16]
   },
   wait: {
@@ -199,15 +209,20 @@ const PIXEL: Shapes = {
       '#fff', [[14, 20, 4, 2], [12, 22, 8, 2], [10, 24, 12, 2]]),
     hotspot: [16, 16]
   },
-  progress: { svg: grid(PX_ARROW) + blocks([[20, 20, 8, 8]], '#fff', [[22, 22, 4, 4]]), hotspot: [1, 1] },
+  progress: {
+    svg: grid(PX_ARROW) + blocks([[20, 17, 8, 2], [21, 19, 6, 2], [23, 21, 2, 4], [21, 25, 6, 2], [20, 27, 8, 2]], '#fff', [[22, 25, 4, 2]]),
+    hotspot: [2, 2]
+  },
   'not-allowed': {
-    svg: '<g shape-rendering="crispEdges"><polygon points="11,3 21,3 29,11 29,21 21,29 11,29 3,21 3,11" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="miter"/>' +
-      '<polygon points="11,3 21,3 29,11 29,21 21,29 11,29 3,21 3,11" fill="none" stroke="#ff3b6b" stroke-width="3"/>' +
+    svg: '<g shape-rendering="crispEdges"><polygon points="11,5 21,5 27,11 27,21 21,27 11,27 5,21 5,11" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="miter"/>' +
+      '<polygon points="11,5 21,5 27,11 27,21 21,27 11,27 5,21 5,11" fill="none" stroke="#ff3b6b" stroke-width="3"/>' +
       '<path d="M9 23L23 9" stroke="#000" stroke-width="7"/><path d="M9 23L23 9" stroke="#ff3b6b" stroke-width="3"/></g>',
     hotspot: [16, 16]
   },
-  grab: { svg: blocks([[8, 14, 16, 12], [8, 10, 4, 4], [12, 8, 4, 6], [16, 8, 4, 6], [20, 10, 4, 4]]), hotspot: [16, 16] },
-  grabbing: { svg: blocks([[8, 16, 16, 10], [8, 14, 4, 2], [12, 14, 4, 2], [16, 14, 4, 2], [20, 14, 4, 2]]), hotspot: [16, 16] },
+  grab: { svg: blocks([[9, 14, 16, 12], [6, 16, 5, 4], [9, 10, 4, 4], [13, 5, 4, 10], [17, 6, 4, 9], [21, 9, 4, 6]]) +
+    '<path d="M13 11v5M17 9v6M21 12v4" stroke="#000" stroke-width="1"/>', hotspot: [16, 16] },
+  grabbing: { svg: blocks([[9, 15, 16, 10], [11, 24, 12, 2], [6, 16, 5, 4], [9, 12, 4, 4], [13, 10, 4, 6], [17, 10, 4, 6], [21, 12, 4, 4]]) +
+    '<path d="M13 13v4M17 12v5M21 13v4" stroke="#000" stroke-width="1"/>', hotspot: [16, 16] },
   'col-resize': { svg: blocks(PX_COL), hotspot: [16, 16] },
   'row-resize': { svg: blocks(turned(PX_COL.filter((_, i) => i !== 1 && i !== 4))), hotspot: [16, 16] },
   crosshair: { svg: blocks([[15, 3, 2, 10], [15, 19, 2, 10], [3, 15, 10, 2], [19, 15, 10, 2]], '#fff', [[15, 15, 2, 2]]), hotspot: [16, 16] }
@@ -234,7 +249,7 @@ export const CURSOR_SETS: readonly CursorSet[] = [
     id: 'paw', name: '고양이 발바닥', description: '분홍 젤리 발바닥이 손가락 자리에',
     shapes: vectorSet({ fill: '#fff3e6', stroke: '#7b4b3a', sw: 1.8, line: '#fff3e6', accent: '#ff8fab', bad: '#e5575f', join: 'round', cap: 'round', lw: 2.6, k: 1.05 }, t => ({
       default: { svg: t.arrow('<g fill="#ff8fab"><circle cx="8.9" cy="9.5" r="1.1"/><circle cx="8.9" cy="13.3" r="1.1"/><circle cx="8.9" cy="17.1" r="1.1"/></g>', t.o.k, '#ffd9b8'), hotspot: [ARROW_TIP, ARROW_TIP] },
-      pointer: { svg: t.two('<ellipse cx="16" cy="21.5" rx="7.2" ry="5.8"/><circle cx="8.4" cy="15" r="3.1"/><circle cx="13.2" cy="9.6" r="3.3"/><circle cx="19.2" cy="9.6" r="3.3"/><circle cx="24" cy="15" r="3.1"/>', '#ffc2d1'), hotspot: [16, 8] }
+      pointer: { svg: t.two('<ellipse cx="16" cy="21.5" rx="7.2" ry="5.8"/><circle cx="8.4" cy="15" r="3.1"/><circle cx="13.2" cy="9.6" r="3.3"/><circle cx="19.2" cy="9.6" r="3.3"/><circle cx="24" cy="15" r="3.1"/>', '#ffc2d1'), hotspot: [13.2, 7] }
     }))
   },
   {
@@ -312,7 +327,7 @@ export const CURSOR_SETS: readonly CursorSet[] = [
     shapes: vectorSet({ fill: '#475f9f', stroke: '#cbd9ff', line: '#e5ebff', lineOutline: '#29375c', accent: '#ffe192', sw: 1.35,
       arrowPath: 'M6 3L22 16.6L15.6 17.4L19.5 24.8L15.4 27L11.5 19.7L6 23Z' }, t => ({
       default: { svg: t.arrow() + `<path d="${sparkle(24.5, 8, 3.2)}" fill="#ffe192" stroke="#485780" stroke-width=".85"/>`, hotspot: [ARROW_TIP, ARROW_TIP] },
-      pointer: { svg: t.two('<path d="M20.6 5.1A11.5 11.5 0 1 0 26.7 23.2A10.5 10.5 0 0 1 20.6 5.1Z"/>', '#ffe192'), hotspot: [16, 16] }
+      pointer: { svg: t.two('<path d="M20.6 5.1A11.5 11.5 0 1 0 26.7 23.2A10.5 10.5 0 0 1 20.6 5.1Z"/>', '#ffe192'), hotspot: [12, 16] }
     }))
   }
 ]

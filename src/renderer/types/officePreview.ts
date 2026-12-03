@@ -1,8 +1,9 @@
 export type OfficeImage = { mime: string; bytes: Uint8Array<ArrayBuffer>; alt?: string }
+type OfficeCellImage = OfficeImage & { row: number; column: number }
 
 export type OfficeDocumentBlock =
   | { kind: 'paragraph'; runs: Array<{ text: string; bold?: boolean; italic?: boolean; underline?: boolean }>; heading?: 1 | 2 | 3 | 4 | 5 | 6 }
-  | { kind: 'table'; rows: string[][] }
+  | { kind: 'table'; rows: string[][]; images?: OfficeCellImage[] }
   | ({ kind: 'image' } & OfficeImage)
 
 export interface OfficeDocumentPreview {
@@ -14,6 +15,7 @@ export interface OfficeDocumentPreview {
 export interface OfficeSheet {
   name: string
   rows: string[][]
+  images?: OfficeCellImage[]
   truncated?: boolean
 }
 

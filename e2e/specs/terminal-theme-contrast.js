@@ -85,5 +85,31 @@ function intensity(cssColor) {
   await setTheme('Minimal Dark', 'minimal-dark')
   const rgb = await colors(created, 2)
   check('switching away restores the original foreground and background of the RGB sample', rgb?.foreground === originalInk && rgb.background === progressFill, JSON.stringify(rgb))
+
+  for (const { name, id, ui, terminal, ink } of [
+    { name: '밝은 UI + 어두운 터미널', id: 'light-dark-terminal', ui: '#f5f6f8', terminal: 'rgb(11, 12, 16)', ink: 'rgb(242, 205, 135)' },
+    { name: '청자 라이트', id: 'celadon-light', ui: '#f4f8f4', terminal: 'rgb(246, 250, 246)', ink: 'rgb(117, 65, 13)' }
+  ]) {
+    await setTheme(name, id)
+    const observed = await js(`(() => {
+      const root = getComputedStyle(document.documentElement)
+      const term = document.querySelector(${created}).closest('.xterm')
+      return {
+        ui: root.getPropertyValue('--bg-primary').trim(),
+        scheme: root.colorScheme,
+        terminal: getComputedStyle(term.querySelector('.xterm-viewport')).backgroundColor,
+        padding: getComputedStyle(term.parentElement).backgroundColor,
+        terminalScheme: getComputedStyle(term).colorScheme
+      }
+    })()`)
+    const plain = await colors(created, 1)
+    check(`${id} keeps the app light and repaints the existing terminal`,
+      observed.scheme === 'light' && observed.ui === ui && observed.terminal === terminal && plain?.foreground === ink,
+      JSON.stringify({ ...observed, plain }))
+    if (id === 'light-dark-terminal') {
+      check('the dark terminal padding and scrollbar follow the terminal scheme', observed.padding === terminal && observed.terminalScheme === 'dark')
+    }
+    await driver.shot(`terminal-${id}`)
+  }
   finish()
 })().catch(error => { console.error(error); process.exit(1) })

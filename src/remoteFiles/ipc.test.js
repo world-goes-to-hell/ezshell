@@ -104,9 +104,11 @@ describe('file window IPC', () => {
       writeFileSync(join(root, 'outside.yml'), 'outside the service')
       let locked = false
       let hasTerminal = true
+      const revealLocal = vi.fn()
+      const openOfficeFile = vi.fn(async () => '')
       const roots = createLocalRoots({ knownFolders: () => hasTerminal ? [root] : [], repoFolders: async () => [] })
       const { invoke, windows, closeViewWindows } = setup({ isLocked: () => locked, fromMainWindow: event => event.sender.id === 1,
-        resolveLocal: roots.resolveInside, localFiles: {} })
+        resolveLocal: roots.resolveInside, revealLocal, openOfficeFile, localFiles: {} })
       const open = (owner, scope, relative, line) => invoke('local-file-open', owner, { root: scope, path: relative, mode: 'edit', line })
       expect(await open(1, root, 'service/alpha.yml')).toEqual({ success: true })
       const owner = windows[0].webContents.id
@@ -118,14 +120,46 @@ describe('file window IPC', () => {
       expect(await invoke('remote-file-project-root', 1, activeId)).toMatchObject({ success: false })
       expect(await open(owner, scope, '../outside.yml')).toMatchObject({ success: false })
       expect(await open(owner, scope, '.git/config')).toMatchObject({ success: false })
+      expect(await invoke('local-file-reveal', owner, { root: scope, path: 'beta.yml' })).toEqual({ success: true })
+      expect(revealLocal).toHaveBeenCalledExactlyOnceWith(join(project, 'beta.yml'))
+      expect(await invoke('local-file-open-default', owner, { root: scope, path: 'beta.yml' })).toEqual({ success: true })
+      expect(openOfficeFile).toHaveBeenCalledExactlyOnceWith(join(project, 'beta.yml'))
       expect(await open(owner, scope, 'beta.yml', 42)).toEqual({ success: true })
       const state = await invoke('remote-file-window-state', owner)
       expect(state.tabs.find(tab => tab.docId === state.activeId)?.hint.line).toBe(42)
       expect(await invoke('remote-file-project-root', owner, activeId)).toMatchObject({ success: false })
+      expect(await invoke('local-file-open-default', owner, { root: scope, path: 'beta.yml' })).toMatchObject({ success: false })
       locked = true
       closeViewWindows()
       expect(windows[0].sent).toContain('remote-file-project-locked')
       expect(await invoke('remote-file-project-root', owner, state.activeId)).toMatchObject({ success: false })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('opens a project document with its associated app only from an authorized primary frame', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ezshell-open-associated-')))
+    try {
+      const name = '요구사항 정리.xlsx'
+      const file = join(root, name)
+      writeFileSync(file, 'test document')
+      writeFileSync(join(root, 'tool.exe'), 'not an associated document')
+      const roots = createLocalRoots({ knownFolders: () => [root], repoFolders: async () => [] })
+      let locked = false
+      const openOfficeFile = vi.fn(async () => '')
+      const { invoke } = setup({ fromMainWindow: event => event.sender.id === 1, resolveLocal: roots.resolveInside,
+        isLocked: () => locked, openOfficeFile })
+      const open = (owner, path = name, subframe = false) => invoke('local-file-open-default', owner, { root, path }, subframe)
+      expect(await open(2)).toMatchObject({ success: false })
+      expect(await open(1, name, true)).toMatchObject({ success: false })
+      expect(await open(1, '../outside.xlsx')).toMatchObject({ success: false })
+      expect(await open(1, 'tool.exe')).toMatchObject({ success: false })
+      expect(openOfficeFile).not.toHaveBeenCalled()
+      expect(await open(1)).toEqual({ success: true })
+      expect(openOfficeFile).toHaveBeenCalledExactlyOnceWith(file)
+      locked = true
+      expect(await open(1)).toMatchObject({ success: false })
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

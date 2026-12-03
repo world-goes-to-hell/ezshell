@@ -365,8 +365,9 @@ const { check, finish } = createChecks()
   const claudeRole = '리뷰어' + 'W'.repeat(17)
   const assigned = await main.js(`window.electronAPI.agentMessageSetRole('claude-2', ${JSON.stringify(claudeRole)})`)
   if (!assigned?.success) throw new Error('Could not assign the test role: ' + assigned?.error)
-  const claudeShell = await main.js(`window.electronAPI.agentMessagesSnapshot().then(({ agents }) => agents.find(agent => agent.id === 'claude-2')?.shellId)`)
-  if (!claudeShell) throw new Error('Could not find the shell for the layout fixture')
+  const [claudeShell, codexShell] = await main.js(`window.electronAPI.agentMessagesSnapshot().then(({ agents }) =>
+    ['claude-2', 'codex-1'].map(id => agents.find(agent => agent.id === id)?.shellId))`)
+  if (!claudeShell || !codexShell) throw new Error('Could not find the shells for the layout fixture')
   const splitFixture = file('capture-pane-map.json')
   fs.writeFileSync(splitFixture, JSON.stringify([{ title: 'tools', panes: [
     { shellId: 'local:999991', x: 0, y: 0, w: 0.7, h: 1 },
@@ -685,19 +686,39 @@ const { check, finish } = createChecks()
     /^Codex · codex-1( · [^·]+)?에 전송$/.test(document.querySelector('.agent')?.getAttribute('aria-label') ?? '')
   `))
   await overlay.shot('quick-capture-agent')
-  await clickButton(overlay, '.agent')
-  check('choosing Codex submits the exact comment and cropped PNG to that session', await waitFor(() => {
+  await clickButton(overlay, '#back')
+  fs.writeFileSync(splitFixture, JSON.stringify([{ title: 'tools', panes: [
+    { shellId: claudeShell, x: 0, y: 0, w: 0.5, h: 1 },
+    { shellId: codexShell, x: 0.5, y: 0, w: 0.5, h: 1 }
+  ] }]))
+  await clickButton(overlay, '#work')
+  await overlay.until('!document.querySelector("#picker").hidden')
+  await chooseProject(overlay, tools)
+  await clickButton(overlay, '.view-toggle [data-view="layout"]')
+  const mixedPane = `.panes button.agent[aria-label^="Codex · codex-1 · service"]`
+  check('a pane from another project shows the actual agent and its project and can be selected', await overlay.until(`
+    ${projectRow(tools)}.querySelector('.project').getAttribute('aria-pressed') === 'true' &&
+    document.querySelector(${JSON.stringify(mixedPane)})?.querySelector('.agent-place')?.textContent === 'service' &&
+    document.querySelector('.panes .agent-icon[data-kind="claude"]') !== null
+  `))
+  await overlay.shot('quick-capture-mixed-projects')
+  await clickClosing(overlay, mixedPane)
+  check('choosing the other project’s pane submits to its exact Codex and remembers that agent’s project', await waitFor(() => {
     if (read('codex-1-chat-sent') !== '1') return false
     const [image] = JSON.parse(read('codex-1-chat-images'))
     const png = fs.readFileSync(image)
+    const recent = JSON.parse(read('quick-capture-targets.json') || '{}').recent
     return read('codex-1-chat-text') === comment && png.readUInt32BE(16) < 800 && png.readUInt32BE(20) < 600
       && !read('claude-2-chat-sent') && !fs.existsSync(file('capture-copied'))
+      && recent?.agentId === 'codex-1' && recent.folder === service
   }))
   const sentImage = JSON.parse(read('codex-1-chat-images') || '[]')[0]
   const red = sentImage ? redPixels(sentImage) : -1
   check('the sent image has the marks drawn in it', red > 200, String(red))
   check('the capture closes after submission', await waitFor(async () => !(await pages()).some(isOverlay)))
   overlay.close()
+  fs.unlinkSync(splitFixture)
+  await main.js(`window.electronAPI.agentSendTargetView('list')`)
 
   const codexCover = await openChat('service', 'codex-1')
   check('opening the receiving chat later shows the annotated capture above the comment', await main.until(thumbnailIn(codexCover, comment)))

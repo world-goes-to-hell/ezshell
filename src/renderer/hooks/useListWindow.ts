@@ -19,12 +19,14 @@ interface ListWindow extends WindowRange {
  * @param scrollRef the element that scrolls
  * @param rowsRef the container of the rows inside it
  * @param topInset what covers the top of the view (a sticky header)
+ * @param rowOffsets starts of differently sized rows followed by the total height
  */
 export function useListWindow(
   scrollRef: RefObject<HTMLElement | null>,
   rowsRef: RefObject<HTMLElement | null>,
   count: number,
-  topInset = 0
+  topInset = 0,
+  rowOffsets?: readonly number[]
 ): ListWindow {
   const [state, setState] = useState({ start: 0, end: Math.min(count, INITIAL_ROWS), rowHeight: FALLBACK_ROW_HEIGHT })
 
@@ -44,9 +46,9 @@ export function useListWindow(
   const measure = useCallback(() => {
     const g = geometry()
     if (!g) return
-    const next = windowRange({ scrollTop: g.scroller.scrollTop, viewHeight: g.viewHeight, rowsTop: g.rowsTop, rowHeight: g.rowHeight, count, overscan: OVERSCAN_ROWS })
+    const next = windowRange({ scrollTop: g.scroller.scrollTop, viewHeight: g.viewHeight, rowsTop: g.rowsTop, rowHeight: g.rowHeight, rowOffsets, count, overscan: OVERSCAN_ROWS })
     setState(prev => (prev.start === next.start && prev.end === next.end && prev.rowHeight === g.rowHeight ? prev : { ...next, rowHeight: g.rowHeight }))
-  }, [geometry, count])
+  }, [geometry, count, rowOffsets])
 
   // After every render: the list may have changed length, or rows above it may have appeared
   useLayoutEffect(measure)
@@ -75,11 +77,11 @@ export function useListWindow(
   const scrollToIndex = useCallback((index: number) => {
     const g = geometry()
     if (!g || index < 0 || index >= count) return
-    const top = scrollTopToShow(index, { scrollTop: g.scroller.scrollTop, viewHeight: g.viewHeight, rowsTop: g.rowsTop, rowHeight: g.rowHeight, topInset })
+    const top = scrollTopToShow(index, { scrollTop: g.scroller.scrollTop, viewHeight: g.viewHeight, rowsTop: g.rowsTop, rowHeight: g.rowHeight, rowOffsets, topInset })
     if (top === null) return
     g.scroller.scrollTop = top
     measure()
-  }, [geometry, measure, count, topInset])
+  }, [geometry, measure, count, rowOffsets, topInset])
 
   // A shorter list than the drawn range (new folder): never ask for rows that are not there
   const end = Math.min(state.end, count)

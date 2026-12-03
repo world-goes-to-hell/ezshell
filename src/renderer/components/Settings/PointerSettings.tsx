@@ -14,6 +14,7 @@ import './PointerSettings.css'
 const SIZE_LABELS: Record<CursorSize, string> = { 32: '기본', 48: '크게', 64: '아주 크게' }
 const LEVEL_LABELS: Record<EffectLevel, string> = { 1: '약', 2: '보통', 3: '강' }
 const PREVIEW_STATES = ['default', 'pointer', 'text'] as const
+const PREVIEW_SIZE = CURSOR_SIZES[0]
 const PREVIEW_MS = 3000
 const PREVIEW_TAIL_MS = 1500
 
@@ -53,7 +54,7 @@ function SetCard({ set, selected, onPick }: { set: CursorSet; selected: boolean;
         {PREVIEW_STATES.map((state, index) => (
           <span key={state} className="pointer-set-preview-item">
             {index > 0 && <span className="pointer-set-preview-sep" />}
-            <img src={cursorImageUrl(set.id, state, 30)} width={30} height={30} alt="" draggable={false} />
+            <img src={cursorImageUrl(set.id, state, PREVIEW_SIZE)} width={PREVIEW_SIZE} height={PREVIEW_SIZE} alt="" draggable={false} />
           </span>
         ))}
       </span>

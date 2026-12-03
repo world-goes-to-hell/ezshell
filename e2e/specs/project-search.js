@@ -182,8 +182,22 @@ async function findPage(match, timeout) {
       row.querySelector('.project-search-name')?.textContent === 'proposal.docx' &&
       row.querySelector('.project-search-folder')?.textContent === 'docs')`
     if (!await until(`!!${proposalRow}`)) throw new Error('The DOCX was missing from project file search')
-    const proposal = await openedFile(async () => driver.click(...await driver.center(proposalRow)))
-    check('clicking a DOCX in Shift twice file search opens the document preview', !!proposal && !(await js(`!!${dialog}`)) &&
+    const menuRows = `[...document.querySelectorAll('.project-search-menu [role="menuitem"]')]`
+    const menuItem = label => `${menuRows}.find(row => row.querySelector('span')?.textContent === ${JSON.stringify(label)})`
+    const openMenu = async () => driver.click(...await driver.center(proposalRow), 'right')
+    await openMenu()
+    check('the file search result offers four file actions from its context menu', await until(
+      `${menuRows}.map(item => item.querySelector('span')?.textContent).join('|') === '기본 프로그램으로 열기|ezShell로 열기|파일 탐색기로 열기|경로 복사'`))
+    await driver.shot('project-search-file-menu')
+    await js(`navigator.clipboard.writeText = async value => { window.copiedProjectPath = value }`)
+    await driver.click(...await driver.center(menuItem('경로 복사')))
+    check('copying a result uses the full project path and keeps the search dialog open', await until(`
+      window.copiedProjectPath === ${JSON.stringify(path.join(work, 'docs', 'proposal.docx'))} && !!${dialog} && ${menuRows}.length === 0`))
+    await js('delete navigator.clipboard.writeText')
+    await openMenu()
+    if (!await until(`!!${menuItem('ezShell로 열기')}`)) throw new Error('The file menu did not reopen')
+    const proposal = await openedFile(async () => driver.click(...await driver.center(menuItem('ezShell로 열기'))))
+    check('opening a DOCX from the file search menu opens the ezShell document preview', !!proposal && !(await js(`!!${dialog}`)) &&
       await proposal.page.until(`document.querySelector('.office-document .office-run-bold')?.textContent === '로컬 문서 미리보기' &&
         document.querySelector('.office-document td')?.textContent === '검증용 표' && !document.querySelector('.cm-content')`))
     if (proposal) await closeFile(proposal)

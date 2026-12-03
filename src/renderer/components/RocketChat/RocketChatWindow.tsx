@@ -3,14 +3,16 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { RiArrowDownSLine, RiChat3Line, RiCloseLine, RiNotification3Line } from 'react-icons/ri'
 import { usePopoutTheme } from '../../hooks/usePopoutTheme'
 import { toast } from '../../stores/toastStore'
-import type { RocketChatAgentDraft, RocketChatRoom, RocketChatWindowTabs } from '../../types'
+import type { RocketChatAgentDraft, RocketChatRoom, RocketChatUnread, RocketChatWindowTabs } from '../../types'
 import { TitleBar } from '../TitleBar/TitleBar'
 import { RoomMessages, rocketRoomName, useRocketChatTheme } from './RocketChatPicker'
 import { RocketChatAgentSend } from './RocketChatWorkspace'
+import { RocketChatRoomBadges, RocketChatRoomList } from './RocketChatRoomList'
 import '../ui/SelectMenu.css'
 import './RocketChat.css'
 
 const EMPTY_TABS: RocketChatWindowTabs = { roomIds: [], activeId: null }
+const EMPTY_ROOMS: RocketChatRoom[] = []
 const TAB_DRAG_TYPE = 'application/x-ezshell-rocketchat-tab'
 
 function dropAfter(event: DragEvent<HTMLElement>) {
@@ -62,7 +64,7 @@ function UnopenedRoomAlerts({ rooms, onOpen }: { rooms: RocketChatRoom[]; onOpen
   </DropdownMenu.Root>
 }
 
-function ChatTabPanel({ room, active, onCompose, theme, appearance, selectTheme }: {
+function ChatTabPanel({ room, active, onCompose, theme, themeOptions, appearance, selectTheme }: {
   room: RocketChatRoom
   active: boolean
   onCompose: (draft: RocketChatAgentDraft) => void
@@ -72,7 +74,7 @@ function ChatTabPanel({ room, active, onCompose, theme, appearance, selectTheme 
     aria-labelledby={`rocketchat-tab-${room.id}`} data-active={active} inert={!active}
     className="rocketchat-picker rocketchat-window-room" data-chat-theme={theme} style={appearance?.style}>
     <RoomMessages room={room} active={active} detached onCompose={onCompose}
-      menuContainer={container} theme={theme} onTheme={selectTheme} />
+      menuContainer={container} theme={theme} themeOptions={themeOptions} onTheme={selectTheme} />
   </div>
 }
 
@@ -80,7 +82,8 @@ export function RocketChatWindow() {
   usePopoutTheme()
   const chatTheme = useRocketChatTheme()
   const [tabs, setTabs] = useState(EMPTY_TABS)
-  const [rooms, setRooms] = useState<RocketChatRoom[]>([])
+  const [snapshot, setSnapshot] = useState<RocketChatUnread | null>(null)
+  const rooms = snapshot?.rooms ?? EMPTY_ROOMS
   const [draft, setDraft] = useState<RocketChatAgentDraft | null>(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
@@ -93,7 +96,7 @@ export function RocketChatWindow() {
     const api = window.electronAPI
     let active = true
     let receivedTabs = false
-    const offRooms = api.onRocketChatUnread(snapshot => setRooms(snapshot.rooms))
+    const offRooms = api.onRocketChatUnread(setSnapshot)
     const offTabs = api.onRocketChatWindowTabs(next => {
       receivedTabs = true
       setTabs(next)
@@ -107,7 +110,14 @@ export function RocketChatWindow() {
       }
       setLoaded(true)
     }).catch(() => { if (active) setError('로켓챗 대화 목록을 읽지 못했습니다.') })
-    return () => { active = false; offRooms(); offTabs() }
+    const refresh = () => { void api.rocketChatRooms().catch(() => {}) }
+    window.addEventListener('focus', refresh)
+    return () => {
+      active = false
+      offRooms()
+      offTabs()
+      window.removeEventListener('focus', refresh)
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -117,7 +127,7 @@ export function RocketChatWindow() {
     if (!tab) return
     requestedRoom.current = null
     tab.focus()
-  }, [rooms, tabs.activeId])
+  }, [rooms, tabs])
 
   useLayoutEffect(() => {
     const roomId = restoreTabFocus.current
@@ -150,8 +160,7 @@ export function RocketChatWindow() {
     if (restoreTabFocus.current === roomId) restoreTabFocus.current = null
   }
 
-  async function openUnreadRoom(roomId: string) {
-    if (openIds.has(roomId)) { select(roomId); return }
+  async function openRoom(roomId: string) {
     requestedRoom.current = roomId
     try {
       const result = await api.rocketChatWindowOpen(roomId, true)
@@ -166,6 +175,14 @@ export function RocketChatWindow() {
 
   return <div className="rocketchat-window">
     <TitleBar title="로켓챗 · ezShell" />
+    <aside className="rocketchat-window-sidebar" aria-label="로켓챗 대화 목록">
+      <h2 className="rocketchat-window-sidebar-heading"><RiChat3Line size={14} aria-hidden="true" />대화 목록</h2>
+      {snapshot?.roomsLoaded ? <RocketChatRoomList key={snapshot.accountKey} rooms={rooms} accountKey={snapshot.accountKey}
+        activeId={tabs.activeId} onOpen={roomId => void openRoom(roomId)} />
+        : <p className="rocketchat-window-empty" role={error ? 'alert' : 'status'}>
+            {error || '대화 목록을 불러오는 중…'}
+          </p>}
+    </aside>
     <div className="rocketchat-window-tabbar">
       <div className="rocketchat-window-tabs" role="tablist" aria-label="열린 로켓챗 대화"
         onKeyDown={event => {
@@ -222,9 +239,7 @@ export function RocketChatWindow() {
               }} onDragEnd={endDrag} onClick={() => select(room.id)}>
               <RiChat3Line size={14} aria-hidden="true" />
               <span className="rocketchat-room-name">{name}</span>
-              {room.mentions > 0 && <span className="rocketchat-mentions" aria-label={`멘션 ${room.mentions}`}>@{room.mentions}</span>}
-              {room.unread > 0 && <span className="rocketchat-count" aria-label={`안 읽음 ${room.unread}`}>{room.unread}</span>}
-              {room.alert && !room.unread && !room.mentions && <span className="rocketchat-room-alert" role="img" aria-label="새 알림" />}
+              <RocketChatRoomBadges {...room} />
             </button>
             <button type="button" className="rocketchat-window-tab-close" aria-label={`${name} 탭 닫기`} onClick={() => remove(room.id)}>
               <RiCloseLine size={14} aria-hidden="true" />
@@ -232,13 +247,13 @@ export function RocketChatWindow() {
           </span>
         })}
       </div>
-      {unopenedRooms.length > 0 && <UnopenedRoomAlerts rooms={unopenedRooms} onOpen={roomId => void openUnreadRoom(roomId)} />}
+      {unopenedRooms.length > 0 && <UnopenedRoomAlerts rooms={unopenedRooms} onOpen={roomId => void openRoom(roomId)} />}
     </div>
     <main className="rocketchat-window-body">
       {openRooms.slice().sort((a, b) => a.id.localeCompare(b.id)).map(room => <ChatTabPanel key={room.id} room={room} active={room.id === tabs.activeId}
         onCompose={setDraft} {...chatTheme} />)}
-      {openRooms.length === 0 && <p className="rocketchat-window-empty" role={error ? 'alert' : undefined}>
-        {error || (loaded ? '작업 공간의 로켓챗에서 대화방을 열어 주세요.' : '대화 목록을 불러오는 중…')}
+      {loaded && rooms.length > 0 && openRooms.length === 0 && <p className="rocketchat-window-empty">
+        왼쪽 목록에서 대화를 선택해 주세요.
       </p>}
     </main>
     {draft && <RocketChatAgentSend key={draft.id} draft={draft} detached onClose={() => setDraft(null)} />}

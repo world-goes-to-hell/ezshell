@@ -44,6 +44,7 @@ const MAX_AVATAR_DOWNLOADS = 4
 const AVATAR_CACHE_MS = 5 * 60_000
 const AVATAR_MISS_MS = 60_000
 const fail = error => ({ success: false, error })
+const ROOM_LINK_PATH = { c: 'channel', p: 'group', d: 'direct' }
 
 const uploadId = url => url.pathname.split('/').at(-2)
 
@@ -68,6 +69,12 @@ function roomFiles(files) {
 }
 
 const olderThan = (message, previous) => message.updatedAt && previous?.updatedAt && message.updatedAt < previous.updatedAt
+
+function quotedReply(baseUrl, room, messageId, text) {
+  const reference = room.type === 'd' ? room.id : room.name
+  const slug = encodeURIComponent(reference).replace(/[()]/g, character => character === '(' ? '%28' : '%29')
+  return `[ ](${baseUrl}/${ROOM_LINK_PATH[room.type]}/${slug}?msg=${encodeURIComponent(messageId)})\n${text}`
+}
 
 function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile, fromMainWindow, isLocked, sealer,
   fetchImpl, canSendToAgent, sendToAgent, chooseAttachmentSavePath, chatWindow, listAgentRecipients = () => [],
@@ -159,6 +166,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   }
   function closeHistory(view) {
     historyViews.delete(view.id)
+    view.thread?.abort.abort()
     flushRoomDraft(view)
     clearTimeout(view.syncTimer)
     clearTimeout(view.reconnectTimer)
@@ -212,8 +220,8 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
 
   function openedMessage(view, messageId) {
     if (view.deleted.has(messageId)) return null
-    return view.byId.has(messageId) ? view.byId.get(messageId)
-      : view.searchContext?.get(messageId) ?? view.searchResults.get(messageId)
+    if (view.byId.has(messageId)) return view.byId.get(messageId)
+    return view.thread?.messages.get(messageId) ?? view.searchContext?.get(messageId) ?? view.searchResults.get(messageId)
   }
 
   function avatarTarget(event, { roomId, viewId, messageId }) {
@@ -436,6 +444,26 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     view.syncTimer.unref?.()
   }
 
+  function rememberThreadMessage(view, thread, message) {
+    const previous = thread.messages.get(message.id)
+    if (view.deleted.has(message.id) || olderThan(message, previous) || isDeepStrictEqual(previous, message)) return false
+    thread.messages.set(message.id, message)
+    return true
+  }
+
+  function applyThreadChanges(view, changes) {
+    const thread = view.thread
+    if (!thread) return
+    const removed = changes.deleted.filter(id => thread.messages.delete(id) || id === thread.rootId)
+    const updated = changes.updated.flatMap(message => {
+      if (message.system || (message.id !== thread.rootId && message.threadId !== thread.rootId)) return []
+      return rememberThreadMessage(view, thread, message) ? [panelMessage(view, message)] : []
+    })
+    if (updated.length || removed.length) notify('rocketchat-room-sync', {
+      viewId: view.id, threadId: thread.rootId, threadUpdated: updated, threadRemoved: removed
+    }, view.owner)
+  }
+
   function applyRoomChanges(view, changes, recovered = false) {
     const updated = []
     const removed = []
@@ -469,6 +497,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     if (recovered || added.length || updated.length || removed.length) {
       notify('rocketchat-room-sync', { viewId: view.id, added, updated, removed }, view.owner)
     }
+    applyThreadChanges(view, changes)
   }
 
   function connectRoomStream(view, event) {
@@ -637,6 +666,10 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       throw error
     }
   })
+  register('window-show', () => {
+    if (!settings.credentials() || needsToken) return fail(UNAVAILABLE)
+    return chatWindow?.open() ? { success: true } : fail(CLOSED)
+  }, true)
   register('window-open', (event, { roomId, existingOnly = false } = {}) => {
     if (typeof existingOnly !== 'boolean' || !rooms.has(roomId)) return fail(UNKNOWN_ROOM)
     const detached = chatWindow?.owns(event)
@@ -786,6 +819,49 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   register('history-close', (event, viewId) => {
     const view = historyFor(event, viewId)
     if (view) closeHistory(view)
+    return { success: true }
+  })
+  register('thread-history', async (event, { roomId, viewId, messageId, more = false } = {}) => {
+    const view = historyFor(event, viewId)
+    const room = rooms.get(roomId)
+    if (!view?.ready || view.roomId !== roomId || !room || room.encrypted) return fail(CLOSED)
+    if (!isRocketChatId(messageId) || typeof more !== 'boolean') return fail('스레드 메시지를 다시 선택해 주세요.')
+    const credentials = settings.credentials()
+    if (!credentials) return fail(UNAVAILABLE)
+    if (!more) {
+      const anchor = openedMessage(view, messageId)
+      if (!anchor || anchor.system) return fail('스레드 메시지를 다시 선택해 주세요.')
+      view.thread?.abort.abort()
+      view.thread = { messageId, rootId: anchor.threadId || anchor.id, abort: new AbortController(), messages: new Map(), offset: 0 }
+    }
+    const thread = view.thread
+    if (!thread || thread.messageId !== messageId || thread.pending || thread.offset === null) return fail(CLOSED)
+    const signal = AbortSignal.any([view.abort.signal, thread.abort.signal])
+    thread.pending = true
+    try {
+      const api = client(credentials, signal)
+      if (!more) rememberThreadMessage(view, thread, await api.threadRoot(roomId, thread.rootId))
+      if (!current(signal, event) || !thread.messages.has(thread.rootId)) return fail('스레드 원글을 확인하지 못했습니다.')
+      const page = await api.threadMessages(roomId, thread.rootId, thread.offset)
+      if (!current(signal, event) || !thread.messages.has(thread.rootId)) return fail('스레드 원글을 확인하지 못했습니다.')
+      for (const message of page.messages) rememberThreadMessage(view, thread, message)
+      thread.offset = page.nextOffset
+      const root = thread.messages.get(thread.rootId)
+      return { success: true, root: panelMessage(view, root), hasMore: thread.offset !== null,
+        messages: [...thread.messages.values()].filter(message => message.id !== thread.rootId).map(message => panelMessage(view, message)) }
+    } catch (error) {
+      if (error.status === 401 && current(signal, event)) requireToken(signal)
+      throw error
+    } finally {
+      thread.pending = false
+    }
+  })
+  register('thread-close', (event, { roomId, viewId, messageId } = {}) => {
+    const view = historyFor(event, viewId)
+    if (view?.thread && view.roomId === roomId && view.thread.messageId === messageId) {
+      view.thread.abort.abort()
+      view.thread = null
+    }
     return { success: true }
   })
   async function viewAttachment(event, { roomId, viewId, messageId, attachmentId } = {}, preview = false) {
@@ -1085,7 +1161,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     return { success: true, sent }
   }
 
-  async function postToRoom(event, { roomId, viewId, draftId, text, replyToId, files } = {}, withFiles = false) {
+  async function postToRoom(event, { roomId, viewId, draftId, text, replyToId, quoteMessageId, files } = {}, withFiles = false) {
     const room = rooms.get(roomId)
     if (!room) return fail(UNKNOWN_ROOM)
     const view = historyFor(event, viewId)
@@ -1098,10 +1174,20 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const credentials = settings.credentials()
     if (!credentials) return fail(UNAVAILABLE)
     if (view.sending) return fail('메시지를 보내는 중입니다.')
-    const target = view.deleted.has(replyToId) ? null : view.byId.get(replyToId) ??
+    const target = view.deleted.has(replyToId) ? null : view.byId.get(replyToId) ?? view.thread?.messages.get(replyToId) ??
       (view.draftReply?.id === replyToId ? view.draftReply : null)
     if (replyToId !== undefined && !target) return fail('답글을 달 메시지를 다시 선택해 주세요.')
     const threadId = target ? target.threadId || target.id : null
+    if (quoteMessageId !== undefined) {
+      const quote = view.thread?.messages.get(quoteMessageId)
+      if (!quote || view.deleted.has(quoteMessageId) || quote.threadId !== threadId || !threadId || view.thread.rootId !== threadId) {
+        return fail('인용할 스레드 답글을 다시 선택해 주세요.')
+      }
+      if (room.type !== 'd' && !room.name) return fail('인용할 메시지의 대화 주소를 확인하지 못했습니다.')
+      text = quotedReply(credentials.baseUrl, room, quote.id, text)
+      const quoteError = validateMessageText(text)
+      if (quoteError) return fail(quoteError)
+    }
 
     const attachments = withFiles ? roomFiles(files) : null
     if (withFiles && !attachments) return fail('첨부파일을 확인해 주세요. 최대 10개, 파일당 20 MB, 전체 50 MB까지 보낼 수 있습니다.')
@@ -1135,6 +1221,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       if (view.deleted.has(message.id)) return fail('보낸 메시지가 삭제되었습니다.')
       if (olderThan(message, streamed)) return { success: true, message: panelMessage(view, streamed) }
       view.byId.set(message.id, message)
+      applyThreadChanges(view, { updated: [message], deleted: [] })
       return { success: true, message: panelMessage(view, message) }
     } catch (error) {
       if (error instanceof RocketChatError && error.status === 429 && current(signal, event)) {

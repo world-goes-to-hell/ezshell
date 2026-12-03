@@ -9,6 +9,8 @@ const { realDirectory, resolveInsideRoot, sameOrInside } = require('../localFile
 const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 
 const LOCKED_MESSAGE = '앱이 잠겨 있습니다.'
+// Shell open can execute programs and shortcuts instead of opening them in an associated viewer.
+const RUNNABLE_FILE = /\.(?:exe|com|bat|cmd|msi|msp|scr|pif|cpl|lnk|url|scf|hta|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|sct|reg|application|appref-ms|msc|jar|desktop|command|tool|sh|bash|zsh|py|pyw|pl|rb)$/i
 
 /**
  * `createWindow(atCursor?)` makes a file BrowserWindow. `openFolder(dir)` shows a folder
@@ -247,14 +249,29 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     return found
   }
 
+  const scopeDocument = root => root && typeof root === 'object' ? root.docId : undefined
+
+  async function resolveSearchFile(event, root, relative) {
+    const docId = scopeDocument(root)
+    if (docId === undefined) return resolveWorkspaceFile(event, root, relative)
+    const found = await resolveInsideRoot(await localProjectOf(event, docId), relative)
+    if (!activeLocalFile(event, docId)) throw new DocumentError('이 창에서 편집 중인 로컬 파일을 확인해 주세요.')
+    return found
+  }
+
+  function checkLocalActionWindow(event, root) {
+    refuseWhileLocked()
+    const docId = scopeDocument(root)
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+      (docId === undefined ? !fromMainWindow(event) : !activeLocalFile(event, docId))) {
+      throw new DocumentError('프로젝트 검색을 연 창에서 다시 시도해 주세요.')
+    }
+  }
+
   ipcMain.handle('local-file-open', async (event, request) => {
     try {
       const { root, path: relative, mode, label, compareHead, line } = request || {}
-      const docId = root && typeof root === 'object' ? root.docId : undefined
-      const found = docId === undefined
-        ? await resolveWorkspaceFile(event, root, relative)
-        : await resolveInsideRoot(await localProjectOf(event, docId), relative)
-      if (docId !== undefined && !activeLocalFile(event, docId)) throw new DocumentError('이 창에서 편집 중인 로컬 파일을 확인해 주세요.')
+      const found = await resolveSearchFile(event, root, relative)
       // 프로젝트 검색's content results open at their line (docs/plan/2026-11-26-project-search.md)
       const revealLine = Number.isSafeInteger(line) && line > 0 && compareHead !== true ? line : null
       const registered = docs.registerLocal({ root: found.root, path: found.path, label, mode, compareHead: compareHead === true, ...(revealLine ? { revealLine } : {}) })
@@ -268,18 +285,29 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
   ipcMain.handle('local-file-reveal', async (event, request) => {
     try {
       const { root, path: relative } = request || {}
-      const found = await resolveWorkspaceFile(event, root, relative)
+      checkLocalActionWindow(event, root)
+      const found = await resolveSearchFile(event, root, relative)
       // A file, or a folder below the root (the root itself is the panel's own folder)
       const info = await stat(found.path)
       const revealable = info.isFile() || (info.isDirectory() && found.relative !== '')
       if (!revealLocal || !revealable) throw new DocumentError('파일이나 폴더를 찾을 수 없습니다.')
-      refuseWhileLocked()
+      checkLocalActionWindow(event, root)
       revealLocal(found.path)
       return { success: true }
     } catch (err) {
       return { success: false, error: userMessage(err) }
     }
   })
+
+  ipcMain.handle('local-file-open-default', answer(async (_, { root, path: relative }, event) => {
+    checkLocalActionWindow(event, root)
+    const found = await resolveSearchFile(event, root, relative)
+    const info = await stat(found.path)
+    if (!openOfficeFile || !info.isFile()) throw new DocumentError('파일을 찾을 수 없습니다.')
+    if (RUNNABLE_FILE.test(found.path.trimEnd())) throw new DocumentError('실행 파일이나 바로 가기는 파일 탐색기에서 열어 주세요.')
+    checkLocalActionWindow(event, root)
+    if (await openOfficeFile(found.path)) throw new DocumentError('연결된 기본 프로그램에서 파일을 열지 못했습니다.')
+  }))
 
   ipcMain.handle('remote-file-load', answer(async (senderId, { docId }, event) => {
     if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {

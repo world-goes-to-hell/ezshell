@@ -8,6 +8,7 @@ const profile = process.env.E2E_PROFILE
 
 async function readInbox(id) {
   const reply = path.join(profile, id + '-mcp-response')
+  fs.rmSync(reply, { force: true })
   fs.writeFileSync(path.join(profile, id + '-mcp-request'), JSON.stringify({ name: 'read_inbox', arguments: {} }))
   for (let i = 0; i < 150; i++) {
     if (fs.existsSync(reply)) {
@@ -44,7 +45,7 @@ async function readInbox(id) {
   const atBottom = '(' + transcript + '.scrollHeight - ' + transcript + '.scrollTop - ' + transcript + '.clientHeight < 3)'
   const jumpLatest = '.rocketchat-jump-latest'
   const jumpLabel = q(jumpLatest) + '?.textContent.trim()'
-  const countIs = count => q('.rocketchat-history-count') + '?.textContent === ' + JSON.stringify(count + '개')
+  const countIs = count => transcript + '?.querySelectorAll("[data-message-id]").length === ' + count
   const messageRow = index => '[...document.querySelectorAll(".rocketchat-message")].at(' + index + ')'
   const selectMessage = async (index, { keyboard = false, remove = false } = {}) => {
     const row = messageRow(index)
@@ -151,8 +152,10 @@ async function readInbox(id) {
       collapsedUnread + '?.textContent === "5" && ' + collapsedMention + '?.textContent === "@1" && !' + collapsedAlert +
       ' && ' + sectionCount('토론') + '?.textContent === "2" && ' + discussionCollapsed))
     await driver.shot('rocketchat-collapsed-unread')
-    server.updateSubscription('discussion1', { unread: 0, userMentions: 0, alert: false, tunread: [] })
     server.updateSubscription('discussion2', { unread: 0 })
+    // Clear the first discussion last so it sorts first by the server's update time after unfavoriting.
+    await until(collapsedUnread + '?.textContent === "3"')
+    server.updateSubscription('discussion1', { unread: 0, userMentions: 0, alert: false, tunread: [] })
     check('updates from the server clear all unread badges while the section stays collapsed', await until(
       '!' + collapsedUnread + ' && !' + collapsedMention + ' && !' + collapsedAlert + ' && ' + discussionCollapsed))
     await press(discussionTitle)
@@ -171,8 +174,9 @@ async function readInbox(id) {
       'document.querySelectorAll(".rocketchat-message").length === 49 && ' +
       q(picker + ' [aria-label="상태표 다운로드"]') + ' && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
-    check('the history toolbar has no navigation buttons and the jump is hidden at the bottom', await until(
-      '!' + button(picker, '이전 글 불러오기') + ' && !' + button(picker, '최신 글') + ' && !' + q(jumpLatest) + ' && ' + atBottom))
+    check('the transcript sits below the header with no history count bar or jump button at the bottom', await until(
+      `Math.abs(${q('.rocketchat-picker-header')}?.getBoundingClientRect().bottom - ${q('.rocketchat-transcript')}?.getBoundingClientRect().top) < 1` +
+      ' && !' + q(jumpLatest) + ' && ' + atBottom))
     check('opening a room fetches one history page and acknowledges the visible latest messages', await until(
       countIs(49) + ' && !' + q(badge)) && server.calls.history === 1 && server.calls.reads.join() === 'room1')
     check('reading mode groups dates and consecutive messages without selection controls', await js(
@@ -219,14 +223,27 @@ async function readInbox(id) {
       ${image}.getBoundingClientRect().width >= ${fitWidth * 3.9} && ${stage}.scrollHeight > ${stage}.clientHeight &&
       ${q('[aria-label="화면에 맞추기 (400%)"]')}?.textContent === '400%'`))
     const [scrollX, scrollY] = await driver.center(stage)
+    await until(`${stage}.dataset.pannable === 'true'`)
+    const [panLeft, panTop] = await js(`[${stage}.scrollLeft, ${stage}.scrollTop]`)
+    const panMouse = (type, x, y, button, buttons) => driver.send('Input.dispatchMouseEvent', { type, x, y, button, buttons, clickCount: 1 })
+    await panMouse('mousePressed', scrollX, scrollY, 'left', 1)
+    await panMouse('mouseMoved', scrollX - 75, scrollY - 100, 'none', 1)
+    check('dragging the enlarged image pans it on both axes at the current zoom', await until(`
+      ${stage}.dataset.panning === 'true' && Math.abs(${stage}.scrollLeft - ${panLeft} - 75) <= 2 &&
+      Math.abs(${stage}.scrollTop - ${panTop} - 100) <= 2 && !!${q('[aria-label="화면에 맞추기 (400%)"]')}`))
+    const [pannedLeft, pannedTop] = await js(`[${stage}.scrollLeft, ${stage}.scrollTop]`)
+    await panMouse('mouseReleased', scrollX - 75, scrollY - 100, 'left', 0)
+    await panMouse('mouseMoved', scrollX - 100, scrollY - 125, 'none', 0)
+    check('releasing the mouse ends panning', await until(`
+      !${stage}.dataset.panning && ${stage}.scrollLeft === ${pannedLeft} && ${stage}.scrollTop === ${pannedTop}`))
     await driver.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: scrollX, y: scrollY, deltaX: 0, deltaY: 140 })
     check('an unmodified wheel scrolls the enlarged image at the current zoom', await until(
-      `${stage}.scrollTop > 0 && !!${q('[aria-label="화면에 맞추기 (400%)"]')}`))
+      `${stage}.scrollTop > ${pannedTop} && !!${q('[aria-label="화면에 맞추기 (400%)"]')}`))
     await press('[aria-label="이미지 축소"]')
     check('zooming out and fitting restore the preview size', await until(`!!${q('[aria-label="화면에 맞추기 (375%)"]')}`))
     await press('[aria-label="화면에 맞추기 (375%)"]')
     check('fit resets the image and clears its overflow', await until(`
-      Math.abs(${image}.getBoundingClientRect().width - ${fitWidth}) < 1 && ${stage}.scrollHeight === ${stage}.clientHeight`))
+      Math.abs(${image}.getBoundingClientRect().width - ${fitWidth}) < 1 && ${stage}.scrollHeight === ${stage}.clientHeight && !${stage}.dataset.pannable`))
     await driver.shot('rocketchat-received-image')
     await driver.send('Emulation.setDeviceMetricsOverride', { width: 280, height: 500, deviceScaleFactor: 1, mobile: false })
     check('the narrow image preview keeps a single row and the download button remains accessible', await until(`
@@ -410,6 +427,29 @@ async function readInbox(id) {
     const recipient = await until('window.electronAPI.agentMessagesSnapshot().then(state => state?.agents.find(a => a.active && a.mcpConnected)?.id)', 15000)
     if (!recipient) throw new Error('the local agent fixture did not connect')
     const id = await js('window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(a => a.active && a.mcpConnected).id)')
+    const agent = q(draft + ' .agent-target-agent[data-agent-id="' + id + '"]')
+    await press(tab)
+    await until('!!' + q(room))
+    await press(room)
+    const quickMessage = q('[data-message-id="message56"] .rocketchat-message-text')
+    if (!await until('!!' + quickMessage)) throw new Error('The message for the quick request did not load')
+    await js(`${quickMessage}.scrollIntoView({ block: 'center' })`)
+    await driver.click(...await driver.center(quickMessage), 'right')
+    const quickRequest = `[...document.querySelectorAll('.terminal-menu [role="menuitem"]')].find(item => item.textContent.trim() === 'AI 바로요청')`
+    if (!await until('!!' + quickRequest)) throw new Error('The message did not offer AI 바로요청')
+    await driver.click(...await driver.center(quickRequest))
+    check('AI 바로요청 opens the agent picker immediately with only the clicked message', await until(`
+      ${q(draft + ' textarea')}?.value.includes('화면을 다시 열어도 같은 증상이에요.') &&
+      !${q(draft + ' textarea')}.value.includes('서비스 오류를 확인해 주세요.') &&
+      !!${agent} && !${q('.rocketchat-selection-bar')}`))
+    const quickText = await js(q(draft + ' textarea') + '.value')
+    await js(agent + '.click()')
+    await js(sendDraft + '.click()')
+    const quickSent = await until('!' + q(draft))
+    const delivered = (await readInbox(id)).filter(message => message.from === 'user' && message.text === quickText)
+    check('sending a quick request delivers one task to the chosen agent without posting in the room',
+      quickSent && delivered.length === 1 && server.calls.writes === 0 && server.calls.socketSends === 0)
+
     const panes = '[...document.querySelectorAll(".local-terminal-pane .xterm")].filter(el => getComputedStyle(el).visibility !== "hidden")'
     if (!await until(panes + '.length === 1')) throw new Error('the test terminal is missing')
     await driver.menuPick(...await driver.center(panes + '[0]'), '분할', '좌우 분할')
@@ -427,7 +467,6 @@ async function readInbox(id) {
     await until('!!' + q(draft + ' textarea'))
     const edited = (await js(q(draft + ' textarea') + '.value')) + '\n테스트에서 편집한 요청입니다.'
     await setArea(draft + ' textarea', edited)
-    const agent = q(draft + ' .agent-target-agent[data-agent-id="' + id + '"]')
     if (!await until('!!' + agent, 10000)) throw new Error('the draft did not list the local agent')
     await js(sendDraft + '.click()')
     check('pressing send before choosing an agent identifies the missing selection and focuses the agent', await until(
@@ -535,10 +574,24 @@ async function readInbox(id) {
     const appColor = 'getComputedStyle(document.documentElement).getPropertyValue("--bg-primary")'
     const initialColor = await js(appColor)
     await driver.click(...await driver.center(themeTrigger))
-    check('the palette offers the default and nine chat themes with swatches', await until(
-      'document.querySelectorAll(".rocketchat-picker [role=menuitemradio]").length === 10 && ' +
-      'document.querySelectorAll(".rocketchat-picker .rocketchat-theme-swatch").length === 9'))
+    check('the palette offers chat and app themes with one swatch per look', await until(`(() => {
+      const options = [...document.querySelectorAll('.rocketchat-picker [role=menuitemradio]')]
+      const labels = options.map(option => option.textContent.trim())
+      return labels.includes('앱 테마 따르기') && labels.includes('종이 노트') && labels.includes('Nord') &&
+        labels.includes('macOS Light') && labels.filter(label => label.startsWith('카톡 모드')).length === 1 &&
+        options.filter(option => option.querySelector('.rocketchat-theme-swatch')).length === options.length - 1
+    })()`))
+    await js(themeChoice('macOS Light') + '.scrollIntoView({ block: "center" })')
     await driver.shot('rocketchat-theme-options')
+    await pickTheme('macOS Light')
+    const appChatThemeApplied = q(picker) + '?.dataset.chatTheme === "macos-light" && ' +
+      'getComputedStyle(' + q(picker) + ').getPropertyValue("--accent").trim() === "#0071e3"'
+    check('an app theme applies inside the chat dialog without changing the app palette', await until(appChatThemeApplied) &&
+      await js(appColor) === initialColor)
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await press(room)
+    check('the chosen app theme is restored on reopening', await until(appChatThemeApplied + ' && ' + countIs(49)))
+    await driver.click(...await driver.center(themeTrigger))
     await pickTheme('종이 노트')
     check('a light chat theme applies only inside the chat dialog', await until(
       q(picker) + '?.dataset.chatTheme === "chat-paper" && getComputedStyle(' + q(picker) +

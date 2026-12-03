@@ -7,7 +7,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { connect, createChecks, unlock, findPage, pages, pageProblems, sleep, SET } = require('../support/driver')
-const { wordDocument } = require('../support/documentFixture')
+const { wordDocument, workbook, presentation } = require('../support/documentFixture')
 
 const { check, finish } = createChecks()
 
@@ -27,6 +27,8 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#085c93"/></svg>')
   fs.writeFileSync(path.join(repo, 'README.md'), '# Hello\n\n- **item** <script>alert(1)</script>\n')
   fs.writeFileSync(path.join(repo, 'proposal.docx'), wordDocument())
+  fs.writeFileSync(path.join(repo, 'pictures.xlsx'), workbook({ extraRows: 180 }))
+  fs.writeFileSync(path.join(repo, 'pictures.pptx'), presentation())
   fs.writeFileSync(path.join(repo, 'report.tsv'), '서버\t코드\r\n서울, 본사\t007\r\n')
   const csvName = 'metrics.CSV'
   fs.writeFileSync(path.join(repo, csvName), '이름,시각,코드,값\r\n"서울, 서버",1796184936308511600,007,=1+1\r\n' +
@@ -449,11 +451,69 @@ const { check, finish } = createChecks()
       !!proposal && await proposal.page.until(`
         document.querySelector('.office-document .office-run-bold')?.textContent === '로컬 문서 미리보기' &&
         document.querySelector('.office-document td')?.textContent === '검증용 표' &&
+        document.querySelector('.office-document td img[alt="문서 표의 이미지"]')?.naturalWidth > 0 &&
         !!document.querySelector('[aria-label="기본 앱에서 열기"]') && !document.querySelector('.cm-content')`))
     if (proposal) {
       await proposal.page.shot('local-workspace-files-docx-preview')
       await closeFile(proposal)
     }
+
+    const spreadsheet = await openFile('pictures.xlsx')
+    check('a local workbook opens in the shared spreadsheet preview', !!spreadsheet)
+    if (spreadsheet) {
+      const sheet = spreadsheet.page
+      const original = fs.readFileSync(path.join(repo, 'pictures.xlsx'))
+      const sq = selector => `document.querySelector(${JSON.stringify(selector)})`
+      const floating = sq('[aria-label="B2 이미지 보기"]')
+      const inside = sq('[aria-label="C3 이미지 보기"]')
+      const columnHandle = sq('[aria-label="B 열 너비 조절"]')
+      const rowHandle = sq('[aria-label="2행 높이 조절"]')
+      const panel = sq('.office-sheet-panel[data-state="active"]')
+      check('floating and in-cell pictures decode at their worksheet cells', await sheet.until(`
+        ${floating}?.querySelector('img')?.naturalWidth > 0 && ${inside}?.querySelector('img')?.naturalWidth > 0 &&
+        !${inside}.closest('td').textContent.includes('#VALUE!')`))
+      const drag = async (handle, dx, dy) => {
+        const [x, y] = await sheet.center(handle)
+        await sheet.move(x, y)
+        await sheet.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+        await sheet.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx, y: y + dy, button: 'none', buttons: 1 })
+        await sheet.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: 'left', buttons: 0, clickCount: 1 })
+      }
+      await drag(columnHandle, 64, 0)
+      await drag(rowHandle, 0, 36)
+      const resized = `Math.abs(${columnHandle}.closest('th').getBoundingClientRect().width - 212) < 2 &&
+        Math.abs(${rowHandle}.closest('tr').getBoundingClientRect().height - 92) < 2`
+      check('dragging header edges resizes the sheet column and only the selected row', await sheet.until(`${resized} &&
+        Math.abs(${rowHandle}.closest('tr').previousElementSibling.getBoundingClientRect().height - 26) < 2`))
+      await sheet.click(...await sheet.center(inside))
+      check('the embedded sheet picture opens large and closes back to the same cell', await sheet.until(
+        `${sq('.office-sheet-image-dialog img[alt="셀 안에 삽입한 이미지"]')}?.naturalWidth > 0`))
+      await sheet.click(...await sheet.center(sq('.office-sheet-image-dialog [aria-label="이미지 닫기"]')))
+      await sheet.until(`!${sq('.office-sheet-image-dialog')} && document.activeElement === ${inside}`)
+      const sheetTab = label => `[...document.querySelectorAll('.office-sheet-tab')].find(tab => tab.textContent === ${JSON.stringify(label)})`
+      await sheet.click(...await sheet.center(sheetTab('사진 시트')))
+      check('an image-only sheet is visible and has its own sizing', await sheet.until(`${floating}?.querySelector('img')?.naturalWidth > 0 &&
+        ${columnHandle}?.getAttribute('aria-valuenow') === '148'`))
+      await sheet.click(...await sheet.center(sheetTab('검증 시트')))
+      check('returning to the resized sheet preserves its preview sizes', await sheet.until(resized))
+      await sheet.shot('office-sheet-images-and-resize')
+      await sheet.js(`(() => { const grid = ${panel}.querySelector('.csv-grid-scroll'); grid.scrollTop = grid.scrollHeight })()`)
+      check('the resized sheet still virtualizes and can scroll to its last row', await sheet.until(`
+        [...${panel}.querySelectorAll('[data-list-row] .csv-row-number')].at(-1)?.textContent === '183' &&
+        ${panel}.querySelectorAll('[data-list-row]').length < 100`))
+      await sheet.js(`${panel}.querySelector('.csv-grid-scroll').scrollTop = 0`)
+      await sheet.until(`!!${rowHandle}`)
+      await sheet.js(`${rowHandle}.focus(); ${rowHandle}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))`)
+      check('a size can be reset with the keyboard and the original workbook stays byte-for-byte identical',
+        await sheet.until(`Math.abs(${rowHandle}.closest('tr').getBoundingClientRect().height - 56) < 2`) &&
+        original.equals(fs.readFileSync(path.join(repo, 'pictures.xlsx'))))
+      await closeFile(spreadsheet)
+    }
+
+    const slides = await openFile('pictures.pptx')
+    check('the presentation preview decodes the embedded raster image on its slide', !!slides && await slides.page.until(
+      `document.querySelector('.office-slide-image[alt="슬라이드 이미지"]')?.naturalWidth > 0`))
+    if (slides) await closeFile(slides)
 
     // ---- A .properties file: comment, key and value in different colours ----
     const props = await openFile('application.properties')

@@ -75,12 +75,12 @@ function pickerProjects(projects, tabs) {
   return projects.map(project => ({
     ...project,
     short: path.basename(project.folder) || project.folder,
-    agents: project.agents.map(agent => ({ ...agent, place: place(project, agent) })),
+    agents: project.agents.map(({ shellId, ...agent }) => ({ ...agent, place: place(project, agent) })),
     terminals: tabs.filter(tab => tab.panes.some(pane => owner.get(pane.shellId)?.project === project)).map(tab => ({
       title: tab.title,
       panes: tab.panes.map(({ shellId, ...rect }) => {
         const found = owner.get(shellId)
-        return { ...rect, agentId: found?.project === project ? found.agent.id : null, elsewhere: Boolean(found && found.project !== project) }
+        return { ...rect, agentId: found?.agent.id ?? null, elsewhere: Boolean(found && found.project !== project) }
       })
     }))
   }))

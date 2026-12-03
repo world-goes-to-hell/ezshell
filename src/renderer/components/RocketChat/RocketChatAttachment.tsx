@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiCloseLine, RiDownload2Line, RiFileLine, RiImageLine, RiZoomInLine, RiZoomOutLine } from 'react-icons/ri'
 import { formatBytes } from '../../lib/mcpLabels'
@@ -15,6 +15,8 @@ import { createWheelStepper, type ZoomDirection } from '../../lib/appZoom'
 const MIN_IMAGE_ZOOM = 100
 const MAX_IMAGE_ZOOM = 400
 const IMAGE_ZOOM_STEP = 25
+
+const canPanImage = (viewport: HTMLDivElement) => viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight
 
 export interface AttachmentPreview {
   name: string
@@ -87,7 +89,11 @@ export function RocketChatAttachmentPreview({ preview, onClose }: { preview: Att
   const [error, setError] = useState('')
   const [zoom, setZoom] = useState(MIN_IMAGE_ZOOM)
   const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
+  const [pannable, setPannable] = useState(false)
+  const [panning, setPanning] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
+  const bitmap = useRef<HTMLImageElement>(null)
+  const pan = useRef<{ pointerId: number; x: number; y: number; left: number; top: number } | null>(null)
   const changeZoom = useCallback((direction: ZoomDirection) => {
     setZoom(value => Math.min(MAX_IMAGE_ZOOM, Math.max(MIN_IMAGE_ZOOM, value + IMAGE_ZOOM_STEP * direction)))
   }, [])
@@ -96,6 +102,41 @@ export function RocketChatAttachmentPreview({ preview, onClose }: { preview: Att
   const ratio = dimensions ? dimensions.width / dimensions.height : 1
   // Fit both axes at 100% and keep the scaled bitmap in the scrollable viewport.
   const imageWidth = dimensions && `calc(min(${dimensions.width}px, 100cqw, ${65 * ratio}vh, ${640 * ratio}px) * ${zoom / 100})`
+
+  useEffect(() => {
+    const viewport = stage.current
+    const picture = bitmap.current
+    if (!image || !viewport || !picture) return
+    const measure = () => setPannable(canPanImage(viewport))
+    const observer = new ResizeObserver(measure)
+    observer.observe(viewport)
+    observer.observe(picture)
+    measure()
+    return () => observer.disconnect()
+  }, [image])
+
+  function startPan(event: PointerEvent<HTMLImageElement>) {
+    const viewport = stage.current
+    if (!viewport || event.button !== 0 || !event.isPrimary || event.pointerType !== 'mouse' || !canPanImage(viewport)) return
+    event.preventDefault()
+    viewport.focus({ preventScroll: true })
+    viewport.setPointerCapture(event.pointerId)
+    pan.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop }
+    setPanning(true)
+  }
+
+  function movePan(event: PointerEvent<HTMLDivElement>) {
+    const start = pan.current
+    if (!start || start.pointerId !== event.pointerId) return
+    event.currentTarget.scrollLeft = start.left + start.x - event.clientX
+    event.currentTarget.scrollTop = start.top + start.y - event.clientY
+  }
+
+  function finishPan(event: PointerEvent<HTMLDivElement>) {
+    if (pan.current?.pointerId !== event.pointerId) return
+    pan.current = null
+    setPanning(false)
+  }
 
   useEffect(() => {
     const viewport = stage.current
@@ -156,8 +197,11 @@ export function RocketChatAttachmentPreview({ preview, onClose }: { preview: Att
           : 'text' in content ? <AttachmentText name={content.previewName ?? preview.name} text={content.text} />
           : content.pdf ? <iframe src={content.url} title={preview.name} referrerPolicy="no-referrer" />
           : <div ref={stage} className="rocketchat-image-stage" data-local-wheel-zoom tabIndex={0} aria-label="이미지 보기"
-            aria-description="Ctrl 키를 누르고 휠을 움직여 이미지를 확대하거나 축소합니다.">
-            <img src={content.url} alt={preview.name} style={{ width: imageWidth || undefined }}
+            aria-description="Ctrl 키와 휠로 확대하거나 축소합니다. 확대된 이미지를 마우스로 끌어 이동합니다."
+            data-pannable={pannable || undefined} data-panning={panning || undefined}
+            onPointerMove={movePan} onPointerUp={finishPan} onPointerCancel={finishPan} onLostPointerCapture={finishPan}>
+            <img ref={bitmap} src={content.url} alt={preview.name} style={{ width: imageWidth || undefined }}
+              draggable={false} onPointerDown={startPan}
               onError={() => setError('이미지를 표시할 수 없습니다. 다운로드해서 확인해 주세요.')}
               onLoad={({ currentTarget }) => setDimensions({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })} />
           </div>}

@@ -24,7 +24,7 @@ function samplePdf() {
 
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
-  const calls = { me: 0, rooms: 0, history: 0, searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
+  const calls = { me: 0, rooms: 0, history: 0, threads: [], searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
     sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [], changes: [], directRooms: [], avatars: [] }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
   const incomingImage = fs.readFileSync(path.join(__dirname, '../../assets/icon.png'))
@@ -100,6 +100,7 @@ function startRocketChatServer() {
     u: index === 54 ? { _id: 'user1', username: 'fixture-account', name: '테스트 계정' }
       : index % 2 ? { username: 'hana', name: '하나' } : { username: 'duri', name: '두리' },
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
+    ...(index === 56 && { tcount: 1 }),
     ...(index === 58 && { attachments: [
       { title: '받은 화면.png', title_link: incomingImageUrl, image_url: thumbnailUrl },
       { title: '받은 문서.pdf', title_link: incomingPdfUrl },
@@ -127,13 +128,16 @@ function startRocketChatServer() {
       (message.tmid && findMessage(message.tmid)?.rid !== message.rid)) return { error: 'error-invalid-message', status: 400 }
     const timestamp = new Date().toISOString()
     const saved = { ...message, ts: timestamp, _updatedAt: timestamp, u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
+    const reference = /^\[ \]\((https?:\/\/[^\s)]+\?msg=([\w-]+))\)\n/.exec(message.msg)
+    const quote = reference && findMessage(reference[2])
+    if (quote?.rid === message.rid) saved.attachments = [{ message_link: reference[1], author_name: quote.u.name, text: quote.msg }]
     if (message.msg.includes('@hana')) saved.mentions = [mentionMembers[1]]
     posted.set(saved._id, saved)
     return { message: saved }
   }
-  const addIncoming = (id, msg, { roomId = 'room1', username = 'hana', name = '하나' } = {}) => {
+  const addIncoming = (id, msg, { roomId = 'room1', username = 'hana', name = '하나', threadId } = {}) => {
     const timestamp = new Date().toISOString()
-    const message = { _id: id, rid: roomId, msg, ts: timestamp, _updatedAt: timestamp, u: { username, name } }
+    const message = { _id: id, rid: roomId, msg, ts: timestamp, _updatedAt: timestamp, u: { username, name }, ...(threadId && { tmid: threadId }) }
     if (roomId === 'room1') messages.push(message)
     else posted.set(id, message)
     emitMessage(message)
@@ -301,6 +305,17 @@ function startRocketChatServer() {
         calls.lookups++
         const message = findMessage(url.searchParams.get('msgId'))
         return message ? json({ success: true, message }) : json({ success: false }, 404)
+      }
+      if (url.pathname === '/api/v1/chat.getThreadMessages') {
+        const tmid = url.searchParams.get('tmid')
+        const offset = Number(url.searchParams.get('offset'))
+        const count = Number(url.searchParams.get('count'))
+        calls.threads.push({ tmid, offset, count })
+        const root = findMessage(tmid)
+        if (!root || root.tmid) return json({ success: false }, 400)
+        const replies = [...messages, ...discussion, ...posted.values()].filter(message => message.tmid === tmid)
+          .sort((a, b) => b.ts.localeCompare(a.ts) || b._id.localeCompare(a._id))
+        return json({ success: true, messages: replies.slice(offset, offset + count), offset, total: replies.length })
       }
       if (url.pathname === '/redirect/api/v1/me') {
         response.writeHead(302, { location: '/redirect-target' })

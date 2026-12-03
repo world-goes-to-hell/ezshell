@@ -71,6 +71,22 @@ describe('Rocket.Chat IPC', () => {
     expect(f.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('opens the standalone room list from the unlocked main frame without choosing a room', async () => {
+    const detached = { sender: { mainFrame: frame }, senderFrame: frame }
+    const open = vi.fn(() => true)
+    const chatWindow = { owns: input => input.sender === detached.sender, open, close: vi.fn() }
+    const f = fixture(undefined, null, null, undefined, chatWindow)
+    expect((await f.ask('window-show')).success).toBe(false)
+    await f.ask('settings-save', settingsInput)
+    expect((await f.ask('window-show', undefined, detached)).success).toBe(false)
+    expect((await f.ask('window-show', undefined, { ...event, senderFrame: {} })).success).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+    expect(await f.ask('window-show')).toEqual({ success: true })
+    expect(open.mock.calls).toEqual([[]])
+    f.lock()
+    expect((await f.ask('window-show')).success).toBe(false)
+  })
+
   it('loads mention candidates only for an open, unlocked conversation and returns just the member labels', async () => {
     const requested = []
     const channel = { ...roomView, roomId: 'channel1' }
@@ -850,6 +866,62 @@ describe('Rocket.Chat IPC', () => {
     expect(await f.ask('send-message', { ...input, replyToId: 'reply1' })).toEqual(sent)
     expect((await f.ask('send-message', input)).message.id).not.toBe(sent.message.id)
     expect(posts).toMatchObject([{ tmid: 'root1' }, { rid: 'room1' }])
+  })
+
+  it('loads only replies from the open thread, syncs changes, and quotes a reply with its Rocket.Chat link', async () => {
+    const raw = { rid: 'room1', ts: sampleTime, u: { _id: 'user2', username: 'hana' } }
+    const root = { ...raw, _id: 'root1', msg: '원글', tcount: 2 }
+    const reply = { ...raw, _id: 'reply1', tmid: root._id, msg: '인용할 답글' }
+    const earlier = { ...raw, _id: 'reply2', tmid: root._id, msg: '이전 답글' }
+    const posted = []
+    let stream
+    const f = fixture(async (input, options) => {
+      const url = new URL(input)
+      switch (url.pathname.split('/').at(-1)) {
+        case 'me': return Response.json({ _id: 'user1', username: 'tester' })
+        case 'subscriptions.get': return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'p' }] })
+        case 'im.history': return Response.json({ messages: [root] })
+        case 'chat.getMessage': return Response.json({ message: root })
+        case 'chat.getThreadMessages': {
+          expect(url.searchParams.get('tmid')).toBe(root._id)
+          const offset = Number(url.searchParams.get('offset'))
+          return Response.json({ offset, total: 3, messages: offset ? [earlier] : [reply, { ...earlier, rid: 'room2' }] })
+        }
+        case 'chat.sendMessage': {
+          const { message } = JSON.parse(options.body)
+          posted.push(message)
+          const quote = 'https://example.com/direct/room1?msg=reply1'
+          return Response.json({ message: { ...raw, ...message, u: { _id: 'user1' },
+            attachments: [{ message_link: quote, author_name: '하나', text: reply.msg }] } })
+        }
+        default: return Response.json({ success: false }, { status: 404 })
+      }
+    }, callbacks => { stream = callbacks; return {} })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect(await f.ask('history', { ...roomView, start: true })).toMatchObject({ messages: [{ replyCount: 2 }] })
+    const request = { ...roomView, messageId: root._id }
+    expect((await f.ask('thread-history', { ...request, roomId: 'room2' })).success).toBe(false)
+    expect((await f.ask('thread-history', { ...request, messageId: 'unknown' })).success).toBe(false)
+    expect(await f.ask('thread-history', request)).toMatchObject({
+      success: true, root: { id: root._id, replyCount: 2 }, hasMore: true, messages: [{ id: reply._id }]
+    })
+    expect(await f.ask('thread-history', { ...request, more: true })).toMatchObject({
+      success: true, hasMore: false, messages: [{ id: reply._id }, { id: earlier._id }]
+    })
+    stream.onChange({ raw: { ...reply, msg: '답글 수정' } })
+    expect(f.notify).toHaveBeenCalledWith('rocketchat-room-sync', expect.objectContaining({ threadId: root._id,
+      threadUpdated: [expect.objectContaining({ id: reply._id, text: '답글 수정' })] }), event.sender)
+    const draft = { ...roomView, replyToId: root._id, draftId: '00000000-0000-4000-8000-000000000009', text: '인용에 대한 답장' }
+    expect((await f.ask('send-message', { ...draft, quoteMessageId: 'unknown' })).success).toBe(false)
+    const sent = await f.ask('send-message', { ...draft, quoteMessageId: reply._id })
+    expect(posted).toEqual([expect.objectContaining({ tmid: root._id,
+      msg: '[ ](https://example.com/direct/room1?msg=reply1)\n인용에 대한 답장' })])
+    expect(sent).toMatchObject({ success: true, message: { body: draft.text, quotes: [{ name: '하나', text: reply.msg }], attachments: [] } })
+    stream.onChange({ deleted: earlier._id })
+    expect(f.notify).toHaveBeenCalledWith('rocketchat-room-sync', expect.objectContaining({ threadId: root._id, threadRemoved: [earlier._id] }), event.sender)
+    await f.ask('thread-close', request)
+    expect((await f.ask('send-message', { ...draft, quoteMessageId: reply._id })).success).toBe(false)
   })
 
   it('updates only allowed reactions and returns counts and ownership without usernames', async () => {

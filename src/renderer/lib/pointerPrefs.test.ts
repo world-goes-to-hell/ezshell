@@ -58,8 +58,8 @@ describe('pointer images', () => {
   it('scales the hotspot with the image and keeps the OS pointer as the fallback', () => {
     const set = cursorSet('big')
     // The arrow's visible tip, kept inside the image (its outline used to run past the top edge)
-    expect(cursorHotspot(set, 'default', 32)).toEqual([2, 2])
-    expect(cursorHotspot(set, 'default', 64)).toEqual([3, 3])
+    expect(cursorHotspot(set, 'default', 32)).toEqual([4, 4])
+    expect(cursorHotspot(set, 'default', 64)).toEqual([7, 7])
     expect(cursorHotspot(set, 'pointer', 48)).toEqual([20, 5])
     expect(cursorValue('blob:x', [6, 6], 'not-allowed')).toBe('url("blob:x") 6 6, not-allowed')
     expect(cursorSet('nope' as never).id).toBe('system')

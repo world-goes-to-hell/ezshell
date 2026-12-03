@@ -1,25 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { OfficeDocumentBlock, OfficeDocumentPreview, OfficeImage, OfficePreviewData } from '../../types'
+import { useMemo, useRef } from 'react'
+import type { OfficeDocumentBlock, OfficeDocumentPreview, OfficePreviewData } from '../../types'
+import { OfficeRasterImage } from './OfficeRasterImage'
 import { OfficeSheets } from './OfficeSheets'
 import { OfficeSlides } from './OfficeSlides'
 import './OfficePreview.css'
 
-function DocumentImage({ mime, bytes, alt }: OfficeImage) {
-  const [url, setUrl] = useState('')
-  useEffect(() => {
-    const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }))
-    setUrl(objectUrl)
-    return () => URL.revokeObjectURL(objectUrl)
-  }, [bytes, mime])
-  return url ? <img src={url} alt={alt || ''} loading="lazy" /> : null
-}
-
 function DocumentBlock({ block, index }: { block: OfficeDocumentBlock; index: number }) {
-  if (block.kind === 'image') return <DocumentImage {...block} />
+  if (block.kind === 'image') return <OfficeRasterImage {...block} />
   if (block.kind === 'table') {
     return <div className="office-document-table" tabIndex={0} aria-label="문서 표">
-      <table><tbody>{block.rows.map((row, index) => <tr key={index}>
-        {row.map((cell, column) => <td key={column}>{cell}</td>)}
+      <table><tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>
+        {row.map((cell, column) => <td key={column}>{cell}
+          {block.images?.filter(image => image.row === rowIndex && image.column === column)
+            .map((image, index) => <OfficeRasterImage key={index} {...image} />)}
+        </td>)}
       </tr>)}</tbody></table>
     </div>
   }

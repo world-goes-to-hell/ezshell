@@ -1,11 +1,11 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { RiArrowGoBackLine, RiArrowRightSLine, RiCheckboxMultipleLine, RiDeleteBinLine, RiEditLine, RiEmotionLine } from 'react-icons/ri'
+import { RiArrowGoBackLine, RiArrowRightSLine, RiChatThreadLine, RiCheckboxMultipleLine, RiDeleteBinLine, RiEditLine, RiEmotionLine, RiRobot2Line } from 'react-icons/ri'
 import type { RocketChatMessage } from '../../types'
 import { PointerMenu } from '../Terminal/TerminalContextMenu'
 import { REACTION_CHOICES, REACTION_GROUPS } from './rocketChatReactions'
 
 export function RocketChatMessageMenu({ message, position, portalContainer, quick, replyingDisabled, reacting,
-  selected, selectionDisabled, changeDisabled, onSelectMessage, onReply, onReact, onChange, onClose }: {
+  selected, selectionDisabled, changeDisabled, quickTaskDisabled, onQuickTask, onSelectMessage, onOpenThread, onReply, onReact, onChange, onClose }: {
   message: RocketChatMessage
   position: { x: number; y: number }
   portalContainer: HTMLElement | null
@@ -15,7 +15,10 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
   selected: boolean
   selectionDisabled: boolean
   changeDisabled: boolean
+  quickTaskDisabled: boolean
+  onQuickTask: () => void
   onSelectMessage: () => void
+  onOpenThread?: () => void
   onReply: () => void
   onReact: (emoji: string) => void
   onChange: (kind: 'edit' | 'delete') => void
@@ -39,6 +42,10 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
       {quick.map(reactionItem)}
     </DropdownMenu.Group>
     <DropdownMenu.Separator className="terminal-menu-separator" />
+    <DropdownMenu.Item className="terminal-menu-item" disabled={quickTaskDisabled} onSelect={onQuickTask}>
+      <RiRobot2Line size={15} className="terminal-menu-icon" aria-hidden="true" />
+      AI 바로요청
+    </DropdownMenu.Item>
     <DropdownMenu.Item className="terminal-menu-item" disabled={selectionDisabled} onSelect={onSelectMessage}>
       <RiCheckboxMultipleLine size={15} className="terminal-menu-icon" aria-hidden="true" />
       {selected ? '이 메시지 선택 해제' : '메시지 선택'}
@@ -47,6 +54,9 @@ export function RocketChatMessageMenu({ message, position, portalContainer, quic
       <RiArrowGoBackLine size={15} className="terminal-menu-icon" aria-hidden="true" />
       답글 달기
     </DropdownMenu.Item>
+    {onOpenThread && <DropdownMenu.Item className="terminal-menu-item" onSelect={event => { event.preventDefault(); onOpenThread() }}>
+      <RiChatThreadLine size={15} className="terminal-menu-icon" aria-hidden="true" />스레드 열기
+    </DropdownMenu.Item>}
     {message.mine && <>
       <DropdownMenu.Item className="terminal-menu-item" disabled={changeDisabled} onSelect={event => { event.preventDefault(); onChange('edit') }}>
         <RiEditLine size={15} className="terminal-menu-icon" aria-hidden="true" />메시지 수정

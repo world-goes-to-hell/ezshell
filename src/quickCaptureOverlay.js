@@ -771,12 +771,11 @@ const page = `<!doctype html>
       recentSend.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
     }
     // One agent: a row of the list, or a pane placed where it sits in its terminal tab
-    function agentButton(agent, selectedAgent, pane) {
+    function agentButton(agent, selectedAgent, pane, otherProject = null) {
         const button = document.createElement('button')
         button.type = 'button'
         button.className = pane ? 'agent pane' : 'agent'
         const { provider, who, title: label } = agentLabel(agent)
-        button.setAttribute('aria-label', who + '에 전송')
         const info = document.createElement('span')
         info.className = 'agent-info'
         // The tool shows as its logo. Working agents get a text badge and a highlighted cell.
@@ -788,10 +787,10 @@ const page = `<!doctype html>
         title.textContent = label
         head.append(logo, title)
         const details = pane ? document.createElement('span') : head
-        // Where it works, only when that is not the project folder (a subfolder or another worktree)
-        if (agent.place) {
-          const place = badge(agent.place, 'agent-place')
-          place.title = agent.cwd
+        const location = otherProject ? projectLabel(otherProject) : agent.place
+        if (location) {
+          const place = badge(location, 'agent-place')
+          place.title = otherProject?.folder ?? agent.cwd
           details.append(place)
         }
         const state = agentStates[agent.status]
@@ -804,8 +803,9 @@ const page = `<!doctype html>
             mark.dataset.state = agent.status
             details.append(mark)
           }
-          button.setAttribute('aria-label', who + ' · ' + state + '에 전송')
         }
+        const recipient = otherProject ? who + ' · ' + projectLabel(otherProject) : who
+        button.setAttribute('aria-label', recipient + (state ? ' · ' + state : '') + '에 전송')
         button.title = agent.cwd
         info.append(head)
         const send = document.createElement('span')
@@ -817,7 +817,7 @@ const page = `<!doctype html>
           details.append(send)
           info.append(details)
         } else button.append(send)
-        button.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, who + '에 보내는 중…')
+        button.onclick = () => sendRequest({ action: 'send', agentId: agent.id }, recipient + '에 보내는 중…')
         if (agent.id === selectedAgent) button.dataset.retry = ''
         return button
     }
@@ -834,7 +834,7 @@ const page = `<!doctype html>
     }
     // Each terminal tab holding the project's agents, drawn as its panes; agents in no tab of the window come after
     function layoutBlocks(chosen, selectedAgent) {
-      const byId = new Map(chosen.agents.map(agent => [agent.id, agent]))
+      const byId = new Map(projects.flatMap(project => project.agents.map(agent => [agent.id, { agent, project }])))
       const shown = new Set()
       const terminals = Array.isArray(chosen.terminals) ? chosen.terminals : []
       const blocks = terminals.map(tab => {
@@ -856,15 +856,15 @@ const page = `<!doctype html>
         box.style.gridTemplateRows = rows.fractions.map(fraction => 'minmax(' + fraction * 110 + 'px, auto)').join(' ')
         tab.panes.forEach((pane, index) => {
           if (!columns.spans[index] || !rows.spans[index]) return
-          const agent = pane.agentId ? byId.get(pane.agentId) : null
+          const target = pane.agentId ? byId.get(pane.agentId) : null
           let cell
-          if (agent) {
-            cell = agentButton(agent, selectedAgent, true)
-            shown.add(agent.id)
+          if (target) {
+            cell = agentButton(target.agent, selectedAgent, true, pane.elsewhere ? target.project : null)
+            shown.add(target.agent.id)
           } else {
             cell = document.createElement('div')
             cell.className = 'pane-empty'
-            cell.textContent = pane.elsewhere ? '다른 프로젝트' : '셸'
+            cell.textContent = '셸'
           }
           cell.style.gridColumn = columns.spans[index]
           cell.style.gridRow = rows.spans[index]

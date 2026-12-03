@@ -122,7 +122,7 @@ function tableOf(controlLevel, data, output) {
   const width = data.readUInt16LE(6)
   if (height > MAX_ROWS || width > MAX_COLUMNS) output.omit()
   const rows = Array.from({ length: Math.min(MAX_ROWS, height) }, () => Array(Math.min(MAX_COLUMNS, width)).fill(''))
-  return { controlLevel, rows, width, height, cell: null }
+  return { controlLevel, rows, width, height, cell: null, images: [] }
 }
 
 function tableCell(table, data) {
@@ -151,7 +151,7 @@ async function readSection(stream, styles, readPicture, output) {
     paragraph = null
   }
   function flushTable() {
-    if (table) output.table(table.rows)
+    if (table) output.table(table.rows, table.images)
     table = null
     tableControl = null
   }
@@ -168,7 +168,12 @@ async function readSection(stream, styles, readPicture, output) {
     // Shape-picture payload: border, points, clip (60 bytes), margins (8), picture effects (3), ID (2).
     if (tag === PICTURE && data.length >= 73) {
       const image = readPicture(data.readUInt16LE(71))
-      if (image) await output.image(limit => imageData(image.bytes, image.compressed, limit, output))
+      if (image) {
+        const cell = table?.cell
+        const images = table?.images
+        await output.image(limit => imageData(image.bytes, image.compressed, limit, output), undefined,
+          cell && images ? picture => images.push({ ...cell, ...picture }) : undefined)
+      }
     }
   }
   flushParagraph()

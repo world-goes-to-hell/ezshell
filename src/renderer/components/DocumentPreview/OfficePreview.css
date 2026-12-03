@@ -47,7 +47,7 @@
 .office-document > h1 { font-size: 1.6em; }
 .office-document > h2 { font-size: 1.35em; }
 .office-document > :is(h3, h4, h5, h6) { font-size: 1.15em; }
-.office-document > img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin-block: .8em; }
+.office-document img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; margin-block: .8em; }
 .office-document-table { margin-block: .8em; overflow: auto; }
 .office-document-table > table { border-collapse: collapse; }
 .office-document-table td { min-width: 3em; border: 1px solid var(--border); padding: 4px 8px; }

@@ -3,8 +3,8 @@
 // file window, a content result at its line. The text stays for the
 // next opening, and the searches whose result was opened are listed in the empty box and complete what is typed.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { ChangeEvent } from 'react'
-import { RiCheckLine, RiCloseLine, RiFoldersLine, RiFileCopyLine, RiFileLine, RiFileSearchLine, RiFileTextLine, RiFolder3Line, RiFolderOpenLine, RiHistoryLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
+import type { ChangeEvent, MouseEvent } from 'react'
+import { RiCheckLine, RiCloseLine, RiExternalLinkLine, RiFoldersLine, RiFileCopyLine, RiFileLine, RiFileSearchLine, RiFileTextLine, RiFolder3Line, RiFolderOpenLine, RiHistoryLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
 import { useProjectSearchStore, type ProjectSearchMode } from '../../stores/projectSearchStore'
 import { useShortcutsStore } from '../../stores/shortcutsStore'
 import { useWorkspaceDirectory } from '../../hooks/useWorkspaceDirectory'
@@ -13,6 +13,7 @@ import { contentRows, createDoubleShift, highlightParts, highlightRanges, splitP
 import { completeSearch } from '../../lib/projectSearchHistory'
 import { findQueryFromSelection } from '../../lib/terminalText'
 import { COPY_PATH_KEYS, openWorkspaceFile } from '../Workspace/WorkspaceDetails'
+import { workspaceAbsolutePath } from '../../lib/workspaceDetails'
 import type { WorkspaceContentSearchResult, WorkspaceDirectorySearchResult, WorkspaceSearchRange, WorkspaceSearchScope } from '../../types'
 import { useDiskSearch } from './useDiskSearch'
 import { useRecentFiles } from './useRecentFiles'
@@ -120,16 +121,17 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   const previousDiskPaths = useRef<string[]>([])
   const diskWords = useMemo(() => mode === 'recent' ? { name: query.trim().split(/\s+/)[0], path: '' } : diskQueryWords(query), [query, mode])
   const [diskSelection, setDiskSelection] = useState(EMPTY_DISK_SELECTION)
-  const [diskMenu, setDiskMenu] = useState<{ x: number; y: number; path: string } | null>(null)
+  const [resultMenu, setResultMenu] = useState<{ x: number; y: number; path: string; mode: PanelMode } | null>(null)
   const patternError = regex && !diskMode && !!query.trim() && invalidPattern(query)
   const listMode = mode === 'recent' ? 'recent' : 'search'
 
-  useEffect(() => { setDiskSelection(EMPTY_DISK_SELECTION); setDiskMenu(null) }, [open, mode, query, diskFolders])
+  useEffect(() => { setDiskSelection(EMPTY_DISK_SELECTION); setResultMenu(null) }, [open, mode, query, diskFolders])
+  useEffect(() => { if (!diskMode) setResultMenu(null) }, [root, diskMode])
   useEffect(() => {
     const previous = previousDiskPaths.current
     previousDiskPaths.current = diskPaths
     setDiskSelection(current => keepDiskSelection(current, diskPaths))
-    setDiskMenu(current => current && !diskPaths.includes(current.path) ? null : current)
+    if (diskMode) setResultMenu(current => current && !diskPaths.includes(current.path) ? null : current)
     if (diskMode) setSelected(current => {
       const same = diskPaths.indexOf(previous[current])
       return same >= 0 ? same : Math.min(current, Math.max(0, diskPaths.length - 1))
@@ -289,26 +291,48 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
     inputRef.current?.focus()
   }
 
+  const openProjectFile = (path: string, line?: number) => {
+    if (!scope || diskMode || searching || patternError || error) return
+    record(mode, mode === 'file' && !regex ? query.trim() : query, regex)
+    close()
+    const { name } = splitPath(path)
+    void openWorkspaceFile(scope, path, line === undefined ? name : `${name}:${line}`, line === undefined ? undefined : { line })
+  }
+
   const pick = (index: number) => {
     if (diskMode) { openDisk(diskHits[index]?.path, 'auto'); return }
     if (!scope) return
     if (recent.length) { chooseRecent(index); return }
-    if (searching || patternError || error) return
-    const text = mode === 'file' && !regex ? query.trim() : query
     if (mode === 'file') {
       const hit = files[index]
-      if (!hit) return
-      record(mode, text, regex)
-      close()
-      void openWorkspaceFile(scope, hit.path, splitPath(hit.path).name)
+      if (hit) openProjectFile(hit.path)
     } else {
       const row = lineRows[index]
-      if (!row || row.kind !== 'line') return
-      record(mode, text, regex)
-      close()
-      void openWorkspaceFile(scope, row.path, `${splitPath(row.path).name}:${row.line}`, { line: row.line })
+      if (row?.kind === 'line') openProjectFile(row.path, row.line)
     }
   }
+
+  const copyProjectPath = (path: string) => {
+    if (root) void copyToClipboard(workspaceAbsolutePath(root, path), { duration: 2000 })
+  }
+
+  const projectFileAction = async (path: string, how: 'default' | 'explorer') => {
+    if (!scope) return
+    const action = how === 'default' ? window.electronAPI.localFileOpenDefault : window.electronAPI.localFileReveal
+    const failure = how === 'default' ? '기본 프로그램으로 열지 못했습니다' : '파일 탐색기로 열지 못했습니다'
+    try {
+      const result = await action?.(scope, path)
+      if (!result?.success) toast.error(failure, result?.error)
+    } catch { toast.error(failure) }
+  }
+
+  const projectMenuItems = (path: string) => menuSections<TerminalMenuItem>([
+    { label: '기본 프로그램으로 열기', icon: RiExternalLinkLine, onSelect: () => void projectFileAction(path, 'default') },
+    { label: 'ezShell로 열기', icon: RiFileTextLine, onSelect: () => openProjectFile(path) }
+  ], [
+    { label: '파일 탐색기로 열기', icon: RiFolderOpenLine, onSelect: () => void projectFileAction(path, 'explorer') },
+    { label: '경로 복사', icon: RiFileCopyLine, shortcut: shortcutLabel(COPY_PATH_KEYS), onSelect: () => copyProjectPath(path) }
+  ])
 
   // The same copy (and its toast) as the workspace trees' "경로 복사"
   const usePaths = async (paths: string[], action: (paths: string[]) => void) => {
@@ -355,6 +379,13 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
     )
   }
 
+  const openResultMenu = (event: MouseEvent<HTMLElement>, path: string) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const bounds = event.clientX === 0 && event.clientY === 0 ? event.currentTarget.getBoundingClientRect() : null
+    setResultMenu({ mode, x: bounds?.left ?? event.clientX, y: bounds?.bottom ?? event.clientY, path })
+  }
+
   const toggleRegex = () => {
     if (diskMode) return
     setRegex(value => !value)
@@ -363,6 +394,7 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   }
 
   const onKeyDown = (event: React.KeyboardEvent) => {
+    if (resultMenu) return
     if (event.nativeEvent.isComposing) return
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'KeyR') {
       event.preventDefault()
@@ -377,7 +409,6 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
     }
     if (event.target !== inputRef.current && (event.key === 'Enter' || event.key === ' ')) return
     if (event.key === 'Escape') {
-      if (diskMenu) return
       event.preventDefault()
       if (diskMode && diskSelection.paths.length) setDiskSelection(EMPTY_DISK_SELECTION)
       else close()
@@ -392,10 +423,13 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
       }
       return
     }
-    if (diskMode && matchesBinding(event, COPY_PATH_KEYS)) {
+    if ((diskMode || mode === 'file' && !recent.length && files[selected]) && matchesBinding(event, COPY_PATH_KEYS)) {
       event.preventDefault()
       event.stopPropagation()
-      if (!event.repeat) copyPaths(diskSelection.paths.length ? diskPaths.filter(path => diskSelection.paths.includes(path)) : diskPaths.slice(selected, selected + 1))
+      if (!event.repeat) {
+        if (diskMode) copyPaths(diskSelection.paths.length ? diskPaths.filter(path => diskSelection.paths.includes(path)) : diskPaths.slice(selected, selected + 1))
+        else copyProjectPath(files[selected].path)
+      }
       return
     }
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && diskMode) { event.preventDefault(); openDisk(diskPaths[selected], 'explorer'); return }
@@ -466,8 +500,9 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
           </label>}
         </div>
         {diskMode && <DiskSearchNotice disk={disk} recent={mode === 'recent'} recentNeedsUpdate={mode === 'recent' && recentFiles.update} />}
-        {diskMenu && diskMode && <TerminalContextMenu key={`${diskMenu.x}:${diskMenu.y}:${diskMenu.path}`} position={diskMenu}
-          top={diskMenuItems(diskMenu.path)} className="project-search-menu" onClose={() => { setDiskMenu(null); inputRef.current?.focus() }} />}
+        {resultMenu?.mode === mode && <TerminalContextMenu key={`${resultMenu.x}:${resultMenu.y}:${resultMenu.path}`} position={resultMenu}
+          top={diskMode ? diskMenuItems(resultMenu.path) : projectMenuItems(resultMenu.path)} className="project-search-menu"
+          onClose={() => { setResultMenu(null); inputRef.current?.focus() }} />}
         {regex && !diskMode && !query.trim() && available && <div className="project-search-example">
           <span>예시</span>
           <button type="button" onClick={() => { setQuery(REGEX_EXAMPLES[mode]); setSelected(0); inputRef.current?.focus() }}>
@@ -495,7 +530,10 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
             const { name, folder: parent } = splitPath(hit.path)
             return (
               <div key={hit.path} role="option" aria-selected={index === selected} className="project-search-row is-file"
-                onMouseMove={() => setSelected(index)} onClick={() => pick(index)}>
+                onMouseMove={() => setSelected(index)} onClick={() => pick(index)} onContextMenu={event => {
+                  setSelected(index)
+                  openResultMenu(event, hit.path)
+                }}>
                 <RiFileLine size={14} aria-hidden="true" />
                 <span className="project-search-name">{marked(regex ? highlightRanges(name, hit.ranges ?? [], hit.path.length - name.length)
                   : highlightParts(name, query.trim(), false))}</span>
@@ -514,10 +552,9 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
                 }}
                 onDoubleClick={event => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey) openDisk(hit.path, 'auto') }}
                 onContextMenu={event => {
-                  event.preventDefault()
                   if (!checked) chooseDisk(index, 'single')
                   else setSelected(index)
-                  setDiskMenu({ x: event.clientX, y: event.clientY, path: hit.path })
+                  openResultMenu(event, hit.path)
                 }}>
                 {checked ? <RiCheckLine className="project-search-selected-mark" size={14} aria-hidden="true" />
                   : 'folder' in hit && hit.folder ? <RiFolder3Line size={14} aria-hidden="true" /> : <RiFileLine size={14} aria-hidden="true" />}

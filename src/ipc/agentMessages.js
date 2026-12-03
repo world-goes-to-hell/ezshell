@@ -53,7 +53,7 @@ const HANDOFF_FORMAT = 'ezshell-agent-handoff'
 const HANDOFF_VERSION = 1
 const tokenDigest = token => createHash('sha256').update(token).digest('hex')
 const DIGEST = /^[0-9a-f]{64}$/
-const AGENT_ID = /^(?:codex|claude|antigravity)-[1-9]\d{0,8}$/
+const AGENT_ID = /^(?:codex|claude|antigravity|aside)-[1-9]\d{0,8}$/
 const SHELL_ID = /^local:[1-9]\d{0,8}$/
 
 /**
@@ -115,8 +115,8 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   // Credentials handed over by the old app, as SHA-256 digests (the raw tokens never reach the disk)
   const handedTokens = new Map()
   const handedShellTokens = new Map()
-  // Handed-over agents that ran in a local shell: kept only if the session host brings that shell back (retireLostShells)
-  const handedShellAgents = new Set()
+  // Registrations from before the update: retire any that come back without a shell or a live lease.
+  const handedAgents = new Set()
   const agents = new Map()
   const roleStore = createAgentRoleStore(roleFile)
   const roleSessions = new Map()
@@ -868,9 +868,10 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     return { stored: Boolean(await reportLocalAntigravity?.({ shellId, pid: request.pid, status, sequence, isCurrent })) }
   }
 
-  function authenticReconnect(id, token) {
+  function authenticReconnect(id, token, sameDisconnectedCli = false) {
     const credential = reconnects.get(id)
-    return credential && credential.expiresAt > now() && typeof token === 'string' &&
+    const at = now()
+    return credential && (credential.expiresAt > at || (sameDisconnectedCli && credential.handoffUntil > at)) && typeof token === 'string' &&
       RECONNECT_TOKEN.test(token) && timingSafeEqual(credential.digest, reconnectDigest(token))
   }
 
@@ -905,8 +906,9 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
         if (existingId) {
           const agent = agents.get(existingId)
           const authenticatedWake = waking && resuming && agent?.sleeping && agent.shellId === shellId
-          const replacedMcpProcess = request.reconnectToken === undefined && sameLiveCli && !mcpReady.has(existingId)
-          if (!authenticatedWake && !replacedMcpProcess && !authenticReconnect(existingId, request.reconnectToken)) {
+          const sameDisconnectedCli = sameLiveCli && !mcpReady.has(existingId)
+          const replacedMcpProcess = request.reconnectToken === undefined && sameDisconnectedCli
+          if (!authenticatedWake && !replacedMcpProcess && !authenticReconnect(existingId, request.reconnectToken, sameDisconnectedCli)) {
             throw new Error('기존 에이전트에 다시 연결하려면 재연결 자격 증명이 필요합니다.')
           }
           authorizedId = existingId
@@ -1385,8 +1387,10 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       keptEndpoint && endpoint.pipe === keptEndpoint.pipe && endpoint.directory === keptEndpoint.directory &&
       Number.isSafeInteger(record.serial) && record.serial >= 0 &&
       Array.isArray(record.agents) && record.agents.length <= 1000 &&
-      record.agents.every(agent => agent && AGENT_ID.test(agent.id) && ['codex', 'claude', 'antigravity'].includes(agent.kind) &&
-        (agent.shellId === undefined || agent.shellId === '' || SHELL_ID.test(agent.shellId))) &&
+      record.agents.every(agent => agent && typeof agent.id === 'string' && typeof agent.kind === 'string' &&
+        AGENT_ID.test(agent.id) && agent.id.startsWith(`${agent.kind}-`) &&
+        (agent.shellId === undefined || agent.shellId === '' ||
+          (agent.kind !== 'aside' && typeof agent.shellId === 'string' && SHELL_ID.test(agent.shellId)))) &&
       validIdList(record.tokens, AGENT_ID, 2000) && validIdList(record.shellTokens, SHELL_ID, 2000) &&
       Array.isArray(record.reconnects) && record.reconnects.length <= 1000 &&
       record.reconnects.every(entry => Array.isArray(entry) && AGENT_ID.test(entry[0]) && DIGEST.test(entry[1]) && Number.isFinite(entry[2])) &&
@@ -1398,14 +1402,21 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     for (const agent of record.agents) {
       // A handed-over agent is waiting for its MCP to connect again; nothing in this app holds its lease yet
       agents.set(agent.id, { ...agent })
-      if (agent.active && agent.shellId) handedShellAgents.add(agent.id)
+      if (agent.active) handedAgents.add(agent.id)
     }
     serial = Math.max(serial, record.serial)
-    for (const [digest, id] of record.tokens) if (known.has(id)) handedTokens.set(digest, id)
+    for (const [digest, id] of record.tokens) if (known.has(id) && agents.get(id).shellId) handedTokens.set(digest, id)
     for (const [digest, shellId] of record.shellTokens) handedShellTokens.set(digest, shellId)
     const time = now()
+    const handoffUntil = Number.isFinite(record.savedAt) && record.savedAt <= time ? record.savedAt + RECONNECT_AFTER_CLOSE_MS : 0
     for (const [id, digest, expiresAt] of record.reconnects) {
-      if (known.has(id) && expiresAt > time) reconnects.set(id, { digest: Buffer.from(digest, 'hex'), expiresAt })
+      const agent = known.has(id) && agents.get(id)
+      // A CLI can hold a lease longer than its reconnect token's lifetime. Keep the exact prior token briefly
+      // across an update so only the same verified local CLI can reconnect after losing that lease.
+      const withinHandoff = agent?.active && agent.shellId && handoffUntil > time
+      if (agent?.shellId && (expiresAt > time || withinHandoff)) {
+        reconnects.set(id, { digest: Buffer.from(digest, 'hex'), expiresAt, ...(withinHandoff && { handoffUntil }) })
+      }
     }
     messages.push(...record.messages.map(message => ({ ...message })))
     // An app before 2.42.4 kept them in memory only: from now on they are on disk too
@@ -1427,18 +1438,16 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
   }
 
   /**
-   * Once the session host is done bringing shells back (main, after the unlock): a handed-over agent whose
-   * shell is not among them lost its CLI with that shell. Left active, it never connected again and, the new
-   * shells being numbered from local:1 again, showed on whichever new tab took its old id: every agent twice
-   * (2026-11-27 user report, docs/fix/2026-11-27-ghost-agents-after-update.md). It ends, on no shell, kept
-   * only for its messages; its handed-over credentials go.
+   * Once the session host is done (after unlocking), an agent with no restored shell or live MCP lease
+   * ends. A standalone bridge client will register a new ID. Keep the old ID only for its messages.
    */
   function retireLostShells(keptShellIds) {
     const kept = new Set(keptShellIds)
     let retired = false
-    for (const id of handedShellAgents) {
+    for (const id of handedAgents) {
       const agent = agents.get(id)
-      if (!agent || kept.has(agent.shellId) || isConnected(id)) continue
+      const lease = mcpReady.get(id)
+      if (!agent || kept.has(agent.shellId) || (lease && !lease.destroyed)) continue
       for (const [digest, agentId] of handedTokens) if (agentId === id) handedTokens.delete(digest)
       reconnects.delete(id)
       clearUsage(id)
@@ -1452,7 +1461,7 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
       }
       retired = true
     }
-    handedShellAgents.clear()
+    handedAgents.clear()
     for (const [digest, shellId] of handedShellTokens) if (!kept.has(shellId)) handedShellTokens.delete(digest)
     if (retired) changed()
   }

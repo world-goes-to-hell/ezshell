@@ -1129,12 +1129,18 @@ export interface RocketChatMessage {
   text: string
   system: string | null
   threadId: string | null
+  replyCount?: number
+  quotes?: { name: string; text: string }[]
+  body?: string
   attachments: RocketChatAttachment[]
   mentions?: string[]
   reactions: { emoji: string; count: number; mine: boolean }[]
 }
 
+export type RocketChatThreadRequest = { roomId: string; viewId: string; messageId: string }
+
 export type RocketChatRoomSync = { viewId: string } & (
+  { threadId: string; threadUpdated: RocketChatMessage[]; threadRemoved: string[] } |
   { added: RocketChatMessage[]; updated: RocketChatMessage[]; removed: string[] } | { error: string } | { typing: string[] } | { draftError: string }
 )
 
@@ -1779,7 +1785,8 @@ declare global {
       /** A file on this PC in the file window; `relative` is relative to `root` */
       localFileOpen?: (root: WorkspaceSearchScope, relative: string, mode: 'edit' | 'preview', label?: string, options?: { compareHead?: boolean; line?: number }) => Promise<{ success: true } | { success: false; error: string }>
       localFileChoose?: () => Promise<{ ok: true } | { ok: false; error: string }>
-      localFileReveal?: (root: string, relative: string) => Promise<{ success: true } | { success: false; error: string }>
+      localFileReveal?: (root: WorkspaceSearchScope, relative: string) => Promise<{ success: true } | { success: false; error: string }>
+      localFileOpenDefault?: (root: WorkspaceSearchScope, relative: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo' } | { success: false; error: string }>
       workspaceGitFetchUpstream: (root: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitSearch?: (root: string, query: string, worktreeOnly?: boolean) => Promise<({ success: true } & WorkspaceGitSearchResult) | { success: false; error: string }>
@@ -1814,6 +1821,7 @@ declare global {
       rocketChatSettingsSave: (settings: RocketChatSettingsInput) => Promise<RocketChatResult<{ username: string }>>
       rocketChatSettingsClear: () => Promise<RocketChatResult>
       rocketChatRooms: () => Promise<RocketChatResult<{ rooms: RocketChatRoom[] }>>
+      rocketChatWindowShow: () => Promise<RocketChatResult>
       rocketChatWindowOpen: (roomId: string, existingOnly?: boolean) => Promise<RocketChatResult<{ opened: boolean }>>
       rocketChatWindowState: () => Promise<RocketChatResult<RocketChatWindowTabs>>
       rocketChatWindowSelect: (roomId: string) => Promise<RocketChatResult>
@@ -1827,6 +1835,9 @@ declare global {
         messages: RocketChatMessage[]; done: boolean; roomDraft?: { id: string; text: string; reply: RocketChatMessage | null; missingReplyId?: string }
       }>>
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
+      rocketChatThreadHistory: (input: RocketChatThreadRequest & { more?: boolean }) =>
+        Promise<RocketChatResult<{ root: RocketChatMessage; messages: RocketChatMessage[]; hasMore: boolean }>>
+      rocketChatThreadClose: (input: RocketChatThreadRequest) => Promise<RocketChatResult>
       rocketChatMentionMembers: (input: { roomId: string; viewId: string; query: string }) =>
         Promise<RocketChatResult<{ members: RocketChatMentionMember[] }>>
       rocketChatAvatar: (input: RocketChatAvatarRequest) => Promise<RocketChatResult<{ image: { type: string; data: ArrayBuffer } | null }>>
@@ -1839,7 +1850,7 @@ declare global {
       rocketChatReadRoom: (input: { roomId: string; viewId: string; messageId: string }) => Promise<RocketChatResult<{ retryIn?: number }>>
       rocketChatTyping: (input: { roomId: string; viewId: string; active: boolean }) => Promise<RocketChatResult>
       onRocketChatRoomSync: (callback: (change: RocketChatRoomSync) => void) => () => void
-      rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }> & { retryIn?: number }>
+      rocketChatSendMessage: (input: { roomId: string; viewId: string; draftId: string; text: string; replyToId?: string; quoteMessageId?: string }) => Promise<RocketChatResult<{ message: RocketChatMessage }> & { retryIn?: number }>
       rocketChatSendAttachments: (input: { roomId: string; viewId: string; text: string; replyToId?: string;
         files: { id: string; name: string; type: string; data: ArrayBuffer }[] }) =>
         Promise<RocketChatResult<{ sent: { id: string; message: RocketChatMessage }[]; error?: string }> & { retryIn?: number }>

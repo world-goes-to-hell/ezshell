@@ -165,18 +165,26 @@ function normalizeMessage(raw, username, userId) {
   const updatedAt = rocketChatTime(raw._updatedAt)
   const mentions = Array.isArray(raw.mentions) ? [...new Set(raw.mentions.slice(0, 100)
     .map(member => member?.username).filter(user => user && isMentionQuery(user)))] : []
-  const attachments = Array.isArray(raw.attachments)
-    ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => {
-      const link = [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? ''
-      return {
-        title: label(item.title || item.description || item.text),
-        kind: item.image_url || item.image_type ? 'image' : 'file',
-        link,
-        ...(typeof item.image_url === 'string' && item.image_url && item.image_url !== link && { previewLink: item.image_url }),
-        ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
-      }
-    })
-    : []
+  const items = Array.isArray(raw.attachments) ? raw.attachments.slice(0, 20).filter(item => item && typeof item === 'object') : []
+  const quotes = []
+  let body = typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : ''
+  const text = body
+  const attachments = items.flatMap(item => {
+    if (typeof item.message_link === 'string' && typeof item.text === 'string') {
+      const prefix = `[ ](${item.message_link})`
+      if (body.startsWith(prefix + '\n')) body = body.slice(prefix.length + 1)
+      quotes.push({ name: label(item.author_name), text: item.text.slice(0, MAX_TEXT) })
+      return []
+    }
+    const link = [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? ''
+    return [{
+      title: label(item.title || item.description || item.text),
+      kind: item.image_url || item.image_type ? 'image' : 'file',
+      link,
+      ...(typeof item.image_url === 'string' && item.image_url && item.image_url !== link && { previewLink: item.image_url }),
+      ...(Number.isSafeInteger(item.size) && item.size >= 0 && { size: item.size })
+    }]
+  })
   return {
     id: String(raw._id),
     ts: rocketChatTime(raw.ts),
@@ -184,9 +192,11 @@ function normalizeMessage(raw, username, userId) {
     user: label(sender?.username),
     name: label(sender?.name),
     mine: sender?._id ? sender._id === userId : Boolean(username && sender?.username === username),
-    text: typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : '',
+    text,
     system: typeof raw.t === 'string' ? raw.t : null,
     threadId: typeof raw.tmid === 'string' && raw.tmid ? raw.tmid : null,
+    ...(raw.tcount !== undefined && { replyCount: countOf(raw.tcount) }),
+    ...(quotes.length && { quotes, body }),
     attachments,
     ...(mentions.length && { mentions }),
     reactions: Object.entries(raw.reactions ?? {}).flatMap(([emoji, reaction]) => {
@@ -459,7 +469,27 @@ function createRocketChatClient({
 
     async threadRoot(roomId, id) {
       const raw = await getMessage(roomId, id)
-      if (raw.t || raw.tmid) throw new RocketChatError('스레드의 원본 메시지를 확인하지 못했습니다.')
+      if (raw.t || raw.tmid || raw._hidden) throw new RocketChatError('스레드의 원본 메시지를 확인하지 못했습니다.')
+      return normalizeMessage(raw, username, userId)
+    },
+
+    async threadMessages(roomId, rootId, offset) {
+      if (!isRocketChatId(roomId) || !isRocketChatId(rootId) || !Number.isSafeInteger(offset) || offset < 0) {
+        throw new RocketChatError('스레드를 다시 열어 주세요.')
+      }
+      const count = 50
+      const result = await request('chat.getThreadMessages', {
+        params: { tmid: rootId, offset, count, sort: JSON.stringify({ ts: -1, _id: -1 }) }, retryRateLimit: false
+      })
+      if (!Array.isArray(result.messages) || (result.offset !== undefined && result.offset !== offset)) {
+        throw new RocketChatError('스레드 답글을 확인하지 못했습니다.')
+      }
+      const page = result.messages.slice(0, count)
+      const messages = page.filter(raw => raw?.rid === roomId && raw.tmid === rootId && isRocketChatId(raw._id) &&
+        rocketChatTime(raw.ts) && !raw.t && !raw._hidden).map(raw => normalizeMessage(raw, username, userId))
+      const next = offset + page.length
+      const total = Number.isSafeInteger(result.total) && result.total >= 0 ? result.total : null
+      return { messages, nextOffset: page.length && (total === null || next < total) ? next : null }
     },
 
     async findReply(roomId, id) {
