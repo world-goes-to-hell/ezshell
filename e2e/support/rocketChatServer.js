@@ -2,6 +2,7 @@ const http = require('node:http')
 const fs = require('node:fs')
 const path = require('node:path')
 const { WebSocket, WebSocketServer } = require('ws')
+const { workbook } = require('./documentFixture')
 
 function samplePdf() {
   const content = 'BT /F1 20 Tf 36 160 Td (Rocket.Chat PDF preview) Tj ET\n'
@@ -24,7 +25,7 @@ function samplePdf() {
 function startRocketChatServer() {
   const token = 'fixture-rocket-token'
   const calls = { me: 0, rooms: 0, history: 0, searches: 0, redirected: 0, stalled: 0, aborted: 0, writes: 0, lookups: 0, downloads: [],
-    sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [], changes: [] }
+    sync: 0, syncLimited: 0, sendLimited: 0, socketSends: 0, socketReady: 0, accountReady: 0, reads: [], typing: [], changes: [], directRooms: [], avatars: [] }
   const attachment = Buffer.from([0xff, 0x00, 0xc3, 0x0a, 0x7f])
   const incomingImage = fs.readFileSync(path.join(__dirname, '../../assets/icon.png'))
   const thumbnail = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
@@ -32,6 +33,11 @@ function startRocketChatServer() {
   const thumbnailUrl = '/file-upload/receivedThumb/small.png'
   const incomingPdf = samplePdf()
   const incomingPdfUrl = '/file-upload/receivedPdf/report.pdf'
+  const incomingWorkbook = workbook()
+  const incomingWorkbookUrl = '/file-upload/receivedWorkbook/report.xlsx'
+  const incomingMailUrl = '/file-upload/receivedMail/message.eml'
+  const incomingMail = Buffer.from(`From: Test Sender <sender@example.invalid>\r\nSubject: =?UTF-8?B?${Buffer.from('받은 메일').toString('base64')}?=\r\n` +
+    'Content-Type: text/html; charset=UTF-8\r\n\r\n<p>공유 메일 본문</p><script>untrusted()</script>')
   const files = new Map([
     ['/file-upload/fixturefile/%EC%83%81%ED%83%9C%ED%91%9C.bin', attachment],
     ['/file-upload/secondfile/notes.txt', Buffer.from('기관연계 쿼리 요청\n<query>SELECT 1;</query>')]
@@ -53,6 +59,11 @@ function startRocketChatServer() {
     { rid: 'channel2', t: 'c', name: '자료', unread: 0 },
     { rid: 'discussion2', t: 'p', prid: 'channel1', fname: '추가 토론', unread: 0 },
     { rid: 'room2', t: 'd', name: 'two', fname: '둘', unread: 0 }
+  ]
+  const mentionMembers = [
+    { _id: 'user1', username: 'fixture-account', name: '나' },
+    { _id: 'user2', username: 'hana', name: '하나' },
+    { _id: 'user3', username: 'duri', name: '두리' }
   ]
   const emit = (collection, eventName, ...args) => {
     for (const [socket, events] of subscriptions) {
@@ -91,7 +102,9 @@ function startRocketChatServer() {
     ...(index === 57 && { t: 'uj', msg: '시스템 가입 기록' }),
     ...(index === 58 && { attachments: [
       { title: '받은 화면.png', title_link: incomingImageUrl, image_url: thumbnailUrl },
-      { title: '받은 문서.pdf', title_link: incomingPdfUrl }
+      { title: '받은 문서.pdf', title_link: incomingPdfUrl },
+      { title: '받은 표.xlsx', title_link: incomingWorkbookUrl },
+      { title: '받은 메일.eml', title_link: incomingMailUrl }
     ] }),
     ...(index === 59 && { tmid: 'message56', attachments: [...files].map(([link, data]) => ({
       title: link.includes('/fixturefile/') ? '상태표' : 'notes.txt',
@@ -114,13 +127,15 @@ function startRocketChatServer() {
       (message.tmid && findMessage(message.tmid)?.rid !== message.rid)) return { error: 'error-invalid-message', status: 400 }
     const timestamp = new Date().toISOString()
     const saved = { ...message, ts: timestamp, _updatedAt: timestamp, u: { _id: 'user1', username: 'fixture-account', name: '테스트 계정' } }
+    if (message.msg.includes('@hana')) saved.mentions = [mentionMembers[1]]
     posted.set(saved._id, saved)
     return { message: saved }
   }
-  const addIncoming = (id, msg) => {
+  const addIncoming = (id, msg, { roomId = 'room1', username = 'hana', name = '하나' } = {}) => {
     const timestamp = new Date().toISOString()
-    const message = { _id: id, rid: 'room1', msg, ts: timestamp, _updatedAt: timestamp, u: { username: 'hana', name: '하나' } }
-    messages.push(message)
+    const message = { _id: id, rid: roomId, msg, ts: timestamp, _updatedAt: timestamp, u: { username, name } }
+    if (roomId === 'room1') messages.push(message)
+    else posted.set(id, message)
     emitMessage(message)
   }
   const editIncoming = (id, msg) => {
@@ -151,6 +166,15 @@ function startRocketChatServer() {
       if (request.headers['x-user-id'] !== 'user1' || request.headers['x-auth-token'] !== token) {
         return json({ success: false }, 401)
       }
+      if (request.method === 'GET' && url.pathname.startsWith('/avatar/')) {
+        calls.avatars.push(url.pathname)
+        if (['/avatar/hana', '/avatar/duri', '/avatar/room/channel1'].includes(url.pathname)) {
+          response.writeHead(200, { 'content-type': 'image/png', 'content-length': incomingImage.length })
+          return response.end(incomingImage)
+        }
+        response.writeHead(200, { 'content-type': 'image/svg+xml' })
+        return response.end('<svg xmlns="http://www.w3.org/2000/svg"/>')
+      }
       if (request.method === 'GET' && url.pathname === incomingImageUrl) {
         response.writeHead(200, { 'content-type': 'image/png', 'content-length': incomingImage.length })
         return response.end(incomingImage)
@@ -162,6 +186,15 @@ function startRocketChatServer() {
       if (request.method === 'GET' && url.pathname === incomingPdfUrl) {
         response.writeHead(200, { 'content-type': 'application/pdf', 'content-length': incomingPdf.length })
         return response.end(incomingPdf)
+      }
+      if (request.method === 'GET' && url.pathname === incomingWorkbookUrl) {
+        response.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'content-length': incomingWorkbook.length })
+        return response.end(incomingWorkbook)
+      }
+      if (request.method === 'GET' && url.pathname === incomingMailUrl) {
+        response.writeHead(200, { 'content-type': 'message/rfc822', 'content-length': incomingMail.length })
+        return response.end(incomingMail)
       }
       if (request.method === 'GET' && files.has(url.pathname)) {
         const data = files.get(url.pathname)
@@ -188,6 +221,14 @@ function startRocketChatServer() {
           }
         }
         const body = JSON.parse(bytes)
+        if (url.pathname === '/api/v1/im.create') {
+          const { username } = body
+          if (!['hana', 'duri'].includes(username)) return json({ success: false, errorType: 'error-invalid-user' }, 400)
+          const rid = username === 'hana' ? 'room1' : 'dmDuri'
+          if (!rooms.some(room => room.rid === rid)) rooms.push({ rid, t: 'd', name: username, fname: '두리', unread: 0 })
+          calls.directRooms.push(username)
+          return json({ success: true, room: { _id: rid, rid, t: 'd', usernames: ['fixture-account', username] } })
+        }
         const confirm = /^\/api\/v1\/rooms\.mediaConfirm\/([^/]+)\/([^/]+)$/.exec(url.pathname)
         if (confirm) {
           const [, roomId, fileId] = confirm
@@ -279,6 +320,12 @@ function startRocketChatServer() {
         return json({ update: rooms })
       }
       const roomId = url.searchParams.get('roomId')
+      if (['/api/v1/channels.members', '/api/v1/groups.members', '/api/v1/im.members'].includes(url.pathname)) {
+        if (!rooms.some(room => room.rid === roomId)) return json({ success: false }, 404)
+        const filter = (url.searchParams.get('filter') || '').toLowerCase()
+        return json({ success: true, members: mentionMembers.filter(member =>
+          member.username.includes(filter) || member.name.includes(filter)) })
+      }
       if (url.pathname === '/api/v1/chat.search') {
         calls.searches++
         const term = url.searchParams.get('searchText')?.toLowerCase()
@@ -305,6 +352,7 @@ function startRocketChatServer() {
         } })
       }
       const history = url.pathname === '/api/v1/im.history' && roomId === 'room1' ? messages
+        : url.pathname === '/api/v1/im.history' && ['room2', 'dmDuri'].includes(roomId) ? []
         : url.pathname === '/api/v1/groups.history' && roomId === 'discussion1' ? discussion
         : url.pathname === '/api/v1/channels.history' && roomId === 'channel1' ? [] : null
       if (history) {

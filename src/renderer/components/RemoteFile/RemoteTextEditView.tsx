@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
+import { isolateHistory, redo, undo } from '@codemirror/commands'
 import { RiFileEditLine, RiHistoryLine, RiRefreshLine, RiSave3Line } from 'react-icons/ri'
 import { PopoutTitleBar } from '../TitleBar/PopoutTitleBar'
 import { CodeEditor, type CodeEditorHandle, type CursorInfo } from './CodeEditor'
@@ -12,7 +13,7 @@ import { MarkdownPreview } from './MarkdownPreview'
 import { CsvPreview } from './CsvPreview'
 import { FilePreviewDivider, FilePreviewSwitch, useFilePreview } from './markdownView'
 import { isMarkdownFile } from '../../lib/markdownRender'
-import { isCsvFile } from '../../lib/csvPreview'
+import { csvLineEndings, isCsvFile, restoreCsvLineEndings, trackCsvLineEndings } from '../../lib/csvPreview'
 import { LINE_ENDING_LABELS, detectLineEnding, fileNameOf, fromEditorText, toEditorText, type LineEnding } from '../../lib/remoteFileText'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
@@ -64,6 +65,16 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
   const [hasConflict, setHasConflict] = useState(false)
   const [showBackups, setShowBackups] = useState(false)
   const isLocal = file.local === true
+  const name = fileNameOf(file.path, file.local)
+  const format = isMarkdownFile(name) ? 'markdown' : isCsvFile(name) ? 'csv' : null
+  const [csvEndings] = useState(() => {
+    if (!isLocal || format !== 'csv') return null
+    let saved: unknown
+    if (file.draft) {
+      try { saved = JSON.parse(file.draft.editor)?.csvEndings } catch { /* Use the original file's line endings. */ }
+    }
+    return trackCsvLineEndings(typeof saved === 'string' && /^[DLR]*$/.test(saved) ? saved : csvLineEndings(file.content))
+  })
   const reloadLabel = isLocal ? '파일에서 다시 불러오기' : '서버에서 다시 불러오기'
   const reloadSuccess = isLocal ? '파일 내용을 다시 불러왔습니다' : '서버 내용을 다시 불러왔습니다'
   const backupLabel = isLocal ? 'Git 이력 비교' : '백업'
@@ -115,9 +126,12 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
     snapshot: () => {
       if (isBusy.current || isReloading.current || isSaving || pending || hasConflict) return null
       const snapshot = editorRef.current?.snapshot()
-      return snapshot ? { ...snapshot, ending } : null
+      if (!snapshot) return null
+      const view = getEditor()
+      const editor = csvEndings && view ? JSON.stringify({ ...JSON.parse(snapshot.editor), csvEndings: view.state.field(csvEndings.field) }) : snapshot.editor
+      return { ...snapshot, editor, ending }
     }
-  }), [ending, isSaving, pending, hasConflict, getEditor])
+  }), [ending, isSaving, pending, hasConflict, getEditor, csvEndings])
 
   // The window routes open requests to the document they refer to.
   const revealLine = hint?.line ?? file.revealLine
@@ -153,7 +167,9 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
     }
     isBusy.current = true
     try {
-      const content = fromEditorText(editorRef.current.getText(), savedEnding(ending))
+      const view = getEditor()
+      const text = editorRef.current.getText()
+      const content = csvEndings && view ? restoreCsvLineEndings(text, view.state.field(csvEndings.field)) : fromEditorText(text, savedEnding(ending))
       const result = await api.remoteFileReview?.(docId, content)
       if (!result) return
       if (!result.success) {
@@ -169,7 +185,7 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
     } finally {
       isBusy.current = false
     }
-  }, [api, canWrite, docId, ending, readOnlyMessage])
+  }, [api, canWrite, docId, ending, readOnlyMessage, csvEndings, getEditor])
 
   const confirmSave = async () => {
     if (!pending) return
@@ -187,7 +203,7 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
       return
     }
     editorRef.current?.markSaved()
-    setEnding(savedEnding(ending))
+    setEnding(csvEndings ? detectLineEnding(pending.content) : savedEnding(ending))
     setBackupVersion(version => version + 1)
     if (result.backupName) toast.success('저장했습니다', `저장 전 내용은 PC 에 백업했습니다 (${result.backupName}).`)
     else toast.success('저장했습니다')
@@ -209,7 +225,13 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
         // The comparison's right side mirrors the editor; a whole new text would leave it out of step
         setIsComparing(false)
         setEnding(detectLineEnding(result.content))
-        editorRef.current?.setText(toEditorText(result.content), { asBaseline: true })
+        const text = toEditorText(result.content)
+        const view = getEditor()
+        if (csvEndings && view) {
+          view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, effects: csvEndings.reset(csvLineEndings(result.content)),
+            annotations: isolateHistory.of('full') })
+          editorRef.current?.setBaseline(text)
+        } else editorRef.current?.setText(text, { asBaseline: true })
       } else {
         editorRef.current?.setBaseline(toEditorText(result.content))
       }
@@ -277,15 +299,30 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
     toast.info(title, isLocal ? 'Ctrl+S로 저장하면 로컬 파일에 반영됩니다.' : 'Ctrl+S 로 저장해야 서버에 반영됩니다.')
   }
 
-  const name = fileNameOf(file.path, file.local)
-  const format = isMarkdownFile(name) ? 'markdown' : isCsvFile(name) ? 'csv' : null
   const preview = useFilePreview(editorRef, Boolean(format) && !isComparing)
   // Fixed for the editor's life: side by side, the document follows the typing
   const extensions = useMemo(() => [
     preview.followTyping,
+    ...(csvEndings ? [csvEndings.field, csvEndings.history] : []),
     placeholderLinks(hit => void findRef.current(hit)),
     revealedLine
-  ], [preview.followTyping])
+  ], [preview.followTyping, csvEndings])
+  const csvEditor: Parameters<typeof CsvPreview>[0]['editor'] = isLocal && active && canWrite && !isComparing && !pending && !hasConflict && !isSaving ? {
+    change: (source, changes) => {
+      const view = getEditor()
+      if (!view || view.state.readOnly || isBusy.current || isReloading.current || view.state.doc.toString() !== source) return false
+      view.dispatch({ changes, annotations: isolateHistory.of('full') })
+      preview.setMode(preview.mode)
+      return true
+    },
+    history: forward => {
+      const view = getEditor()
+      if (view && !view.state.readOnly && !isBusy.current && !isReloading.current && (forward ? redo : undo)(view)) {
+        preview.setMode(preview.mode)
+      }
+    },
+    save: () => void startSave()
+  } : undefined
   const editorHidden = isComparing || preview.mode === 'preview'
   const actions = (
     <>
@@ -334,7 +371,7 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
           />
         )}
         {format && preview.mode === 'split' && <FilePreviewDivider format={format} onPointerDown={preview.startDrag} onReset={preview.resetSplit} />}
-        {preview.mode !== 'code' && (format === 'csv' ? <CsvPreview text={preview.text} /> : <MarkdownPreview text={preview.text} />)}
+        {preview.mode !== 'code' && (format === 'csv' ? <CsvPreview text={preview.text} name={name} editor={csvEditor} /> : <MarkdownPreview text={preview.text} />)}
         {isComparing && selectedBackup && backups.entries && (!wantsHead || backups.entries.some(entry => entryKey(entry) === HEAD_KEY)) && (
           <RemoteCompareView
             docId={docId}
@@ -368,7 +405,9 @@ export function RemoteTextEditView({ docId, file, active, header, hint, ref }: R
           <span>{isDirty ? '저장하지 않은 변경 있음' : '저장됨'}</span>
           <span className="remote-file-status-spacer" />
           <span>줄 {cursor.line}, 열 {cursor.column}{cursor.selected > 0 ? ` (${cursor.selected}자 선택)` : ''}</span>
-          <span title={ending === 'mixed' ? '줄바꿈이 섞여 있어 저장하면 LF 로 통일됩니다' : undefined}>{LINE_ENDING_LABELS[ending]}</span>
+          <span title={ending === 'mixed' ? csvEndings ? '기존 줄바꿈을 유지합니다' : '줄바꿈이 섞여 있어 저장하면 LF 로 통일됩니다' : undefined}>
+            {csvEndings && ending === 'mixed' ? '혼합' : LINE_ENDING_LABELS[ending]}
+          </span>
           <span>UTF-8</span>
         </div>
         {active && <FileShortcutHelp view="editor" />}

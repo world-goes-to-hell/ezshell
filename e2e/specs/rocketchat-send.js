@@ -41,6 +41,9 @@ async function readInbox(id) {
   const draft = '.copied-text-agent-dialog'
   const fileBoxes = '[...document.querySelectorAll(".rocketchat-agent-file input")]'
   const transcript = q('.rocketchat-messages')
+  const atBottom = '(' + transcript + '.scrollHeight - ' + transcript + '.scrollTop - ' + transcript + '.clientHeight < 3)'
+  const jumpLatest = '.rocketchat-jump-latest'
+  const jumpLabel = q(jumpLatest) + '?.textContent.trim()'
   const countIs = count => q('.rocketchat-history-count') + '?.textContent === ' + JSON.stringify(count + '개')
   const messageRow = index => '[...document.querySelectorAll(".rocketchat-message")].at(' + index + ')'
   const selectMessage = async (index, { keyboard = false, remove = false } = {}) => {
@@ -168,7 +171,8 @@ async function readInbox(id) {
       'document.querySelectorAll(".rocketchat-message").length === 49 && ' +
       q(picker + ' [aria-label="상태표 다운로드"]') + ' && !' + q(picker) + '.textContent.includes("시스템 가입 기록") && !' +
       q(picker + ' .rocketchat-messages a')))
-    const older = button(picker, '이전 글 불러오기')
+    check('the history toolbar has no navigation buttons and the jump is hidden at the bottom', await until(
+      '!' + button(picker, '이전 글 불러오기') + ' && !' + button(picker, '최신 글') + ' && !' + q(jumpLatest) + ' && ' + atBottom))
     check('opening a room fetches one history page and acknowledges the visible latest messages', await until(
       countIs(49) + ' && !' + q(badge)) && server.calls.history === 1 && server.calls.reads.join() === 'room1')
     check('reading mode groups dates and consecutive messages without selection controls', await js(
@@ -187,27 +191,55 @@ async function readInbox(id) {
         mine.querySelector('time').getBoundingClientRect().right <= right.left
     })()`))
     await driver.shot('rocketchat-reading')
-    await press('[aria-label="받은 화면.png 이미지 보기"]')
+    await press('[aria-label="받은 화면.png 이미지 보기"] > span')
     const attachmentPreview = '.rocketchat-attachment-preview'
     const image = q(attachmentPreview + ' img[alt="받은 화면.png"]')
     check('another participant’s image opens in the chat on request', await until(
       image + '?.naturalWidth === 256 && !!' + q(attachmentPreview + ' [aria-label="받은 화면.png 다운로드"]')))
     const stage = q('.rocketchat-image-stage')
+    const compactImageHeader = `(() => {
+      const header = ${q(attachmentPreview + ' > header')}
+      const controls = [...header.querySelectorAll('h2, button')]
+      const aligned = controls.map(button => { const rect = button.getBoundingClientRect(); return rect.top + rect.height / 2 })
+      return controls.length === 6 && header.offsetHeight <= 42 && header.scrollWidth <= header.clientWidth + 1 &&
+        Math.max(...aligned) - Math.min(...aligned) < 1 && Math.abs(${stage}.getBoundingClientRect().top - header.getBoundingClientRect().bottom) < 1
+    })()`
+    check('the filename, zoom, download and close fit in one compact row above the image', await until(compactImageHeader))
+    const [imageX, imageY] = await driver.center(stage)
+    const wheelImage = deltaY => driver.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: imageX, y: imageY, deltaX: 0, deltaY, modifiers: 2 })
+    const appZoom = await js('window.electronAPI.getAppZoomFactor()')
+    await wheelImage(-120)
+    check('Ctrl-wheel up over the image zooms it without scaling the main window', await until(
+      `!!${q('[aria-label="화면에 맞추기 (125%)"]')}`) && await js('window.electronAPI.getAppZoomFactor()') === appZoom)
+    await wheelImage(120)
+    check('Ctrl-wheel down fits the image again', await until(`!!${q('[aria-label="화면에 맞추기 (100%)"]')}`))
     const fitWidth = await js(image + '.getBoundingClientRect().width')
     for (let i = 0; i < 12; i++) await press('[aria-label="이미지 확대"]')
     check('image zoom enlarges the bitmap in a scrollable view', await until(`
       ${image}.getBoundingClientRect().width >= ${fitWidth * 3.9} && ${stage}.scrollHeight > ${stage}.clientHeight &&
       ${q('[aria-label="화면에 맞추기 (400%)"]')}?.textContent === '400%'`))
+    const [scrollX, scrollY] = await driver.center(stage)
+    await driver.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: scrollX, y: scrollY, deltaX: 0, deltaY: 140 })
+    check('an unmodified wheel scrolls the enlarged image at the current zoom', await until(
+      `${stage}.scrollTop > 0 && !!${q('[aria-label="화면에 맞추기 (400%)"]')}`))
     await press('[aria-label="이미지 축소"]')
     check('zooming out and fitting restore the preview size', await until(`!!${q('[aria-label="화면에 맞추기 (375%)"]')}`))
     await press('[aria-label="화면에 맞추기 (375%)"]')
     check('fit resets the image and clears its overflow', await until(`
       Math.abs(${image}.getBoundingClientRect().width - ${fitWidth}) < 1 && ${stage}.scrollHeight === ${stage}.clientHeight`))
     await driver.shot('rocketchat-received-image')
+    await driver.send('Emulation.setDeviceMetricsOverride', { width: 280, height: 500, deviceScaleFactor: 1, mobile: false })
+    check('the narrow image preview keeps a single row and the download button remains accessible', await until(`
+      ${compactImageHeader} && getComputedStyle(${q(attachmentPreview + ' .modal-title')}).textOverflow === 'ellipsis' &&
+      getComputedStyle(${q(attachmentPreview + ' .rocketchat-attachment-download span')}).display === 'none' &&
+      ${q(attachmentPreview + ' .rocketchat-attachment-download')}.getAttribute('aria-label') === '받은 화면.png 다운로드'
+    `))
+    await driver.shot('rocketchat-received-image-narrow')
+    await driver.send('Emulation.clearDeviceMetricsOverride')
     await press(attachmentPreview + ' [aria-label="이미지 보기 닫기"]')
     check('closing the attachment returns to the same conversation', await until(
       '!' + q(attachmentPreview) + ' && ' + countIs(49)))
-    await press('[aria-label="받은 문서.pdf 미리보기"]')
+    await press('[aria-label="받은 문서.pdf 미리보기"] > span')
     const pdfFrame = q(attachmentPreview + ' iframe[title="받은 문서.pdf"]')
     check('the received PDF opens in an embedded document viewer', await until(`
       ${pdfFrame}?.src.startsWith('blob:') && !!${q(attachmentPreview + ' [aria-label="받은 문서.pdf 다운로드"]')}`))
@@ -216,8 +248,27 @@ async function readInbox(id) {
     check('the PDF blob loads in its own frame', pdfTree?.childFrames?.some(node => node.frame.url.startsWith('blob:')))
     await driver.shot('rocketchat-received-pdf')
     await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
-    check('binary attachments offer downloading without a preview', await js('!' + q('[aria-label="상태표 미리보기"]')))
-    await press('[aria-label="notes.txt 미리보기"]')
+    await press('[aria-label="받은 표.xlsx 미리보기"] > span')
+    check('an XLSX attachment opens the shared sheet preview with its data and download action', await until(`
+      ${q(attachmentPreview + ' .office-sheet-tab')}?.textContent === '검증 시트' &&
+      ${q(attachmentPreview + ' .csv-grid tbody tr')}?.textContent.includes('받은 통합 문서42') &&
+      !!${q(attachmentPreview + ' [aria-label="받은 표.xlsx 다운로드"]')}`))
+    await driver.shot('rocketchat-received-workbook')
+    await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
+    await press('[aria-label="받은 메일.eml 미리보기"] > span')
+    const mail = q(attachmentPreview + ' .office-document')
+    check('an EML attachment shows subject, sender and inert mail text', await until(`
+      ${mail}?.querySelector('h1')?.textContent === '받은 메일' &&
+      ${mail}.textContent.includes('Test Sender') && ${mail}.textContent.includes('공유 메일 본문') &&
+      !${mail}.querySelector('script') && !${mail}.textContent.includes('untrusted()')`))
+    await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
+    check('binary attachments offer downloading without a preview', await js(`
+      !${q('[aria-label="상태표 미리보기"]')} && !!${q('[aria-label="상태표 다운로드"]')}`))
+    const textAttachment = 'button[aria-label="notes.txt 미리보기"]'
+    check('the text attachment name itself is the only preview button', await js(`
+      ${q(textAttachment)}?.textContent === 'notes.txt' &&
+      ${q(textAttachment)}.closest('.rocketchat-attachment-card').querySelectorAll('button').length === 2`))
+    await press(textAttachment + ' > span')
     const previewText = q(attachmentPreview + ' pre')
     check('the received text attachment opens with its original line breaks and literal angle brackets', await until(
       `${previewText}?.textContent === ${JSON.stringify('기관연계 쿼리 요청\n<query>SELECT 1;</query>')} &&
@@ -226,7 +277,7 @@ async function readInbox(id) {
     await driver.shot('rocketchat-received-text')
     await press(attachmentPreview + ' [aria-label="미리보기 닫기"]')
     check('closing a text preview leaves the conversation and its attachment actions available', await until(
-      '!' + q(attachmentPreview) + ' && ' + countIs(49) + ' && !!' + q('[aria-label="notes.txt 미리보기"]')))
+      '!' + q(attachmentPreview) + ' && ' + countIs(49) + ' && !!' + q(textAttachment)))
     server.calls.downloads.length = 0
     const chatInput = '.rocketchat-composer textarea'
     const chatSend = '.rocketchat-composer button[type=submit]'
@@ -313,9 +364,21 @@ async function readInbox(id) {
       server.calls.history === 2)
     await driver.shot('rocketchat-history-scroll')
     await js(transcript + '.scrollTop = 0')
+    for (let attempt = 0; attempt < 30 && server.calls.history < 3; attempt++) await sleep(50)
     check('reaching the end stops earlier-history requests', await until(
-      older + '?.disabled && !' + q('.rocketchat-history-loading') + ' && ' + countIs(59)) && server.calls.history === 3)
-    await js(button(picker, '최신 글') + '.click()')
+      transcript + '.scrollTop === 0 && !' + q('.rocketchat-history-loading') + ' && ' + countIs(59)) && server.calls.history === 3)
+    await js(transcript + '.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }))')
+    await sleep(150)
+    check('scrolling up again on the oldest page sends no request', server.calls.history === 3)
+    check('reading older messages shows Last at the bottom center of the transcript', await until(`(() => {
+      const jump = ${q(jumpLatest)}?.getBoundingClientRect()
+      const history = ${transcript}.getBoundingClientRect()
+      return ${jumpLabel} === '마지막으로 이동' && jump &&
+        Math.abs(jump.left + jump.width / 2 - history.left - history.width / 2) < 2 &&
+        history.bottom - jump.bottom > 0 && history.bottom - jump.bottom <= 16
+    })()`))
+    await press(jumpLatest)
+    check('Last goes to the bottom and hides the jump', await until(atBottom + ' && !' + q(jumpLatest)))
     check('the context menu can deselect one message and the remaining choices survive a prepend', await until(
       q('.rocketchat-selection-count') + '?.textContent === "3개 선택" && ' +
       'document.querySelectorAll(".rocketchat-message[data-selected]").length === 3'))
@@ -607,7 +670,6 @@ async function readInbox(id) {
       JSON.stringify([...server.posted.values()].filter(message => message.file).map(({ rid, tmid, msg }) => [rid, tmid, msg])) ===
         JSON.stringify([['room1', 'message56', '첨부를 확인해 주세요.'], ['room1', 'message56', '']]))
 
-    const atBottom = '(' + transcript + '.scrollHeight - ' + transcript + '.scrollTop - ' + transcript + '.clientHeight < 3)'
     const liveRow = id => q('.rocketchat-message[data-message-id="' + id + '"]')
     await until(atBottom)
     const regularSyncCalls = server.calls.sync
@@ -642,7 +704,8 @@ async function readInbox(id) {
     await js(transcript + '.scrollTop = 150')
     server.setTyping('hana', true, true)
     check('legacy typing events also show the status and keep the position while reading older messages', await until(
-      typingStatus + '?.textContent.includes("hana님이 입력 중") && ' + transcript + '.scrollTop === 150', 2500))
+      typingStatus + '?.textContent.includes("hana님이 입력 중") && ' + transcript + '.scrollTop === 150 && ' +
+      jumpLabel + ' === "마지막으로 이동"', 2500))
     server.setTyping('hana', false, true)
     await until(typingStatus + '?.textContent === ""', 2500)
     await js(transcript + '.scrollTop = ' + transcript + '.scrollHeight')
@@ -663,20 +726,24 @@ async function readInbox(id) {
     await setArea(chatInput, '답장을 작성하는 중입니다.')
     server.editIncoming('live1', '다른 사람이 수정한 글입니다.')
     server.deleteIncoming('message58')
+    server.addIncoming('liveMine', '다른 기기에서 내가 보낸 글입니다.', { username: 'fixture-account' })
+    check('edits, deletes and a synced message from the same account keep the Last label', await until(
+      liveRow('live1') + '?.textContent.includes("다른 사람이 수정한 글입니다.") && !' + liveRow('message58') + ' && ' +
+      liveRow('liveMine') + '?.hasAttribute("data-mine") && ' + jumpLabel + ' === "마지막으로 이동"', 2500))
     server.addIncoming('live2', '이전 글을 읽는 중 도착한 메시지')
     const previousReads = server.calls.reads.length
     server.updateSubscription('room1', { unread: 1, userMentions: 0, alert: true })
-    check('edits and deletes sync while new messages keep the transcript and draft in place', await until(
+    check('another sender’s new message switches the jump to Latest without moving the transcript or draft', await until(
       liveRow('live1') + '?.textContent.includes("다른 사람이 수정한 글입니다.") && !' + liveRow('message58') + ' && ' +
       transcript + '.scrollTop === 150 && ' + q(chatInput) + '.value === "답장을 작성하는 중입니다." && ' +
-      q('.rocketchat-new-messages') + '?.textContent === "새 메시지 1개"', 2500))
+      jumpLabel + ' === "최신 글로 이동"', 2500))
     await sleep(450)
     check('messages remain unread while the reader is looking at earlier history',
       server.calls.reads.length === previousReads && await js(q(badge) + '?.textContent === "1"'))
     await driver.shot('rocketchat-room-sync')
-    await press('.rocketchat-new-messages')
-    check('the new-message button goes to the latest message', await until(
-      lastRow + '?.dataset.messageId === "live2" && ' + atBottom + ' && !' + q('.rocketchat-new-messages')))
+    await press(jumpLatest)
+    check('Latest goes to the incoming message, hides the jump and returns focus to the transcript', await until(
+      lastRow + '?.dataset.messageId === "live2" && ' + atBottom + ' && !' + q(jumpLatest) + ' && document.activeElement === ' + transcript))
     check('the new-message badge clears once the latest messages are visible',
       await until('!' + q(badge)) && server.calls.reads.length === previousReads + 1)
     server.notifyRoom('room1')
@@ -769,6 +836,7 @@ async function readInbox(id) {
     await press(room)
     check('reopening the original room restores its unsent draft', await until(
       q(chatInput) + '?.value === "방을 닫아도 남는 초안"'))
+
     await setArea(chatInput, '')
     await press(picker + ' [aria-label="대화 닫기"]')
     await until('!' + q(picker))
@@ -796,6 +864,50 @@ async function readInbox(id) {
     await js('window.dispatchEvent(new Event("focus"))')
     check('returning to the app refreshes the badges immediately', await until(
       q(badge) + '?.textContent === "1" && ' + directRoom + '?.querySelector(".rocketchat-count")?.textContent === "1"', 3000))
+
+    await press(room)
+    if (!await until(`!!${q(chatInput)} && !${q(chatInput)}.disabled`)) throw Error('Markdown room did not open')
+    const markdownDraft = [
+      '# Markdown 확인', '', '*로켓챗 굵게*와 _기울임_, ~취소선~', '', '> 인용문', '',
+      '- [x] 완료 항목', '', '| 이름 | 상태 |', '| --- | --- |', '| 하나 | 준비 |', '',
+      '```txt', '<원문 코드>', '```', '', '[주소](https://example.com/notes)'
+    ].join('\n')
+    await setArea(chatInput, markdownDraft)
+    await press(chatSend)
+    const markdownText = `${lastRow}.querySelector('.rocketchat-message-markdown')`
+    check('sending Markdown preserves its source and renders the formatting in the bubble', await until(`
+      ${markdownText}?.querySelector('h1')?.textContent === 'Markdown 확인' &&
+      ${markdownText}.querySelector('strong')?.textContent === '로켓챗 굵게' &&
+      ${markdownText}.querySelector('em')?.textContent === '기울임' &&
+      ${markdownText}.querySelector('s')?.textContent === '취소선' && !!${markdownText}.querySelector('blockquote') &&
+      !!${markdownText}.querySelector('[aria-label="완료"]') &&
+      ${markdownText}.querySelector('table td')?.textContent === '하나' &&
+      ${markdownText}.querySelector('pre code')?.textContent.trim() === '<원문 코드>'
+    `) && [...server.posted.values()].some(message => message.msg === markdownDraft))
+    await driver.shot('rocketchat-message-markdown')
+    await js('navigator.clipboard.writeText = async text => { window.rocketMarkdownCopied = text }')
+    await js(`${markdownText}.querySelector('.rocketchat-markdown-link')?.click()`)
+    check('the Markdown link copies its destination', await until('window.rocketMarkdownCopied === "https://example.com/notes"'))
+    await js(`${lastRow}.querySelector('.rocketchat-message-copy')?.click()`)
+    check('copying the whole message keeps its Markdown source', await until('window.rocketMarkdownCopied === ' + JSON.stringify(markdownDraft)))
+    await js('delete navigator.clipboard.writeText')
+    await selectMessage(-1)
+    check('Markdown stays readable in selection mode with only the message checkbox interactive', await until(`
+      !!${markdownText}?.querySelector('strong') && !${markdownText}.querySelector('button') && ${lastRow}.querySelector('input')?.checked
+    `))
+    await js(`${markdownText}.querySelector('strong')?.click()`)
+    check('clicking formatted text toggles the selected message', await until(`!${lastRow}.querySelector('input')?.checked`))
+    await js(button(picker, '선택 종료') + '.click()')
+
+    server.addIncoming('markdownReceived', '*받은 Markdown*과 <b>HTML 원문</b> ![참조 이미지](https://example.com/image.png)')
+    const receivedMarkdown = q('[data-message-id="markdownReceived"] .rocketchat-message-markdown')
+    check('incoming Markdown formats the message while raw HTML and image URLs stay inert', await until(`
+      ${receivedMarkdown}?.querySelector('strong')?.textContent === '받은 Markdown' &&
+      ${receivedMarkdown}.textContent.includes('<b>HTML 원문</b>') &&
+      ${receivedMarkdown}.textContent.includes('[참조 이미지]') && !${receivedMarkdown}.querySelector('b, img')
+    `))
+    await press(picker + ' [aria-label="대화 닫기"]')
+    await until('!' + q(picker))
 
     await openSettings()
     await press(settings + ' input[role=switch]')

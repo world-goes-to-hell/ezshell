@@ -888,6 +888,19 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     ${focusedChat(0)} && !${pane(1)}.matches(':focus-within') && getComputedStyle(${pane(1)}, '::before').borderTopWidth === '1px'
   `, 2500))
   check('a tool call without its result shows as running', await js(`${cover(1)}.querySelector('.agent-chat-tool')?.textContent.includes('실행 중')`))
+  for (const [theme, divider] of [['카톡 모드', 'rgb(189, 204, 222)'], ['미드나잇', 'rgb(62, 66, 96)']]) {
+    await chooseChatTheme(1, theme)
+    check(`a tool is a labelled row with a divider in ${theme}`, await until(`(() => {
+      const tool = ${cover(1)}.querySelector('details.agent-chat-tool-call')
+      if (!tool) return false
+      const style = getComputedStyle(tool)
+      return tool.querySelector('summary .agent-chat-tool-label')?.textContent === '도구' &&
+        !!tool.querySelector('summary svg.agent-chat-tool-icon') && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+        style.borderBottomColor === ${JSON.stringify(divider)} && style.borderBottomWidth === '1px' && style.borderLeftWidth === '0px'
+    })()`))
+  }
+  await shot('local-agent-chat-tool-rows')
+  await chooseChatTheme(1, '앱 테마 따르기')
   await shot('local-agent-chat-two-panes')
 
   // A result appended to the transcript shows up
@@ -1769,6 +1782,17 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     ${longLog}.querySelector('[data-question-target]')?.dataset.chatRow === 'item:McpToolCall:inbox-codex'
     && ${longLog}.querySelector('[data-question-target] .agent-chat-received-message div')?.textContent === ${JSON.stringify(codexReply.text)}
   `))
+  const inboxTool = `${longLog}.querySelector('[data-chat-row="item:McpToolCall:inbox-codex"] .agent-chat-tool-call')`
+  check('an ezShell tool shows the short name and keeps its full name on hover', await until(`
+    ${inboxTool}?.querySelector('summary .agent-chat-tool-name')?.textContent === 'read_inbox' &&
+    ${inboxTool}.querySelector('summary .agent-chat-tool-name').title === 'ezshell-cli-mcp.read_inbox'
+  `))
+  await js(`${inboxTool}?.querySelector('summary')?.click()`)
+  check('expanding the ezShell tool shows the full name and the result', await until(`
+    ${inboxTool}?.open && ${inboxTool}.querySelector('.agent-chat-tool-full-name')?.textContent === 'ezshell-cli-mcp.read_inbox' &&
+    ${inboxTool}.querySelector('.agent-chat-tool-result')?.textContent.includes(${JSON.stringify(codexReply.text)})
+  `))
+  await js(`${inboxTool}?.querySelector('summary')?.click()`)
 
   const quoteSource = ['인용할 답변의 첫째 문장입니다.', '두 번째 문단', '세 번째 문단', '네 번째 문단'].join('\n\n')
   const quoteSelection = '답변의 첫째'

@@ -1,0 +1,112 @@
+.office-slides {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  inline-size: 100%;
+  color: var(--text-primary);
+  background: var(--bg-primary);
+}
+
+.office-slides-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: none;
+  gap: 6px;
+  padding: 6px 10px;
+  border-block-end: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.office-slides-toolbar :is(button, select) {
+  min-block-size: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.office-slides-toolbar button {
+  display: grid;
+  flex: none;
+  inline-size: 28px;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.office-slides-toolbar button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.office-slides-toolbar button:not(:disabled):hover {
+  background: var(--bg-modifier-hover);
+}
+
+.office-slides-toolbar select {
+  flex: 1 1 120px;
+  min-inline-size: 0;
+  max-inline-size: 360px;
+  padding-inline: 7px;
+  text-overflow: ellipsis;
+}
+
+.office-slide-count, .office-slides-limit {
+  color: var(--text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.office-slides-stage {
+  display: grid;
+  flex: 1 1 0;
+  min-block-size: min(220px, 35vh);
+  min-inline-size: 0;
+  container-type: size;
+  place-items: center;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.office-slides-stage:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.office-slide-canvas {
+  position: relative;
+  inline-size: min(100cqw, calc(100cqh * var(--office-slide-ratio)));
+  aspect-ratio: var(--office-slide-ratio);
+  overflow: hidden;
+  container-type: inline-size;
+  border: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.office-slide-item {
+  position: absolute;
+  display: block;
+  box-sizing: border-box;
+}
+
+.office-slide-text {
+  overflow: hidden;
+  padding: .15cqw .35cqw;
+  line-height: 1.2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.office-slide-image { object-fit: cover; }
+.office-slide-shape { border-style: solid; }
+.office-slide-shape[data-geometry="ellipse"] { border-radius: 50%; }
+
+.office-slides-empty {
+  padding: 16px;
+  color: var(--text-secondary);
+}

@@ -153,7 +153,7 @@ function Todos({ todos }: { todos: NonNullable<NonNullable<AgentChatItem['tool']
   )
 }
 
-function ToolCard({ tool, running, expanded, onToggle }: {
+function ToolCall({ tool, running, expanded, onToggle }: {
   tool: NonNullable<AgentChatItem['tool']>; running: boolean; expanded: boolean; onToggle: (event: ToggleEvent<HTMLDetailsElement>) => void
 }) {
   const added = tool.diff?.filter(line => diffLineKind(line) === 'add').length ?? 0
@@ -166,16 +166,20 @@ function ToolCard({ tool, running, expanded, onToggle }: {
       </div>
     )
   }
+  const name = tool.name.replace(/^(?:ezshell-cli-mcp\.|mcp__ezshell-cli-mcp__)(?=.)/, '')
   return (
-    <details className="agent-chat-tool" data-error={tool.isError ? 'true' : undefined} open={expanded} onToggle={onToggle}>
+    <details className="agent-chat-tool agent-chat-tool-call" data-error={tool.isError ? 'true' : undefined} open={expanded} onToggle={onToggle}>
       <summary className="agent-chat-tool-head">
-        <span className="agent-chat-tool-name">{tool.name}</span>
-        {tool.summary && <span className="agent-chat-tool-summary">{tool.summary}</span>}
+        <RiToolsLine className="agent-chat-tool-icon" size={14} aria-hidden />
+        <span className="agent-chat-tool-label">도구</span>
+        <span className="agent-chat-tool-name" title={tool.name}>{name}</span>
+        {tool.summary && <span className="agent-chat-tool-summary" title={tool.summary}>{tool.summary}</span>}
         {tool.diff && <span className="agent-chat-tool-counts"><span className="agent-chat-diff-add">+{added}</span> <span className="agent-chat-diff-remove">−{removed}</span></span>}
         {running && <span className="agent-chat-tool-state"><RiLoader4Line className="agent-chat-spin" aria-hidden /> 실행 중</span>}
         {tool.isError && <span className="agent-chat-tool-state agent-chat-tool-failed">실패</span>}
       </summary>
       <div className="agent-chat-tool-body">
+        {name !== tool.name && <code className="agent-chat-tool-full-name">{tool.name}</code>}
         {tool.input && <pre className="agent-chat-tool-input">{tool.input}</pre>}
         {tool.diff && <Diff lines={tool.diff} />}
         {tool.result && <pre className="agent-chat-tool-result">{tool.result}</pre>}
@@ -381,7 +385,7 @@ const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, wait
       )
     case 'tool':
       if (item.tool?.question) return <AskQuestionSummary tool={item.tool} />
-      return item.tool ? <ToolCard tool={item.tool} running={live && item.tool.result === undefined && !item.tool.isError && !item.tool.diff}
+      return item.tool ? <ToolCall tool={item.tool} running={live && item.tool.result === undefined && !item.tool.isError && !item.tool.diff}
         expanded={expanded} onToggle={onToggle} /> : null
     case 'notice':
       return <div className="agent-chat-notice" role="separator"><span>{item.text}</span></div>

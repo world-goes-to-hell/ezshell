@@ -121,6 +121,14 @@ function registerDetachedWindows(ctx) {
       notifyChatWindow('rocketchat-window-tabs', chatState());
       return true;
     },
+    reorder(roomId, targetId, after) {
+      if (roomId === targetId || !chatTabs.includes(roomId) || !chatTabs.includes(targetId)) return false;
+      const remaining = chatTabs.filter(id => id !== roomId);
+      remaining.splice(remaining.indexOf(targetId) + Number(after), 0, roomId);
+      chatTabs = remaining;
+      notifyChatWindow('rocketchat-window-tabs', chatState());
+      return true;
+    },
     remove(roomId) {
       const index = chatTabs.indexOf(roomId);
       if (index < 0) return false;

@@ -144,6 +144,23 @@
   min-height: 0;
 }
 
+.remote-office-window .popout-title-main {
+  flex-shrink: 0;
+  max-width: min(40vw, 420px);
+}
+
+.remote-office-window .remote-office-app {
+  width: auto;
+  gap: 4px;
+  padding-inline: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .remote-office-window .remote-office-app > span { display: none; }
+}
+
 .remote-log-body[hidden] { display: none; }
 
 .remote-file-editor {

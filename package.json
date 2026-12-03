@@ -1,6 +1,6 @@
 {
   "name": "ezshell",
-  "version": "2.44.2",
+  "version": "2.44.3",
   "description": "Simple SSH Client with Beautiful UI",
   "main": "./out/main/index.js",
   "scripts": {
@@ -72,9 +72,12 @@
     "@codemirror/view": "6.43.15",
     "@lezer/highlight": "1.2.5",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@xmldom/xmldom": "0.8.15",
     "@xterm/headless": "5.5.0",
+    "cfb": "1.2.2",
     "diff": "9.0.0",
     "electron-updater": "^6.7.3",
+    "html-to-text": "10.0.1",
     "iconv-lite": "0.6.3",
     "js-yaml": "4.3.2",
     "jsonc-parser": "3.3.1",
@@ -84,6 +87,7 @@
     "oracledb": "26.0.0",
     "pg": "8.23.1",
     "pg-cursor": "2.22.1",
+    "postal-mime": "4.2.1",
     "qrcode": "1.5.4",
     "ssh2": "^1.15.0",
     "tar": "7.5.23",

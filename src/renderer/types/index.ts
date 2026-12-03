@@ -1,6 +1,8 @@
 import type { RootSwitchOutcome } from '../lib/rootSwitch'
 import type { DesktopPointerConfig } from '../lib/pointerDesktop'
 import type { ChatLinkPreviewResult } from './chatLinkPreview'
+import type { OfficePreviewData } from './officePreview'
+export type { OfficeDocumentBlock, OfficeDocumentPreview, OfficeImage, OfficePresentationPreview, OfficePreviewData, OfficeSheet, OfficeSlideItem, OfficeSpreadsheetPreview } from './officePreview'
 import type { DbColumnSource, DbCredentials, DbDatabase, DbEndpoint, DbQueryResult, DbRelations, DbResult, DbSchema, DbServerInfo, DbTable, DbTableColumn, DbWindowInfo, DiscoveredDb } from './db'
 
 export interface SessionConfig {
@@ -183,6 +185,7 @@ export type RemoteFileLoaded = RemoteFileLoadedBase & (
   /** `pace: 'command'`: each look runs a command on the server (a container's log), so looks are further apart */
   | { kind: 'text'; editable: false; content: string; truncated: boolean; size: number; follow?: RemoteFileFollow; pace?: 'command' }
   | { kind: 'image' | 'pdf'; mime: string; size: number; data: Uint8Array<ArrayBuffer> }
+  | { kind: 'office'; size: number; document: OfficePreviewData }
 )
 
 export type RemoteFileReview =
@@ -1099,7 +1102,7 @@ export interface RocketChatAttachment {
   kind: 'file' | 'image'
   id?: string
   size?: number
-  previewKind?: 'text' | 'pdf'
+  previewKind?: 'text' | 'pdf' | 'office'
 }
 
 export interface RocketChatAttachmentRequest {
@@ -1107,6 +1110,14 @@ export interface RocketChatAttachmentRequest {
   viewId: string
   messageId: string
   attachmentId: string
+}
+
+export type RocketChatAvatarRequest = { roomId: string; viewId?: never; messageId?: never }
+  | Pick<RocketChatAttachmentRequest, 'roomId' | 'viewId' | 'messageId'>
+
+export interface RocketChatMentionMember {
+  username: string
+  name: string
 }
 
 export interface RocketChatMessage {
@@ -1119,6 +1130,7 @@ export interface RocketChatMessage {
   system: string | null
   threadId: string | null
   attachments: RocketChatAttachment[]
+  mentions?: string[]
   reactions: { emoji: string; count: number; mine: boolean }[]
 }
 
@@ -1766,6 +1778,7 @@ declare global {
       onWorkspaceFileOwnersChanged?: (callback: (event: { root: string }) => void) => () => void
       /** A file on this PC in the file window; `relative` is relative to `root` */
       localFileOpen?: (root: WorkspaceSearchScope, relative: string, mode: 'edit' | 'preview', label?: string, options?: { compareHead?: boolean; line?: number }) => Promise<{ success: true } | { success: false; error: string }>
+      localFileChoose?: () => Promise<{ ok: true } | { ok: false; error: string }>
       localFileReveal?: (root: string, relative: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo' } | { success: false; error: string }>
       workspaceGitFetchUpstream: (root: string) => Promise<{ success: true } | { success: false; error: string }>
@@ -1804,15 +1817,21 @@ declare global {
       rocketChatWindowOpen: (roomId: string, existingOnly?: boolean) => Promise<RocketChatResult<{ opened: boolean }>>
       rocketChatWindowState: () => Promise<RocketChatResult<RocketChatWindowTabs>>
       rocketChatWindowSelect: (roomId: string) => Promise<RocketChatResult>
+      rocketChatWindowReorder: (input: { roomId: string; targetId: string; after: boolean }) => Promise<RocketChatResult>
       rocketChatWindowRemove: (roomId: string) => Promise<RocketChatResult>
+      rocketChatOpenDirectRoom: (input: { roomId: string; viewId: string; messageId: string }) =>
+        Promise<RocketChatResult<{ roomId: string; opened: boolean }>>
       onRocketChatWindowTabs: (callback: (tabs: RocketChatWindowTabs) => void) => () => void
       rocketChatAgentRecipients: () => Promise<RocketChatResult<{ agents: AgentMessageSession[] }>>
       rocketChatHistory: (input: { roomId: string; viewId: string; start?: boolean }) => Promise<RocketChatResult<{
         messages: RocketChatMessage[]; done: boolean; roomDraft?: { id: string; text: string; reply: RocketChatMessage | null; missingReplyId?: string }
       }>>
       rocketChatHistoryClose: (viewId: string) => Promise<RocketChatResult>
+      rocketChatMentionMembers: (input: { roomId: string; viewId: string; query: string }) =>
+        Promise<RocketChatResult<{ members: RocketChatMentionMember[] }>>
+      rocketChatAvatar: (input: RocketChatAvatarRequest) => Promise<RocketChatResult<{ image: { type: string; data: ArrayBuffer } | null }>>
       rocketChatAttachmentPreview: (input: RocketChatAttachmentRequest) => Promise<
-        RocketChatResult<{ type: string; data: ArrayBuffer } | { type: 'text/plain'; text: string }>>
+        RocketChatResult<{ type: string; data: ArrayBuffer } | { type: 'text/plain'; text: string; previewName?: string } | { document: OfficePreviewData }>>
       rocketChatAttachmentDownload: (input: RocketChatAttachmentRequest) => Promise<RocketChatResult<{ cancelled?: boolean }>>
       rocketChatRoomDraft: (input: { roomId: string; viewId: string; draft: { id: string; text: string; replyToId: string | null } | null }) => Promise<RocketChatResult>
       rocketChatSearch: (input: { roomId: string; viewId: string; query: string; offset: number }) => Promise<RocketChatResult<{ messages: RocketChatMessage[]; nextOffset: number | null }>>
@@ -2049,6 +2068,7 @@ declare global {
       // Server file window (edit / preview); absent until the app restarts after an update
       openRemoteFile?: (sessionId: string, sessionName: string, remotePath: string, mode: RemoteFileMode) => Promise<RemoteFileResult<{ existing: boolean }>>
       remoteFileLoad?: (docId: string) => Promise<RemoteFileResult<RemoteFileLoaded>>
+      remoteFileOpenOfficeApp?: (docId: string) => Promise<RemoteFileResult<Record<never, never>>>
       remoteFileProjectRoot?: (docId: string) => Promise<RemoteFileResult<{ root: string }>>
       onRemoteFileProjectLocked?: (callback: () => void) => () => void
       remoteFileFindDefinitions?: (docId: string, name: string) => Promise<RemoteFileResult<{ results: ConfigDefinition[]; scanned: number; truncated: boolean }>>

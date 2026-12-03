@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrowHead, commentWithBadge, composeStack, cornerBox, EDITOR_SCRIPT, fitBox, isMark, markedImage, MAX_SHOTS, nextBadge, restoredHistory, stackLayout } from './quickCaptureEditor.js'
+import { arrowHead, commentWithBadge, commentWithRenumberedBadge, composeStack, cornerBox, EDITOR_SCRIPT, fitBox, isMark, markAt, markedImage, MAX_SHOTS, nextBadge, restoredHistory, stackLayout, translateMark } from './quickCaptureEditor.js'
 
 describe('capture marks', () => {
   it('puts the arrow head at the end of the drag, its shaft stopping under the head', () => {
@@ -23,6 +23,32 @@ describe('capture marks', () => {
     expect(commentWithBadge('', 1)).toBe('1. ')
     expect(commentWithBadge('1. 버튼 색  \n', 2)).toBe('1. 버튼 색\n2. ')
     expect(commentWithBadge('전체적으로 어둡다', 3)).toBe('전체적으로 어둡다\n3. ')
+  })
+
+  it('renumbers only the matching comment line without changing the note', () => {
+    const comment = '검토 항목\n11. 그대로\n  1. 설명 1. 유지\n2. 확인'
+    const changed = commentWithRenumberedBadge(comment, 1, 8)
+    expect(changed).toBe('검토 항목\n11. 그대로\n  8. 설명 1. 유지\n2. 확인')
+    expect(commentWithRenumberedBadge(changed, 8, 1)).toBe(comment)
+    expect(commentWithRenumberedBadge('1.5초 대기', 1, 8)).toBe('1.5초 대기')
+  })
+
+  it('selects the topmost mark and uses the actual path for arrows and pen strokes', () => {
+    const box = { type: 'box', from: { x: 10, y: 10 }, to: { x: 50, y: 50 }, width: 2 }
+    const badge = { type: 'badge', at: { x: 35, y: 20 }, radius: 10 }
+    const pen = { type: 'pen', points: [{ x: 0, y: 0 }, { x: 40, y: 40 }], width: 2 }
+    const arrow = { type: 'arrow', from: { x: 0, y: 0 }, to: { x: 40, y: 40 }, width: 2 }
+    expect(markAt([box, badge], { x: 35, y: 20 }, 4)).toBe(1)
+    expect(markAt([box, pen, arrow], { x: 40, y: 15 }, 4)).toBe(0)
+    expect(markAt([pen], { x: 20, y: 21 }, 4)).toBe(0)
+    expect(markAt([arrow], { x: 30, y: 7 }, 4)).toBe(-1)
+  })
+
+  it('moves marks without rewriting prior geometry kept by undo', () => {
+    const pen = { type: 'pen', points: [{ x: 1, y: 2 }, { x: 5, y: 6 }], width: 2 }
+    const moved = translateMark(pen, 3, -1)
+    expect(moved.points).toEqual([{ x: 4, y: 1 }, { x: 8, y: 5 }])
+    expect(pen.points).toEqual([{ x: 1, y: 2 }, { x: 5, y: 6 }])
   })
 
   it('keeps a drag as a mark only when it moved, and text only when typed', () => {

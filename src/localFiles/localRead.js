@@ -101,9 +101,10 @@ async function readTextPreview(target) {
   return { path: target, size: stats.size, text, truncated }
 }
 
-async function readMedia(target) {
+async function readMedia(target, { maxBytes = MEDIA_MAX_BYTES } = {}) {
   const stats = await statFile(target)
-  if (stats.size > MEDIA_MAX_BYTES) throw new LocalFileError(MESSAGES.mediaTooLarge)
+  if (stats.size > maxBytes) throw new LocalFileError(
+    maxBytes === MEDIA_MAX_BYTES ? MESSAGES.mediaTooLarge : `미리보기할 수 있는 파일은 ${maxBytes / MB}MB 까지입니다.`)
   return { path: target, size: stats.size, data: await readRange(target, 0, stats.size) }
 }
 

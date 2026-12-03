@@ -294,6 +294,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('workspace-file-owners-changed', listener);
   },
   localFileOpen: (root, relative, mode, label, options) => ipcRenderer.invoke('local-file-open', { root, path: relative, mode, label, compareHead: options?.compareHead === true, ...(Number.isSafeInteger(options?.line) ? { line: options.line } : {}) }),
+  localFileChoose: () => ipcRenderer.invoke('local-file-choose'),
   // 프로젝트 검색 (Ctrl+Shift+F): the lines holding the text in the files of a folder main knows
   workspaceContentSearch: (root, query, caseSensitive, regex) => ipcRenderer.invoke('workspace-content-search', { root, query, caseSensitive: caseSensitive === true, regex: regex === true }),
   localFileReveal: (root, relative) => ipcRenderer.invoke('local-file-reveal', { root, path: relative }),
@@ -350,7 +351,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatWindowOpen: (roomId, existingOnly = false) => ipcRenderer.invoke('rocketchat-window-open', { roomId, existingOnly }),
   rocketChatWindowState: () => ipcRenderer.invoke('rocketchat-window-state'),
   rocketChatWindowSelect: roomId => ipcRenderer.invoke('rocketchat-window-select', roomId),
+  rocketChatWindowReorder: input => ipcRenderer.invoke('rocketchat-window-reorder', input),
   rocketChatWindowRemove: roomId => ipcRenderer.invoke('rocketchat-window-remove', roomId),
+  rocketChatOpenDirectRoom: input => ipcRenderer.invoke('rocketchat-open-direct-room', input),
   rocketChatAgentRecipients: () => ipcRenderer.invoke('rocketchat-agent-recipients'),
   onRocketChatWindowTabs: callback => {
     const listener = (_event, tabs) => callback(tabs);
@@ -360,9 +363,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   rocketChatHistory: (input) => ipcRenderer.invoke('rocketchat-history', input),
   rocketChatHistoryClose: (viewId) => ipcRenderer.invoke('rocketchat-history-close', viewId),
   rocketChatAttachmentPreview: (input) => ipcRenderer.invoke('rocketchat-attachment-preview', input),
+  rocketChatAvatar: input => ipcRenderer.invoke('rocketchat-avatar', input),
   rocketChatAttachmentDownload: (input) => ipcRenderer.invoke('rocketchat-attachment-download', input),
   rocketChatRoomDraft: (input) => ipcRenderer.invoke('rocketchat-room-draft', input),
   rocketChatSearch: (input) => ipcRenderer.invoke('rocketchat-search', input),
+  rocketChatMentionMembers: input => ipcRenderer.invoke('rocketchat-mention-members', input),
   rocketChatSearchContext: (input) => ipcRenderer.invoke('rocketchat-search-context', input),
   rocketChatReadRoom: (input) => ipcRenderer.invoke('rocketchat-read-room', input),
   rocketChatTyping: (input) => ipcRenderer.invoke('rocketchat-typing', input),
@@ -663,6 +668,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openRemoteFile: (sessionId, sessionName, remotePath, mode) =>
     ipcRenderer.invoke('remote-file-open', { sessionId, sessionName, remotePath, mode }),
   remoteFileLoad: (docId) => ipcRenderer.invoke('remote-file-load', { docId }),
+  remoteFileOpenOfficeApp: (docId) => ipcRenderer.invoke('remote-file-open-office-app', { docId }),
   remoteFileProjectRoot: (docId) => ipcRenderer.invoke('remote-file-project-root', docId),
   onRemoteFileProjectLocked: (callback) => {
     const listener = () => callback();

@@ -181,6 +181,7 @@ function resolveShots(list, earlierCount, imageSize) {
 
 function createQuickCapture({
   desktopCapturer, clipboard, ClipboardItem, BrowserWindow, getDisplay, getDisplays = () => [getDisplay()], isAvailable, nativeImage = null,
+  readScreens = null,
   listAgents = () => [], repoFolders = async () => [], paneMap = async () => null, storeAttachment, sendCapture, sendNewCapture, focusWindow = () => {},
   onSent = () => {}, onError = () => {}, pausePointerEffects = () => null, appWindowRects = () => [], targets: captureTargets = null,
   delay = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -283,7 +284,8 @@ function createQuickCapture({
     let abort
     const cancelled = new Promise(resolve => { abort = () => resolve(null) })
     const wait = (...operations) => Promise.race([...operations, cancelled])
-    const task = { window: null, abort, userClosed: false }
+    const reading = new AbortController()
+    const task = { window: null, abort: () => { abort(); reading.abort() }, userClosed: false }
     const available = () => active === task && !task.window?.isDestroyed() && isAvailable()
     active = task
     // closed (or failed): keep earlier captures unless the user closed the overlay; paused: keep them all; done: clear
@@ -310,38 +312,19 @@ function createQuickCapture({
         types: ['screen'],
         thumbnailSize: { width: Math.round(display.bounds.width * display.scaleFactor), height: Math.round(display.bounds.height * display.scaleFactor) }
       }).then(sources => sources.find(source => source.display_id === String(display.id))?.thumbnail, () => null)
-      const images = await wait(
-        (async () => {
-          if (pointerEffects?.ready) {
-            await pointerEffects.ready
-            if (!available()) return []
-            await delay(POINTER_HIDE_MS)
-          }
-          if (!available()) return []
-          return Promise.all(displays.map(screenOf))
-        })(),
-        new Promise(resolve => { timer = setTimeout(resolve, 4000, []); timer.unref?.() })
-      )
-      if (!available()) return false
-      const pointerImage = images?.[0]
-      if (!pointerImage || pointerImage.isEmpty()) throw new Error('해당 모니터의 화면을 읽지 못했습니다.')
-      // A display whose screen could not be read is left out; the one under the pointer is required
-      const entries = displays.map((display, index) => ({ display, image: images[index], win: null, next: null, dropped: false }))
-        .filter(entry => entry.image && !entry.image.isEmpty())
-      if (released && (!await wait(released) || !available())) return false
-
+      const overlays = displays.map(display => ({ display, win: null, loaded: null, next: null, dropped: false }))
+      const url = overlayUrl
       task.others = []
-      for (const entry of entries) {
+      function openOverlay(entry) {
         const win = new BrowserWindow({
           ...entry.display.bounds, show: false, frame: false, movable: false, skipTaskbar: true,
           hasShadow: false, backgroundColor: '#131820',
           webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
         })
         entry.win = win
-        if (entry === entries[0]) task.window = win
+        if (entry === overlays[0]) task.window = win
         else task.others.push(win)
-        // The page closes itself on Esc or 취소: that throws the captures away. An overlay closed because another
-        // display was chosen is not the user closing the capture.
+        // Closing an overlay discarded by main must not close the capture the user selected.
         win.on('close', () => {
           if (entry.dropped) return
           task.userClosed = true
@@ -355,21 +338,68 @@ function createQuickCapture({
         win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
         win.webContents.on('will-navigate', event => event.preventDefault())
         win.webContents.once('render-process-gone', () => { if (!win.isDestroyed()) win.destroy() })
-        win.setAlwaysOnTop(true, 'screen-saver')
-        await wait(win.loadURL(overlayUrl))
-        if (!available()) return false
-        win.webContents.setZoomFactor(1)
-        await wait(win.webContents.executeJavaScript(`window.setCaptureImage(${JSON.stringify(entry.image.toDataURL())})`))
-        if (!available()) return false
+        entry.loaded = wait(win.loadURL(url)).then(() => true, () => false)
       }
+      // With a native reader the hidden pages can load while the desktop is being read.
+      if (readScreens && nativeImage && !released) overlays.forEach(openOverlay)
+
+      const images = await wait(
+        (async () => {
+          if (pointerEffects?.ready) {
+            await pointerEffects.ready
+            if (!available()) return []
+            await delay(POINTER_HIDE_MS)
+          }
+          if (!available()) return []
+          if (readScreens && nativeImage) {
+            let pngs
+            try {
+              pngs = await readScreens(displays, reading.signal)
+            } catch { /* Use Electron when the native capture is unavailable. */ }
+            if (!available()) return []
+            if (pngs?.length === displays.length) return pngs.map(png => ({ png }))
+          }
+          return Promise.all(displays.map(async display => ({ image: await screenOf(display) })))
+        })(),
+        new Promise(resolve => { timer = setTimeout(resolve, 4000, []); timer.unref?.() })
+      )
+      if (!available()) return false
+      const hasFrame = frame => frame?.png || (frame?.image && !frame.image.isEmpty())
+      if (!hasFrame(images?.[0])) throw new Error('해당 모니터의 화면을 읽지 못했습니다.')
+      // A display whose screen could not be read is left out; the one under the pointer is required
+      const entries = overlays.filter((entry, index) => {
+        const frame = images[index]
+        if (hasFrame(frame)) {
+          Object.assign(entry, frame)
+          return true
+        }
+        entry.dropped = true
+        entry.win?.destroy()
+        return false
+      })
+      if (released && (!await wait(released) || !available())) return false
+
+      // Hidden renderers can load and decode in parallel before all overlays are shown together.
+      await Promise.all(entries.map(async entry => {
+        if (!entry.win) openOverlay(entry)
+        const win = entry.win
+        const loaded = await entry.loaded
+        if (!available() || win.isDestroyed()) return
+        if (!loaded) throw new Error('캡처 창을 열지 못했습니다.')
+        win.setAlwaysOnTop(true, 'screen-saver')
+        win.webContents.setZoomFactor(1)
+        const urlOfImage = entry.png ? 'data:image/png;base64,' + entry.png.toString('base64') : entry.image.toDataURL()
+        await wait(win.webContents.executeJavaScript(`window.setCaptureImage(${JSON.stringify(urlOfImage)})`))
+      }))
+      if (!available()) return false
       const script = (target, code) => wait(target.webContents.executeJavaScript(code))
       const earlier = run.captures
-      const state = {
+      const state = JSON.stringify({
         captures: earlier.map(capture => ({ image: capture.crop.toDataURL(), marks: capture.marks })),
         comment: run.comment,
         review: review && earlier.length > 0
-      }
-      for (const entry of entries) entry.next = script(entry.win, `window.pickCaptureRegion(${JSON.stringify(state)})`)
+      })
+      for (const entry of entries) entry.next = script(entry.win, `window.pickCaptureRegion(${state})`)
       // A normal Windows window stops at the taskbar; the selection must cover the whole display.
       for (const entry of entries.slice(1)) {
         entry.win.setFullScreen(true)
@@ -399,7 +429,10 @@ function createQuickCapture({
         task.others = []
         if (!available()) return false
       }
-      const { display, image, win } = chosen
+      const { display, win } = chosen
+      // Only the chosen monitor needs a second decode in main for cropping and copying.
+      const image = chosen.image ?? nativeImage.createFromBuffer(chosen.png)
+      if (image.isEmpty()) throw new Error('해당 모니터의 화면을 읽지 못했습니다.')
       run.display = display
       const { bounds, scaleFactor } = display
       const regionAboutApp = region => appRects.some(rect => {

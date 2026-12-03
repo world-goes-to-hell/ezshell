@@ -1,5 +1,5 @@
 // What double-clicking a "이 PC" result does (docs/architecture/disk-index.md): a file ezShell's file window shows
-// (text, an image, a PDF) opens there; any other file (an exe, a zip, an Office file: bytes with NUL in the first
+// (text, an image, a PDF, a supported Office document) opens there; any other file (an exe, a zip: bytes with NUL in the first
 // 8KB) is shown in Explorer; a folder opens in Explorer. Nothing is run with its default program. The path goes
 // through the same local path and link checks as the files Windows Explorer hands to ezShell (localPreview.js).
 // Loaded by main.js at runtime (copied to out/main/src): CommonJS, no Electron.
@@ -7,6 +7,7 @@
 const fs = require('fs')
 const { isPreviewLocalPath, resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 const { previewKind } = require('../remoteFiles/fileKind.js')
+const { officeFormatOf } = require('../documentPreview/format')
 
 const SNIFF_BYTES = 8192
 
@@ -35,7 +36,7 @@ async function classifyLocalPath(requested) {
   }
   if (found.stat.isDirectory()) return { kind: 'folder', path: found.path }
   if (!found.stat.isFile()) return { kind: 'refused', path: null }
-  if (previewKind(found.path).kind !== 'text') return { kind: 'viewable', path: found.path }
+  if (officeFormatOf(found.path) || previewKind(found.path).kind !== 'text') return { kind: 'viewable', path: found.path }
   try {
     return { kind: (await looksBinary(found.path)) ? 'binary' : 'viewable', path: found.path }
   } catch {

@@ -115,7 +115,7 @@ const page = `<!doctype html>
   #selection { position: absolute; outline: 1px solid #fff; box-shadow: 0 0 0 9999px #10151c73; pointer-events: none; }
   #hint { position: absolute; z-index: 1; top: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap;
     padding: 8px 12px; border: 1px solid var(--capture-border); border-radius: var(--capture-radius); background: var(--capture-surface); pointer-events: none; }
-  body[data-selecting] #hint { display: none; }
+  body:is([data-selecting], [data-review]) #hint { display: none; }
   #review { position: absolute; z-index: 2; width: min(532px, calc(100% - 24px)); padding: 16px;
     max-height: calc(100% - 24px); overflow: auto;
     border: 1px solid var(--capture-border); border-radius: var(--capture-panel-radius); background: var(--capture-surface);
@@ -260,12 +260,14 @@ const page = `<!doctype html>
   #force-send-note { flex: 1; min-width: 0; color: var(--capture-muted); font-size: 12px; }
   #force-send { min-width: 0; font-weight: 600; color: var(--capture-danger); border-color: var(--capture-danger); }
   #ink { position: absolute; z-index: 1; cursor: crosshair; touch-action: none; }
+  #ink[data-ink-tool="select"] { cursor: default; }
+  #ink[data-ink-tool="select"]:active { cursor: move; }
   #ink[data-ink-tool="text"] { cursor: text; }
   #ink[data-ink-tool="badge"] { cursor: copy; }
   #tools { --ink: #ff3b30; }
   .icon { display: block; flex: none; width: 17px; height: 17px; fill: none; stroke: currentColor;
     stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-  .tool-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+  .tool-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
   #tools .tool-tile { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 2px;
     padding: 2px; font-size: 11px; line-height: 13px; white-space: nowrap; }
   .tile-top { display: flex; align-items: center; gap: 6px; }
@@ -285,9 +287,11 @@ const page = `<!doctype html>
   .stroke { width: 22px; height: var(--weight); border-radius: 12px; background: var(--ink); box-shadow: 0 0 0 1px currentColor; }
   .editing { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 8px; border-top: 1px solid color-mix(in srgb, var(--capture-border) 60%, var(--capture-surface)); }
   .editing button, .review-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
+  .selection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .selection-actions[hidden] { display: none; }
   #tools #reselect { margin-left: auto; }
   @container (max-width: 405px) {
-    .tool-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .tool-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .style-group + .style-group { padding-left: 0; border-left: none; }
     #tools #reselect { margin-left: 0; }
   }
@@ -301,10 +305,11 @@ const page = `<!doctype html>
     background: #000c; color: #fff; font: 600 11px/18px var(--capture-font); text-align: center; pointer-events: none; }
   #review-comment .shot-remove { position: absolute; top: -8px; right: -8px; display: grid; place-items: center;
     width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 14px; line-height: 1; }
-  .ink-text { position: absolute; z-index: 3; min-width: 120px; padding: 1px 4px; background: #000a;
+  .ink-text { position: absolute; z-index: 3; width: min(248px, 100vw); padding: 1px 4px; background: #000a;
     border: 1px dashed #ffffffaa; border-radius: 3px; outline: none; }
 </style>
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="capture-select" viewBox="0 0 20 20"><path d="M4 3v13l4-3 3 4 2-1-2-4 5-1L4 3Z"/></symbol>
   <symbol id="capture-arrow" viewBox="0 0 20 20"><path d="M4 16 16 4M9 4h7v7"/></symbol>
   <symbol id="capture-box" viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1.5"/></symbol>
   <symbol id="capture-pen" viewBox="0 0 20 20"><path d="m4 13-.7 3.7L7 16l9-9a1.8 1.8 0 0 0-2.5-2.5L4 13Zm8.4-7.1 2.5 2.5"/></symbol>
@@ -338,6 +343,9 @@ const page = `<!doctype html>
     <div id="shots" role="group" aria-label="캡처 목록" hidden></div>
     <div id="tools" role="toolbar" aria-label="표시 도구">
       <div class="tool-grid">
+        <button type="button" class="tool-tile" data-tool="select" title="선택 (V) · 표시를 끌어 이동, 모서리로 크기 조절" aria-label="선택" aria-keyshortcuts="V">
+          <span class="tile-top"><svg class="icon" aria-hidden="true"><use href="#capture-select"/></svg><kbd aria-hidden="true">V</kbd></span>선택
+        </button>
         <button type="button" class="tool-tile" data-tool="arrow" title="화살표 (A)" aria-label="화살표" aria-keyshortcuts="A">
           <span class="tile-top"><svg class="icon" aria-hidden="true"><use href="#capture-arrow"/></svg><kbd aria-hidden="true">A</kbd></span>화살표
         </button>
@@ -382,6 +390,10 @@ const page = `<!doctype html>
         <button type="button" id="redo" title="다시 실행 (Ctrl+Y / Ctrl+Shift+Z)" aria-label="다시 실행" aria-keyshortcuts="Control+Y Control+Shift+Z"><svg class="icon" aria-hidden="true"><use href="#capture-redo"/></svg>다시 실행</button>
         <button type="button" id="clear-marks" title="표시를 모두 지웁니다" aria-label="모두 지우기"><svg class="icon" aria-hidden="true"><use href="#capture-clear"/></svg>모두 지우기</button>
         <button type="button" id="reselect" title="표시를 버리고 영역을 다시 고릅니다" aria-label="영역 다시"><svg class="icon" aria-hidden="true"><use href="#capture-region"/></svg>영역 다시</button>
+        <div id="selection-actions" class="selection-actions" hidden>
+          <button type="button" id="edit-mark" title="선택한 글자나 번호를 수정합니다. 표시를 두 번 눌러도 됩니다."><svg class="icon" aria-hidden="true"><use href="#capture-pen"/></svg>내용 수정</button>
+          <button type="button" id="delete-mark" title="선택한 표시를 지웁니다 (Delete)" aria-keyshortcuts="Delete"><svg class="icon" aria-hidden="true"><use href="#capture-clear"/></svg>선택 삭제</button>
+        </div>
       </div>
     </div>
     <div class="comment-field">
@@ -580,7 +592,15 @@ const page = `<!doctype html>
       })))
       placeReview()
     }
-    editor.configure({ onBadge: n => { comment.value = commentWithBadge(comment.value, n) }, onChange: refreshShots })
+    editor.configure({
+      onBadge: n => { comment.value = commentWithBadge(comment.value, n) },
+      onRenumber: (from, to) => {
+        comment.value = commentWithRenumberedBadge(comment.value, from, to)
+        comment.dispatchEvent(new Event('input'))
+      },
+      onLayout: placeReview,
+      onChange: refreshShots
+    })
     // Put the selection box where capture i is shown: in place when it was cut from this screen, else at the top
     function positionBox(index) {
       const shot = editor.shots()[index]

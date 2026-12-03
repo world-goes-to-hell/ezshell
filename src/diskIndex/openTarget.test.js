@@ -14,7 +14,7 @@ async function fixture() {
   return dir
 }
 
-test('text, images and PDFs open in ezShell; binaries and folders do not', async () => {
+test('text, media and supported documents open in ezShell', async () => {
   const dir = await fixture()
   const write = (name, bytes) => fs.writeFile(path.join(dir, name), bytes)
   await write('notes.md', '# 회의\nline two\n')
@@ -32,7 +32,7 @@ test('text, images and PDFs open in ezShell; binaries and folders do not', async
   expect(await kind('manual.pdf')).toBe('viewable')
   expect(await kind('empty.txt')).toBe('viewable')
   expect(await kind('tool.exe')).toBe('binary')
-  expect(await kind('sheet.xlsx')).toBe('binary')
+  expect(await kind('sheet.xlsx')).toBe('viewable')
   expect(await kind('folder')).toBe('folder')
   expect(await kind('missing.txt')).toBe('missing')
 })

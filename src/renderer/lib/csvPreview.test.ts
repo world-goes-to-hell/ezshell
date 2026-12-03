@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { csvColumnName, CSV_PREVIEW_COLUMNS, indexCsv, isCsvFile } from './csvPreview'
+import { history, redo, undo } from '@codemirror/commands'
+import { EditorState } from '@codemirror/state'
+import { csvCellChange, csvColumnName, CSV_PREVIEW_COLUMNS, csvLineEndings, csvSeparatorOf, indexCsv, isCsvFile,
+  restoreCsvLineEndings, trackCsvLineEndings } from './csvPreview'
+import { toEditorText } from './remoteFileText'
 
 describe('CSV preview', () => {
   it('keeps commas, escaped quotes, embedded newlines and exact cell text', () => {
@@ -36,5 +40,45 @@ describe('CSV preview', () => {
     expect([0, 25, 26, 51, 52, 702].map(csvColumnName)).toEqual(['A', 'Z', 'AA', 'AZ', 'BA', 'AAA'])
     expect(isCsvFile('open-telemetry.CSV')).toBe(true)
     expect(isCsvFile('csv.txt')).toBe(false)
+  })
+
+  it('uses tabs for TSV, retaining commas and line breaks inside quoted cells', () => {
+    const name = 'records.TSV'
+    const table = indexCsv('이름\t코드\r\n"서울, 본사"\t007\r\n"메모\n다음 줄"\t=1+1', csvSeparatorOf(name))
+    expect(isCsvFile(name)).toBe(true)
+    expect(table.row(1)).toEqual(['서울, 본사', '007'])
+    expect(table.row(2)).toEqual(['메모\n다음 줄', '=1+1'])
+  })
+
+  it('edits only the selected quoted CSV field, including when it has a BOM, trailing spaces and empty neighbours', () => {
+    const source = '\ufefffirst,"old"  ,,\r\n"next",value,\r'
+    const table = indexCsv(source)
+    const field = table.fields(0)[1]
+    const change = csvCellChange(field, 'new, "value"', ',')!
+    expect(source.slice(0, change.from) + change.insert + source.slice(change.to)).toBe('\ufefffirst,"new, ""value"""  ,,\r\n"next",value,\r')
+    expect(csvCellChange(table.fields(0)[3], 'last', ',')).toMatchObject({ from: source.indexOf('\r'), to: source.indexOf('\r'), insert: 'last' })
+    expect(csvCellChange(indexCsv('single').fields(0)[0], '', ',')?.insert).toBe('""')
+    expect(csvCellChange(indexCsv('one,"open').fields(0)[1], 'another', ',')).toBeNull()
+  })
+
+  it('quotes only the required TSV replacement and keeps a final field editable', () => {
+    const table = indexCsv('x\told\t', '\t')
+    expect(csvCellChange(table.fields(0)[1], '서울, 본사', '\t')?.insert).toBe('서울, 본사')
+    expect(csvCellChange(table.fields(0)[2], '하나\t둘', '\t')?.insert).toBe('"하나\t둘"')
+  })
+
+  it('keeps mixed line endings outside the edited field and restores the original on undo', () => {
+    const source = '\ufeff"old\rinside\nfield",2\r\nleft,right\nend,\r'
+    const tracker = trackCsvLineEndings(csvLineEndings(source))
+    let state = EditorState.create({ doc: toEditorText(source), extensions: [tracker.field, tracker.history, history()] })
+    const target = { get state() { return state }, dispatch: (transaction: ReturnType<EditorState['update']>) => { state = transaction.state } }
+    const raw = () => restoreCsvLineEndings(state.doc.toString(), state.field(tracker.field))
+    const change = csvCellChange(indexCsv(state.doc.toString()).fields(0)[0], 'new', ',')!
+    target.dispatch(state.update({ changes: change }))
+    expect(raw()).toBe('\ufeff"new",2\r\nleft,right\nend,\r')
+    expect(undo(target)).toBe(true)
+    expect(raw()).toBe(source)
+    expect(redo(target)).toBe(true)
+    expect(raw()).toBe('\ufeff"new",2\r\nleft,right\nend,\r')
   })
 })

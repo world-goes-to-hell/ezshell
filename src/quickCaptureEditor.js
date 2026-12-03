@@ -47,6 +47,64 @@ function commentWithBadge(text, n) {
   return kept ? kept + '\n' + n + '. ' : n + '. '
 }
 
+function commentWithRenumberedBadge(text, from, to) {
+  return text.replace(new RegExp('^([ \\t]*)' + from + '(?=\\.(?:[ \\t]|$))', 'm'), (_, indent) => indent + to)
+}
+
+function markBounds(mark, textWidth) {
+  if (mark.type === 'text') return { ...mark.at, width: textWidth(mark), height: mark.size }
+  if (mark.type === 'badge') {
+    const { x, y } = mark.at
+    const r = mark.radius
+    return { x: x - r, y: y - r, width: r * 2, height: r * 2 }
+  }
+  if (mark.type !== 'pen') return cornerBox(mark.from, mark.to)
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
+  for (const { x, y } of mark.points) {
+    left = Math.min(left, x)
+    right = Math.max(right, x)
+    top = Math.min(top, y)
+    bottom = Math.max(bottom, y)
+  }
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+function segmentDistance(point, from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y
+  const length = dx * dx + dy * dy
+  const along = length ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / length)) : 0
+  return Math.hypot(point.x - from.x - along * dx, point.y - from.y - along * dy)
+}
+
+function markAt(marks, at, tolerance, textWidth) {
+  for (let index = marks.length - 1; index >= 0; index--) {
+    const mark = marks[index]
+    const near = tolerance + (mark.width || 0) / 2
+    if (mark.type === 'badge') {
+      if (Math.hypot(at.x - mark.at.x, at.y - mark.at.y) <= mark.radius + tolerance) return index
+    } else if (mark.type === 'arrow') {
+      const head = arrowHead(mark.from, mark.to, mark.width)
+      if (segmentDistance(at, mark.from, mark.to) <= near || head &&
+          (segmentDistance(at, head.left, head.tip) <= tolerance || segmentDistance(at, head.right, head.tip) <= tolerance ||
+            segmentDistance(at, head.left, head.right) <= tolerance)) return index
+    } else if (mark.type === 'pen') {
+      if (mark.points.some((point, i) => i && segmentDistance(at, mark.points[i - 1], point) <= near)) return index
+    } else {
+      const area = markBounds(mark, textWidth)
+      if (at.x >= area.x - near && at.x <= area.x + area.width + near &&
+          at.y >= area.y - near && at.y <= area.y + area.height + near) return index
+    }
+  }
+  return -1
+}
+
+function translateMark(mark, dx, dy) {
+  const move = point => ({ x: point.x + dx, y: point.y + dy })
+  if (mark.at) return { ...mark, at: move(mark.at) }
+  if (mark.type === 'pen') return { ...mark, points: mark.points.map(move) }
+  return { ...mark, from: move(mark.from), to: move(mark.to) }
+}
+
 /** Whether a finished drag is a mark (a click without moving is not, except for text and badges) */
 function isMark(mark, minimum) {
   if (mark.type === 'text') return Boolean(mark.text && mark.text.trim())
@@ -121,14 +179,28 @@ function installCaptureEditor() {
   let past = []
   let future = []
   let draft = null
+  let selected = -1
+  let transform = null
   let tool = 'arrow'
   let color = COLORS[0]
   let width = WIDTHS[1]
   let typing = null
   let onBadge = () => {}
+  let onRenumber = () => {}
+  let onLayout = () => {}
   let onChange = () => {}
 
   const scale = () => canvas.width / Math.max(1, canvas.getBoundingClientRect().width)
+  const textFont = size => '600 ' + size + 'px "Segoe UI", "Malgun Gothic", sans-serif'
+  const textWidth = mark => {
+    ctx.font = textFont(mark.size)
+    return ctx.measureText(mark.text).width
+  }
+  const editContent = document.querySelector('#edit-mark')
+  const deleteButton = document.querySelector('#delete-mark')
+  const selectionActions = document.querySelector('#selection-actions')
+  const colorButtons = [...tools.querySelectorAll('[data-color]')]
+  const widthButtons = [...tools.querySelectorAll('[data-width]')]
   // Each axis on its own: the captured image need not have exactly the display's proportions
   const toImage = event => {
     const rect = canvas.getBoundingClientRect()
@@ -193,7 +265,7 @@ function installCaptureEditor() {
     } else if (mark.type === 'mosaic') {
       mosaic(target, mark, from)
     } else if (mark.type === 'text') {
-      target.font = '600 ' + mark.size + 'px "Segoe UI", "Malgun Gothic", sans-serif'
+      target.font = textFont(mark.size)
       target.textBaseline = 'top'
       target.lineWidth = Math.max(2, mark.size / 6)
       target.strokeStyle = 'rgba(0, 0, 0, 0.75)'
@@ -210,43 +282,126 @@ function installCaptureEditor() {
       target.font = '700 ' + Math.round(mark.radius * 1.15) + 'px "Segoe UI", sans-serif'
       target.textAlign = 'center'
       target.textBaseline = 'middle'
-      target.fillText(String(mark.n), mark.at.x, mark.at.y + mark.radius * 0.05)
+      target.fillText(String(mark.n), mark.at.x, mark.at.y + mark.radius * 0.05, mark.radius * 1.55)
     }
     target.restore()
+  }
+
+  const selectedMark = () => selected < 0 ? null : marks[selected]
+  const editable = mark => mark?.type === 'text' || mark?.type === 'badge'
+
+  function corners(mark) {
+    if (mark.type !== 'box' && mark.type !== 'mosaic') return []
+    const { x, y, width, height } = cornerBox(mark.from, mark.to)
+    return [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }]
+  }
+
+  function drawSelection(mark) {
+    const s = scale()
+    const area = markBounds(mark, textWidth)
+    const gap = 4 * s
+    ctx.save()
+    ctx.lineWidth = 3 * s
+    ctx.strokeStyle = '#111'
+    const strokeBounds = () => ctx.strokeRect(area.x - gap, area.y - gap, area.width + 2 * gap, area.height + 2 * gap)
+    strokeBounds()
+    ctx.setLineDash([4 * s, 3 * s])
+    ctx.lineWidth = s
+    ctx.strokeStyle = '#fff'
+    strokeBounds()
+    ctx.setLineDash([])
+    ctx.strokeStyle = '#111'
+    ctx.fillStyle = '#fff'
+    for (const at of corners(mark)) {
+      ctx.fillRect(at.x - gap, at.y - gap, 2 * gap, 2 * gap)
+      ctx.strokeRect(at.x - gap, at.y - gap, 2 * gap, 2 * gap)
+    }
+    ctx.restore()
+  }
+
+  function weightStyle(type, weight, s) {
+    if (type === 'text') return { size: Math.round((12 + weight * 3) * s) }
+    if (type === 'badge') return { radius: Math.round((9 + weight * 1.5) * s) }
+    if (type === 'mosaic') return { block: (4 + weight * 1.5) * s }
+    return { width: weight * s }
+  }
+
+  function syncControls() {
+    const mark = selectedMark()
+    const selecting = tool === 'select'
+    editContent.disabled = !editable(mark)
+    deleteButton.disabled = !mark
+    const ink = mark?.color ?? color
+    tools.style.setProperty('--ink', ink)
+    for (const button of colorButtons) {
+      button.disabled = selecting && (!mark || mark.type === 'mosaic')
+      button.setAttribute('aria-pressed', String(!button.disabled && button.dataset.color === ink))
+    }
+    const s = scale()
+    const selectedWeight = mark && WIDTHS.find(value => Object.entries(weightStyle(mark.type, value, s))
+      .every(([prop, expected]) => Math.abs(mark[prop] - expected) < 0.01))
+    for (const button of widthButtons) {
+      button.disabled = selecting && !mark
+      button.setAttribute('aria-pressed', String(!button.disabled && Number(button.dataset.width) === (mark ? selectedWeight : width)))
+    }
   }
 
   // The picture is drawn too: an earlier capture is not the frozen screen behind the canvas
   function render() {
     ctx.clearRect(0, 0, canvas.width, canvas.height)
     if (base) ctx.drawImage(base, 0, 0)
-    for (const mark of draft ? [...marks, draft] : marks) draw(ctx, mark)
+    marks.forEach((mark, index) => {
+      if (typing?.index !== index) draw(ctx, transform && index === selected ? draft : mark)
+    })
+    if (draft && !transform) draw(ctx, draft)
+    if (selectedMark() && !typing) drawSelection(draft || selectedMark())
     document.querySelector('#undo').disabled = !past.length
     document.querySelector('#redo').disabled = !future.length
     document.querySelector('#clear-marks').disabled = !marks.length
+    syncControls()
   }
 
-  function commit(next) {
-    past = [...past, marks]
+  function commit(next, renumber) {
+    past = [...past, { marks, renumber }]
     future = []
     marks = next
+    if (renumber) onRenumber(renumber.from, renumber.to)
     render()
     onChange()
   }
 
+  function replaceMark(index, mark, renumber) {
+    commit(marks.map((old, i) => i === index ? mark : old), renumber)
+  }
+
+  function deleteMark() {
+    finishTyping(true)
+    if (!selectedMark()) return
+    const next = marks.filter((_, index) => index !== selected)
+    selected = -1
+    commit(next)
+  }
+
   function undo() {
-    if (!past.length) return
-    future = [marks, ...future]
-    marks = past[past.length - 1]
+    if (!past.length || pointer !== null) return
+    const entry = past[past.length - 1]
+    future = [{ marks, renumber: entry.renumber }, ...future]
+    marks = entry.marks
     past = past.slice(0, -1)
+    selected = -1
+    if (entry.renumber) onRenumber(entry.renumber.to, entry.renumber.from)
     render()
     onChange()
   }
 
   function redo() {
-    if (!future.length) return
-    past = [...past, marks]
-    marks = future[0]
+    if (!future.length || pointer !== null) return
+    const entry = future[0]
+    past = [...past, { marks, renumber: entry.renumber }]
+    marks = entry.marks
     future = future.slice(1)
+    selected = -1
+    if (entry.renumber) onRenumber(entry.renumber.from, entry.renumber.to)
     render()
     onChange()
   }
@@ -266,6 +421,9 @@ function installCaptureEditor() {
     past = shot.past
     future = shot.future
     draft = null
+    transform = null
+    pointer = null
+    selected = -1
     canvas.width = region.width
     canvas.height = region.height
     canvas.hidden = false
@@ -282,6 +440,9 @@ function installCaptureEditor() {
     past = []
     future = []
     draft = null
+    transform = null
+    pointer = null
+    selected = -1
     canvas.hidden = true
   }
 
@@ -303,70 +464,144 @@ function installCaptureEditor() {
     return out
   }
 
-  function finishTyping(keep) {
-    if (!typing) return
-    const { input, at, size } = typing
-    typing = null
-    const text = input.value.trim()
-    input.remove()
-    if (keep && text) commit([...marks, { type: 'text', text, at, size, color }])
+  function badgeLists() {
+    return [...shots.filter((_, index) => index !== active).map(shot => shot.marks), marks]
   }
 
-  function startTyping(event, at) {
+  function validBadgeInput(input, index) {
+    const n = input.valueAsNumber
+    const original = marks[index].n
+    const used = n !== original && badgeLists().some(list => list.some(mark => mark.type === 'badge' && mark.n === n))
+    input.setCustomValidity(used ? '이미 사용 중인 번호입니다.' : '')
+    return input.checkValidity()
+  }
+
+  function finishTyping(keep) {
+    if (!typing) return
+    const { input, at, size, ink, index } = typing
+    const original = marks[index]
+    typing = null
+    const text = input.value.trim()
+    const validNumber = keep && original?.type === 'badge' && validBadgeInput(input, index)
+    input.remove()
+    if (validNumber && original.n !== input.valueAsNumber) {
+      const n = input.valueAsNumber
+      replaceMark(index, { ...original, n }, { from: original.n, to: n })
+    } else if (keep && text && original?.type === 'text' && original.text !== text) {
+      replaceMark(index, { ...original, text })
+    } else if (keep && text && !original) {
+      commit([...marks, { type: 'text', text, at, size, color: ink }])
+    } else render()
+  }
+
+  function startTyping(at, index = -1) {
     finishTyping(true)
+    const original = marks[index]
+    const isBadge = original?.type === 'badge'
     const s = scale()
-    const size = Math.round((12 + width * 3) * s)
+    const size = isBadge ? Math.round(original.radius * 1.15) : original?.size ?? weightStyle('text', width, s).size
     const input = document.createElement('input')
     input.className = 'ink-text'
-    input.setAttribute('aria-label', '표시할 글자')
-    input.maxLength = 200
+    input.setAttribute('aria-label', isBadge ? '표시할 번호' : '표시할 글자')
+    if (isBadge) {
+      input.type = 'number'
+      input.min = '1'
+      input.max = '9999'
+      input.required = true
+      input.value = String(original.n)
+      input.addEventListener('input', () => input.setCustomValidity(''))
+    } else {
+      input.value = original?.text ?? ''
+      input.maxLength = 200
+    }
+    const bounds = canvas.getBoundingClientRect()
+    const left = bounds.left + at.x * bounds.width / canvas.width
+    const top = bounds.top + at.y * bounds.height / canvas.height
+    const ink = original?.color ?? color
     Object.assign(input.style, {
-      left: event.clientX + 'px', top: event.clientY + 'px', color,
-      font: '600 ' + Math.round(size / s) + 'px "Segoe UI", "Malgun Gothic", sans-serif'
+      left: Math.max(0, Math.min(left, innerWidth - 248)) + 'px',
+      top: Math.max(0, Math.min(top, innerHeight - Math.round(size / s) - 14)) + 'px',
+      color: ink, font: textFont(Math.round(size / s))
     })
     input.addEventListener('keydown', key => {
       // The overlay closes on Esc: here it only drops the text being typed
       key.stopPropagation()
       if (key.isComposing) return
-      if (key.key === 'Enter') { key.preventDefault(); finishTyping(true) }
+      if (key.key === 'Enter') {
+        key.preventDefault()
+        if (isBadge && !validBadgeInput(input, index)) input.reportValidity()
+        else finishTyping(true)
+      }
       if (key.key === 'Escape') { key.preventDefault(); finishTyping(false) }
     })
     input.addEventListener('blur', () => finishTyping(true))
     document.body.append(input)
-    typing = { input, at, size }
-    requestAnimationFrame(() => input.focus())
+    typing = { input, at, size, ink, index }
+    render()
+    requestAnimationFrame(() => {
+      if (typing?.input !== input) return
+      input.focus()
+      if (original) input.select()
+    })
+  }
+
+  function editSelected() {
+    const mark = selectedMark()
+    if (editable(mark)) startTyping(mark.at, selected)
   }
 
   function selectTool(next) {
+    if (pointer !== null) return
     finishTyping(true)
+    selected = -1
     tool = next
     canvas.dataset.inkTool = next
     for (const button of tools.querySelectorAll('[data-tool]')) button.setAttribute('aria-pressed', String(button.dataset.tool === next))
-  }
-  function selectColor(next) {
-    color = next
-    tools.style.setProperty('--ink', next)
-    for (const button of tools.querySelectorAll('[data-color]')) button.setAttribute('aria-pressed', String(button.dataset.color === next))
-  }
-  function selectWidth(next) {
-    width = next
-    for (const button of tools.querySelectorAll('[data-width]')) button.setAttribute('aria-pressed', String(Number(button.dataset.width) === next))
+    const wasHidden = selectionActions.hidden
+    selectionActions.hidden = next !== 'select'
+    if (region) {
+      if (wasHidden !== selectionActions.hidden) onLayout()
+      render()
+    } else syncControls()
   }
 
   let pointer = null
   canvas.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || !region) return
+    if (event.button !== 0 || !region || pointer !== null) return
     event.preventDefault()
     event.stopPropagation()
     const at = toImage(event)
     const s = scale()
     // Drawing takes the keyboard from the comment, so Ctrl+Z and the tool keys reach the marks
     if (document.activeElement && document.activeElement.id === 'comment') document.activeElement.blur()
-    if (tool === 'text') return startTyping(event, at)
     finishTyping(true)
+    if (tool === 'text') return startTyping(at)
+    if (tool === 'select') {
+      let opposite = null
+      const wasSelected = selectedMark()
+      const handles = wasSelected ? corners(wasSelected) : []
+      const handle = handles.findIndex(point => Math.hypot(point.x - at.x, point.y - at.y) <= 8 * s)
+      if (handle >= 0) opposite = handles[(handle + 2) % handles.length]
+      else selected = markAt(marks, at, 6 * s, textWidth)
+      const mark = selectedMark()
+      if (mark) {
+        pointer = event.pointerId
+        canvas.setPointerCapture(pointer)
+        draft = mark
+        transform = { start: at, opposite, area: markBounds(mark, textWidth) }
+      }
+      render()
+      return
+    }
     if (tool === 'badge') {
-      const n = nextBadge([...shots.filter((_, index) => index !== active).map(shot => shot.marks), marks])
-      commit([...marks, { type: 'badge', at, n, color, radius: Math.round((9 + width * 1.5) * s) }])
+      const lists = badgeLists()
+      let n = nextBadge(lists)
+      if (n > 9999) {
+        const used = new Set(lists.flat().filter(mark => mark.type === 'badge').map(mark => mark.n))
+        for (n = 1; n <= 9999 && used.has(n); n++) {}
+        if (n > 9999) return
+      }
+      commit([...marks, { type: 'badge', at, n, color, ...weightStyle('badge', width, s) }])
       onBadge(n)
       return
     }
@@ -375,55 +610,102 @@ function installCaptureEditor() {
     const lineWidth = width * s
     draft = tool === 'pen'
       ? { type: 'pen', points: [at], color, width: lineWidth }
-      : { type: tool, from: at, to: at, color, width: lineWidth, block: 10 * s }
+      : { type: tool, from: at, to: at, color, ...weightStyle(tool, width, s) }
     render()
   })
+
+  function updateTransform(at) {
+    const mark = selectedMark()
+    const { start, opposite, area } = transform
+    if (opposite) return { ...mark, from: opposite, to: at }
+    const clampShift = (distance, start, end) => Math.max(Math.min(-start, 0), Math.min(distance, Math.max(0, end)))
+    const dx = clampShift(at.x - start.x, area.x, canvas.width - area.x - area.width)
+    const dy = clampShift(at.y - start.y, area.y, canvas.height - area.y - area.height)
+    return dx || dy ? translateMark(mark, dx, dy) : mark
+  }
+
   canvas.addEventListener('pointermove', event => {
     if (!draft || event.pointerId !== pointer) return
     const at = toImage(event)
-    draft = draft.type === 'pen' ? { ...draft, points: [...draft.points, at] } : { ...draft, to: at }
+    if (transform) draft = updateTransform(at)
+    else draft = draft.type === 'pen' ? { ...draft, points: [...draft.points, at] } : { ...draft, to: at }
     render()
   })
   const endDrag = keep => event => {
     if (!draft || event.pointerId !== pointer) return
-    const done = draft
+    const original = selectedMark()
+    const edit = transform
+    const done = edit && keep ? updateTransform(toImage(event)) : draft
     draft = null
+    transform = null
     pointer = null
-    if (keep && isMark(done, 4 * scale())) commit([...marks, done])
+    if (edit) {
+      const minimum = 4 * scale()
+      const moved = Math.hypot(toImage(event).x - edit.start.x, toImage(event).y - edit.start.y) >= minimum
+      const area = edit.opposite && cornerBox(done.from, done.to)
+      if (keep && moved && done !== original && (!area || area.width >= minimum && area.height >= minimum)) replaceMark(selected, done)
+      else render()
+    } else if (keep && isMark(done, 4 * scale())) commit([...marks, done])
     else render()
   }
   canvas.addEventListener('pointerup', endDrag(true))
   canvas.addEventListener('pointercancel', endDrag(false))
+  canvas.addEventListener('lostpointercapture', event => {
+    setTimeout(() => { if (!canvas.hasPointerCapture(event.pointerId)) endDrag(false)(event) }, 100)
+  })
+  canvas.addEventListener('dblclick', event => {
+    if (tool !== 'select' || !editable(selectedMark())) return
+    event.preventDefault()
+    editSelected()
+  })
   canvas.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation() })
 
   tools.addEventListener('click', event => {
     const button = event.target.closest('button')
-    if (!button) return
+    if (!button || pointer !== null) return
     if (button.dataset.tool) selectTool(button.dataset.tool)
-    else if (button.dataset.color) selectColor(button.dataset.color)
-    else if (button.dataset.width) selectWidth(Number(button.dataset.width))
+    else if (button.dataset.color) {
+      const next = button.dataset.color
+      const mark = selectedMark()
+      if (mark && next !== mark.color) replaceMark(selected, { ...mark, color: next })
+      else if (!mark) { color = next; syncControls() }
+    } else if (button.dataset.width) {
+      const next = Number(button.dataset.width)
+      const mark = selectedMark()
+      if (mark && button.getAttribute('aria-pressed') !== 'true') replaceMark(selected, { ...mark, ...weightStyle(mark.type, next, scale()) })
+      else if (!mark) { width = next; syncControls() }
+    }
     else if (button.id === 'undo') undo()
     else if (button.id === 'redo') redo()
-    else if (button.id === 'clear-marks' && marks.length) commit([])
+    else if (button.id === 'edit-mark') editSelected()
+    else if (button.id === 'delete-mark') deleteMark()
+    else if (button.id === 'clear-marks' && marks.length) { selected = -1; commit([]) }
   })
 
-  const TOOL_KEYS = { a: 'arrow', r: 'box', p: 'pen', t: 'text', n: 'badge', m: 'mosaic' }
+  const TOOL_KEYS = { v: 'select', a: 'arrow', r: 'box', p: 'pen', t: 'text', n: 'badge', m: 'mosaic' }
   document.addEventListener('keydown', event => {
-    if (!region || event.isComposing || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return
+    if (!region || !tools.getClientRects().length || event.isComposing || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return
     const key = event.key.toLowerCase()
     if ((event.ctrlKey || event.metaKey) && key === 'z' && !event.shiftKey) { event.preventDefault(); undo() }
     else if ((event.ctrlKey || event.metaKey) && (key === 'y' || (key === 'z' && event.shiftKey))) { event.preventDefault(); redo() }
+    else if (pointer === null && selectedMark() && key === 'delete') { event.preventDefault(); deleteMark() }
+    else if (pointer === null && selectedMark() && key === 'escape') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      selected = -1
+      render()
+    }
     else if (!event.ctrlKey && !event.metaKey && !event.altKey && TOOL_KEYS[key]) { event.preventDefault(); selectTool(TOOL_KEYS[key]) }
   })
   window.addEventListener('resize', place)
 
   selectTool('arrow')
-  selectColor(COLORS[0])
-  selectWidth(WIDTHS[1])
 
   window.captureEditor = {
     configure(options = {}) {
       onBadge = options.onBadge ?? (() => {})
+      onRenumber = options.onRenumber ?? (() => {})
+      onLayout = options.onLayout ?? (() => {})
       onChange = options.onChange ?? (() => {})
     },
     /** Earlier captures of this run, from main: { image (PNG data URL), marks } each */
@@ -435,7 +717,7 @@ function installCaptureEditor() {
         const kept = Array.isArray(item.marks) ? item.marks : []
         return {
           base: cropCanvas(image, 0, 0, image.naturalWidth, image.naturalHeight),
-          source: index, selection: null, marks: kept, past: restoredHistory(kept), future: []
+          source: index, selection: null, marks: kept, past: restoredHistory(kept).map(marks => ({ marks })), future: []
         }
       }))
       hide()
@@ -519,7 +801,8 @@ function installCaptureEditor() {
 
 const MAX_SHOTS = 8
 const EDITOR_SCRIPT = 'const MAX_SHOTS = ' + MAX_SHOTS + '\n' +
-  [pixelRegion, arrowHead, cornerBox, commentWithBadge, isMark, stackLayout, fitBox, nextBadge, restoredHistory, installCaptureEditor]
+  [pixelRegion, arrowHead, cornerBox, commentWithBadge, commentWithRenumberedBadge, markBounds, segmentDistance, markAt, translateMark,
+    isMark, stackLayout, fitBox, nextBadge, restoredHistory, installCaptureEditor]
     .map(fn => fn.toString()).join('\n') + '\ninstallCaptureEditor()\n'
 
 /**
@@ -561,5 +844,5 @@ function composeStack(pictures, nativeImage) {
 
 module.exports = {
   pixelRegion, arrowHead, cornerBox, commentWithBadge, isMark, markedImage, stackLayout, fitBox, nextBadge, restoredHistory,
-  composeStack, MAX_SHOTS, EDITOR_SCRIPT
+  commentWithRenumberedBadge, markAt, translateMark, composeStack, MAX_SHOTS, EDITOR_SCRIPT
 }

@@ -3,13 +3,15 @@ const path = require('node:path')
 const { createHash, randomUUID } = require('node:crypto')
 const { isDeepStrictEqual } = require('node:util')
 const { createRocketChatClient, normalizeMessage, normalizeRoom, sortRooms, isRocketChatId, isRocketChatReaction,
-  validateMessageText, rocketChatTime, roomSyncCursor, RocketChatError } = require('../rocketchat/client.js')
+  validateMessageText, rocketChatTime, roomSyncCursor, RocketChatError, isMentionQuery } = require('../rocketchat/client.js')
 const { openRocketChatAccountStream, openRocketChatRoomStream } = require('../rocketchat/realtime.js')
 const { createRocketChatSettings } = require('../rocketchat/settings.js')
 const { DEFAULT_PREFACE, formatForAgent } = require('../rocketchat/format.js')
 const { uploadUrl, imagePreviewType, downloadFileName, documentPreviewKind, textPreview,
   MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('../rocketchat/attachments.js')
 const { isLocalFilePath } = require('../localKeyPath.js')
+const { officeFormatOf, MAX_OFFICE_BYTES } = require('../documentPreview/format')
+const { OfficePreviewError, readOfficePreview } = require('../documentPreview')
 
 const MAX_SELECTION = 200
 const VIEW_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -36,6 +38,11 @@ const SAVE_DRAFT_MS = 250
 const MAX_SEARCH_LENGTH = 200
 const MAX_MEDIA_PREVIEW_BYTES = 10 * 1024 * 1024
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
+const MAX_CACHED_AVATARS = 96
+const MAX_PENDING_AVATARS = 96
+const MAX_AVATAR_DOWNLOADS = 4
+const AVATAR_CACHE_MS = 5 * 60_000
+const AVATAR_MISS_MS = 60_000
 const fail = error => ({ success: false, error })
 
 const uploadId = url => url.pathname.split('/').at(-2)
@@ -135,6 +142,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   const sendAttempts = new Map()
   const historyViews = new Map()
   const changingMessages = new Set()
+  const avatarCache = new Map()
+  const avatarRequests = new Map()
+  const avatarDownloads = new Set()
   const drafts = new Map()
   let timer = null
   let pollDelay = POLL_MS
@@ -174,6 +184,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     accountConnection = null
     roomListVersion = -1
     presence.clear()
+    avatarCache.clear()
+    avatarRequests.clear()
+    avatarDownloads.clear()
     nextReadAt = 0
     readPending = false
     socketSendUnavailable = false
@@ -197,10 +210,33 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     }) }
   }
 
-  function openedAttachment(view, messageId, attachmentId) {
-    if (view.deleted.has(messageId) || rooms.get(view.roomId)?.encrypted) return null
-    const message = view.byId.has(messageId) ? view.byId.get(messageId)
+  function openedMessage(view, messageId) {
+    if (view.deleted.has(messageId)) return null
+    return view.byId.has(messageId) ? view.byId.get(messageId)
       : view.searchContext?.get(messageId) ?? view.searchResults.get(messageId)
+  }
+
+  function avatarTarget(event, { roomId, viewId, messageId }) {
+    const room = rooms.get(roomId)
+    if (!room) return null
+    if (viewId === undefined && messageId === undefined) return room.type === 'd' ? { user: room.name } : { roomId }
+    const view = historyFor(event, viewId)
+    if (!view?.ready || view.roomId !== roomId || !isRocketChatId(messageId)) return null
+    const message = openedMessage(view, messageId)
+    return message?.user && !message.system ? { user: message.user } : null
+  }
+
+  async function downloadAvatar(credentials, target, signal) {
+    while (!signal.aborted && avatarDownloads.size >= MAX_AVATAR_DOWNLOADS) await Promise.race(avatarDownloads)
+    if (signal.aborted) return null
+    const request = client(credentials, signal).downloadAvatar(target).catch(() => null)
+    avatarDownloads.add(request)
+    try { return await request } finally { avatarDownloads.delete(request) }
+  }
+
+  function openedAttachment(view, messageId, attachmentId) {
+    if (rooms.get(view.roomId)?.encrypted) return null
+    const message = openedMessage(view, messageId)
     for (const attachment of message?.attachments ?? []) {
       const original = uploadUrl(view.baseUrl, attachment.link)
       if (original && uploadId(original) === attachmentId) return { ...attachment, original }
@@ -603,12 +639,14 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   })
   register('window-open', (event, { roomId, existingOnly = false } = {}) => {
     if (typeof existingOnly !== 'boolean' || !rooms.has(roomId)) return fail(UNKNOWN_ROOM)
-    const opened = chatWindow?.open(roomId, existingOnly) === true
-    if (opened) {
+    const detached = chatWindow?.owns(event)
+    const opened = chatWindow?.open(roomId, detached || existingOnly) === true
+    if (detached && !opened) return fail(CLOSED)
+    if (opened && !detached) {
       for (const view of historyViews.values()) if (view.owner === event.sender && view.roomId === roomId) closeHistory(view)
     }
     return { success: true, opened }
-  }, true)
+  })
   register('window-state', event => {
     if (!chatWindow?.owns(event)) return fail(LOCKED)
     publish()
@@ -616,10 +654,45 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   })
   register('window-select', (event, roomId) => chatWindow?.owns(event) && chatWindow.select(roomId)
     ? { success: true } : fail(CLOSED))
+  register('window-reorder', (event, { roomId, targetId, after } = {}) =>
+    chatWindow?.owns(event) && isRocketChatId(roomId) && isRocketChatId(targetId) && typeof after === 'boolean' &&
+      chatWindow.reorder(roomId, targetId, after) ? { success: true } : fail(CLOSED))
   register('window-remove', (event, roomId) => {
     if (!chatWindow?.owns(event) || !chatWindow.remove(roomId)) return fail(CLOSED)
     for (const view of historyViews.values()) if (view.owner === event.sender && view.roomId === roomId) closeHistory(view)
     return { success: true }
+  })
+  register('open-direct-room', async (event, { roomId, viewId, messageId } = {}) => {
+    const view = historyFor(event, viewId)
+    const room = rooms.get(roomId)
+    const detached = chatWindow?.owns(event)
+    const sourceActive = () => !detached || chatWindow.state().activeId === roomId
+    if (!view?.ready || view.roomId !== roomId || !room || room.type === 'd' || !sourceActive() || view.openingDirect) return fail(CLOSED)
+    const sender = isRocketChatId(messageId) && openedMessage(view, messageId)
+    if (!sender?.user || sender.mine || sender.user === accountName || sender.system) return fail('이 대화의 상대를 다시 선택해 주세요.')
+    const credentials = settings.credentials()
+    if (!credentials || needsToken) return fail(UNAVAILABLE)
+    const signal = AbortSignal.any([generation.signal, view.abort.signal])
+    view.openingDirect = true
+    try {
+      const directId = await client(credentials, signal).openDirectRoom(sender.user)
+      if (!current(signal, event) || !sourceActive()) return fail(CHANGED)
+      if (!rooms.has(directId)) {
+        // A room-list request started before creation can still return the old list.
+        await pendingRooms
+        if (!current(signal, event) || !sourceActive()) return fail(CHANGED)
+        if (!rooms.has(directId)) await loadRooms(credentials, generation.signal)
+      }
+      if (!current(signal, event) || !sourceActive()) return fail(CHANGED)
+      if (rooms.get(directId)?.type !== 'd') return fail('1:1 채팅을 대화 목록에서 확인하지 못했습니다. 다시 시도해 주세요.')
+      const opened = chatWindow?.open(directId, true) === true
+      return { success: true, roomId: directId, opened }
+    } catch (error) {
+      if (error instanceof RocketChatError && error.status === 401 && current(signal, event)) requireToken(signal)
+      throw error
+    } finally {
+      view.openingDirect = false
+    }
   })
   register('history', async (event, { roomId, viewId, start } = {}) => {
     const room = rooms.get(roomId)
@@ -733,7 +806,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     try {
       if (preview) {
         const thumbnail = kind === 'image' ? uploadUrl(view.baseUrl, file.previewLink) : null
-        const limit = kind === 'text' ? MAX_TEXT_PREVIEW_BYTES : MAX_MEDIA_PREVIEW_BYTES
+        const limit = kind === 'text' ? MAX_TEXT_PREVIEW_BYTES : kind === 'office' ? MAX_OFFICE_BYTES : MAX_MEDIA_PREVIEW_BYTES
         let data
         // Zooming a thumbnail loses the details in an uploaded screenshot. Use it if the original cannot be previewed.
         if (thumbnail && thumbnail.href !== file.original.href && !(file.size > limit)) {
@@ -750,7 +823,13 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
         if (kind === 'text') {
           const text = textPreview(data)
           if (text === null) return fail('텍스트로 읽을 수 없는 파일입니다. 다운로드해서 확인해 주세요.')
-          return { success: true, type: 'text/plain', text }
+          const name = downloadFileName(file.original)
+          const previewName = /\.(?:csv|tsv|md|markdown|mdown|mkd)$/i.test(name) ? name : undefined
+          return { success: true, type: 'text/plain', text, ...(previewName && { previewName }) }
+        }
+        if (kind === 'office') {
+          const document = await readOfficePreview(officeFormatOf(downloadFileName(file.original)), data, { signal })
+          return canRead() ? { success: true, document } : fail(CLOSED)
         }
         const type = kind === 'pdf'
           ? data.subarray(0, 5).toString() === '%PDF-' && 'application/pdf'
@@ -767,6 +846,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     } catch (error) {
       if (!canRead()) return fail(CLOSED)
       if (preview && error.code === 'too-large') return fail('첨부파일이 커서 미리볼 수 없습니다. 다운로드해서 확인해 주세요.')
+      if (error instanceof OfficePreviewError) return fail(error.userMessage)
       return fail(error instanceof RocketChatError ? error.message
         : '첨부파일을 다운로드하지 못했습니다. 저장 위치와 서버 연결을 확인해 주세요.')
     } finally {
@@ -775,6 +855,35 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   }
   register('attachment-preview', (event, input) => viewAttachment(event, input, true))
   register('attachment-download', viewAttachment)
+  register('avatar', async (event, input = {}) => {
+    const target = avatarTarget(event, input)
+    if (!target) return fail(CLOSED)
+    const credentials = settings.credentials()
+    if (!credentials || needsToken) return fail(UNAVAILABLE)
+    const key = target.roomId ? `room:${target.roomId}` : `user:${target.user}`
+    const cached = avatarCache.get(key)
+    if (cached?.expires > Date.now()) {
+      avatarCache.delete(key)
+      avatarCache.set(key, cached)
+      return { success: true, image: cached.image }
+    }
+    const signal = generation.signal
+    let request = avatarRequests.get(key)
+    if (!request) {
+      if (avatarRequests.size >= MAX_PENDING_AVATARS) return { success: true, image: null }
+      request = downloadAvatar(credentials, target, signal).then(image => {
+        if (!signal.aborted) {
+          avatarCache.delete(key)
+          avatarCache.set(key, { image, expires: Date.now() + (image ? AVATAR_CACHE_MS : AVATAR_MISS_MS) })
+          if (avatarCache.size > MAX_CACHED_AVATARS) avatarCache.delete(avatarCache.keys().next().value)
+        }
+        return image
+      }).finally(() => { if (avatarRequests.get(key) === request) avatarRequests.delete(key) })
+      avatarRequests.set(key, request)
+    }
+    const image = await request
+    return current(signal, event) && isDeepStrictEqual(avatarTarget(event, input), target) ? { success: true, image } : fail(CLOSED)
+  })
   register('room-draft', (event, { roomId, viewId, draft: input } = {}) => {
     const view = historyFor(event, viewId)
     if (!view?.ready || view.roomId !== roomId || view.id !== viewId || !rooms.has(roomId)) return fail(CLOSED)
@@ -816,6 +925,30 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       throw error
     } finally {
       view.searching = false
+    }
+  })
+
+  register('mention-members', async (event, { roomId, viewId, query } = {}) => {
+    const view = historyFor(event, viewId)
+    const room = rooms.get(roomId)
+    if (!view?.ready || view.roomId !== roomId || !room || room.encrypted || room.archived ||
+        (chatWindow?.owns(event) && chatWindow.state().activeId !== roomId)) return fail(CLOSED)
+    if (!isMentionQuery(query)) return fail('멘션 검색어를 확인해 주세요.')
+    const credentials = settings.credentials()
+    if (!credentials || needsToken) return fail(UNAVAILABLE)
+    view.mentionRequest?.abort()
+    const request = new AbortController()
+    view.mentionRequest = request
+    const signal = AbortSignal.any([view.abort.signal, request.signal])
+    try {
+      const members = await client(credentials, signal).findMentionMembers(room, query)
+      return current(signal, event) ? { success: true, members } : fail(CLOSED)
+    } catch (error) {
+      if (!current(signal, event)) return fail(CLOSED)
+      if (error.status === 401) requireToken(generation.signal)
+      return fail('대화 참여자를 불러오지 못했습니다.')
+    } finally {
+      if (view.mentionRequest === request) view.mentionRequest = null
     }
   })
 

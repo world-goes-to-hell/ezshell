@@ -12,6 +12,9 @@ const configRefs = require('./configRefs.js')
 const { backupTarget } = require('./backups.js')
 const { pollTail, startTail } = require('./logTail.js')
 const { listServerBackups: findServerBackups } = require('./serverBackups.js')
+const { officeFormatOf, MAX_OFFICE_BYTES } = require('../documentPreview/format')
+const { OfficePreviewError, readOfficePreview } = require('../documentPreview')
+const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 
 const MAX_DIFF_LINES = 3000
 // A look at a followed log that gets no answer this long is given up (a half-dead connection)
@@ -136,7 +139,9 @@ function createRemoteDocuments({ openSftp, serverOf, backups, containerLogs = nu
     if (!localFiles || typeof filePath !== 'string' || !filePath) throw new DocumentError(MESSAGES.gone)
     if (mode !== 'edit' && mode !== 'preview') throw new DocumentError(MESSAGES.gone)
     // Explorer sends large text files to a read-only preview so the editor limit does not block viewing.
-    if (!previewText && previewKind(nodePath.basename(filePath)).kind === 'text') mode = 'edit'
+    const officeFormat = officeFormatOf(filePath)
+    if (officeFormat) mode = 'preview'
+    else if (!previewText && previewKind(nodePath.basename(filePath)).kind === 'text') mode = 'edit'
     const existing = [...docs.values()].find(doc => doc.local && doc.local.path === filePath && doc.mode === mode)
     if (existing) return { docId: existing.docId, existing: true }
     if (docs.size >= MAX_OPEN_DOCUMENTS) throw new DocumentError(MESSAGES.tooMany)
@@ -146,7 +151,7 @@ function createRemoteDocuments({ openSftp, serverOf, backups, containerLogs = nu
       ...(compareHead && mode === 'edit' ? { compareHead: true, hintsUntil: Date.now() + OPEN_HINT_MS } : {}),
       // Told to every load for a while, like a definition's line (StrictMode loads twice in development)
       ...(Number.isInteger(revealLine) && revealLine > 0 ? { revealLine, hintsUntil: Date.now() + OPEN_HINT_MS } : {}),
-      docId, sessionId: null, mode, requestedPath: filePath, local: { root, path: filePath },
+      docId, sessionId: null, mode, requestedPath: filePath, local: { root, path: filePath }, officeFormat,
       sessionName: typeof label === 'string' && label ? label.slice(0, 200) : '이 PC',
       server: {}, ownerId: null, seen: null, canWrite: false, review: null, isSaving: false,
       tail: null, isTailing: false
@@ -156,6 +161,14 @@ function createRemoteDocuments({ openSftp, serverOf, backups, containerLogs = nu
 
   async function loadLocal(doc) {
     const read = localFiles.read
+    if (doc.officeFormat) {
+      const found = await resolveLocalPreviewPath(doc.local.path).catch(() => null)
+      if (!found?.stat.isFile() || nodePath.relative(doc.local.path, found.path)) throw new DocumentError(MESSAGES.gone)
+      const media = await read.readMedia(doc.local.path, { maxBytes: MAX_OFFICE_BYTES })
+      const document = await readOfficePreview(doc.officeFormat, media.data)
+      patch(doc.docId, { officePreviewed: true })
+      return { kind: 'office', path: media.path, size: media.size, document }
+    }
     if (doc.mode === 'edit') {
       const { seen, canWrite } = await read.readForEdit(doc.local.path)
       patch(doc.docId, { seen, canWrite, review: null })
@@ -575,7 +588,7 @@ function withTimeout(promise, ms) {
 
 /** The message for the window: ours, the read and write modules' own, or a plain one. */
 function userMessage(err) {
-  if (err instanceof DocumentError) return err.userMessage
+  if (err instanceof DocumentError || err instanceof OfficePreviewError) return err.userMessage
   // The local file modules' errors (src/localFiles) carry a message meant for the window too
   if (err && (err.name === 'LocalFileError' || err.name === 'LocalPathError' || err.constructor?.name === 'LocalFileError' || err.constructor?.name === 'LocalPathError') && typeof err.userMessage === 'string') return err.userMessage
   return read.messageFor(err)

@@ -11,6 +11,7 @@ import { useTerminalStore } from '../../stores/terminalStore'
 import { useSessionLogStore } from '../../stores/sessionLogStore'
 import { useWorkspacePanelStore } from '../../stores/workspacePanelStore'
 import { useByteDaemonStore } from '../../stores/byteDaemonStore'
+import { toast } from '../../stores/toastStore'
 import { openSessionLogFolder, toggleSessionLog } from '../../lib/sessionLogActions'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { modalOverlayVariants } from '../../lib/animation/variants'
@@ -138,6 +139,19 @@ export function CommandPalette({ onNewConnection, onQuickConnect, onOpenSettings
         category: 'command',
         action: onOpenLocalProject,
         keywords: ['local', 'project', 'worktree', 'folder', '로컬', '작업', '폴더', '워크트리'],
+      })
+    }
+    if (window.electronAPI.localFileChoose) {
+      items.push({
+        id: 'local-file',
+        title: '로컬 파일 열기',
+        category: 'command',
+        action: () => {
+          void window.electronAPI.localFileChoose?.().then(result => {
+            if (!result.ok) toast.error('파일을 열지 못했습니다', result.error)
+          }).catch(() => toast.error('파일을 열지 못했습니다'))
+        },
+        keywords: ['local', 'file', 'document', '이 PC', '미리보기', '문서']
       })
     }
     if (onOpenBatch) {

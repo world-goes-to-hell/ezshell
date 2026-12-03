@@ -1,14 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiCloseLine, RiDownload2Line, RiFileLine, RiImageLine, RiZoomInLine, RiZoomOutLine } from 'react-icons/ri'
 import { formatBytes } from '../../lib/mcpLabels'
 import { toast } from '../../stores/toastStore'
 import type { RocketChatAttachment as Attachment, RocketChatAttachmentRequest } from '../../types'
+import type { OfficePreviewData } from '../../types'
+import { OfficePreview } from '../DocumentPreview/OfficePreview'
+import { CsvPreview } from '../RemoteFile/CsvPreview'
+import { MarkdownPreview } from '../RemoteFile/MarkdownPreview'
+import { isCsvFile } from '../../lib/csvPreview'
+import { isMarkdownFile } from '../../lib/markdownRender'
+import { createWheelStepper, type ZoomDirection } from '../../lib/appZoom'
+
+const MIN_IMAGE_ZOOM = 100
+const MAX_IMAGE_ZOOM = 400
+const IMAGE_ZOOM_STEP = 25
 
 export interface AttachmentPreview {
   name: string
   request: RocketChatAttachmentRequest
-  kind: 'image' | 'text' | 'pdf'
+  kind: 'image' | 'text' | 'pdf' | 'office'
 }
 
 function DownloadAttachment({ name, request }: Pick<AttachmentPreview, 'name' | 'request'>) {
@@ -28,7 +39,7 @@ function DownloadAttachment({ name, request }: Pick<AttachmentPreview, 'name' | 
   return <button type="button" className="rocketchat-attachment-download" disabled={busy} onClick={() => void download()}
     aria-label={name + ' 다운로드'} title={busy ? '저장 중' : '다운로드'}>
     <RiDownload2Line size={16} aria-hidden="true" />
-    {busy ? '저장 중…' : '다운로드'}
+    <span>{busy ? '저장 중…' : '다운로드'}</span>
   </button>
 }
 
@@ -40,58 +51,75 @@ export function RocketChatAttachment({ file, request, onPreview }: {
   const image = file.kind === 'image'
   const Icon = image ? RiImageLine : RiFileLine
   const name = file.title || '첨부파일'
-  const previewKind = file.previewKind
+  const previewKind = image ? 'image' : file.previewKind
+  const previewLabel = image ? '이미지 보기' : '미리보기'
   if (!request) return <span className="rocketchat-attachment">
     <Icon size={14} aria-hidden="true" />
     {'[첨부' + (file.title ? ': ' + file.title : '') + ']'}
   </span>
   return <span className="rocketchat-attachment rocketchat-attachment-card">
-    {image ? <button type="button" className="rocketchat-attachment-view" aria-label={name + ' 이미지 보기'}
-      title="이미지 보기" onClick={() => onPreview?.({ name, request, kind: 'image' })}>
+    {previewKind && onPreview ? <button type="button" className="rocketchat-attachment-view" aria-label={`${name} ${previewLabel}`}
+      title={previewLabel} onClick={() => onPreview({ name, request, kind: previewKind })}>
       <Icon size={16} aria-hidden="true" /><span>{name}</span>
     </button> : <span className="rocketchat-attachment-name">
       <Icon size={16} aria-hidden="true" /><span>{name}</span>
     </span>}
     {file.size !== undefined && <small>{formatBytes(file.size)}</small>}
-    {previewKind && <button type="button" className="rocketchat-attachment-view" aria-label={name + ' 미리보기'}
-      onClick={() => onPreview?.({ name, request, kind: previewKind })}>미리보기</button>}
     <DownloadAttachment name={name} request={request} />
   </span>
 }
 
-function PreviewImage({ url, name, onError }: { url: string; name: string; onError: () => void }) {
-  const [zoom, setZoom] = useState(100)
-  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
-  const ratio = dimensions ? dimensions.width / dimensions.height : 1
-  // The default size respects both viewport axes. Scale that size so the overflow remains scrollable.
-  const width = dimensions && `calc(min(${dimensions.width}px, 100cqw, ${65 * ratio}vh, ${640 * ratio}px) * ${zoom / 100})`
-  return <div className="rocketchat-image-body">
-    <div className="rocketchat-image-zoom" role="group" aria-label="이미지 배율">
-      <button type="button" aria-label="이미지 축소" title="이미지 축소" disabled={!dimensions || zoom <= 100}
-        onClick={() => setZoom(value => Math.max(100, value - 25))}><RiZoomOutLine size={16} aria-hidden="true" /></button>
-      <button type="button" className="rocketchat-image-zoom-value" aria-label={`화면에 맞추기 (${zoom}%)`} title="화면에 맞추기"
-        disabled={zoom === 100} onClick={() => setZoom(100)}>{zoom}%</button>
-      <button type="button" aria-label="이미지 확대" title="이미지 확대" disabled={!dimensions || zoom >= 400}
-        onClick={() => setZoom(value => Math.min(400, value + 25))}><RiZoomInLine size={16} aria-hidden="true" /></button>
-    </div>
-    <div className="rocketchat-image-stage" tabIndex={0} aria-label="이미지 보기">
-      <img src={url} alt={name} style={{ width: width || undefined }} onError={onError} onLoad={({ currentTarget }) => {
-        setDimensions({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
-      }} />
-    </div>
+function AttachmentText({ name, text }: { name: string; text: string }) {
+  const [original, setOriginal] = useState(false)
+  const csv = isCsvFile(name)
+  if (!csv && !isMarkdownFile(name)) return <pre tabIndex={0}>{text || '빈 파일입니다.'}</pre>
+  return <div className="rocketchat-attachment-formatted">
+    <button type="button" className="remote-view-option" onClick={() => setOriginal(value => !value)}>
+      {original ? (csv ? '표 보기' : '마크다운 보기') : '원문 보기'}
+    </button>
+    {original ? <pre tabIndex={0}>{text || '빈 파일입니다.'}</pre>
+      : csv ? <CsvPreview text={text} name={name} /> : <MarkdownPreview text={text} />}
   </div>
 }
 
 export function RocketChatAttachmentPreview({ preview, onClose }: { preview: AttachmentPreview; onClose: () => void }) {
-  const [content, setContent] = useState<{ url: string; pdf: boolean } | { text: string } | null>(null)
+  const [content, setContent] = useState<{ url: string; pdf: boolean } | { text: string; previewName?: string } | { document: OfficePreviewData } | null>(null)
   const [error, setError] = useState('')
+  const [zoom, setZoom] = useState(MIN_IMAGE_ZOOM)
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
+  const stage = useRef<HTMLDivElement>(null)
+  const changeZoom = useCallback((direction: ZoomDirection) => {
+    setZoom(value => Math.min(MAX_IMAGE_ZOOM, Math.max(MIN_IMAGE_ZOOM, value + IMAGE_ZOOM_STEP * direction)))
+  }, [])
+  const image = !error && content && 'url' in content && !content.pdf ? content : null
+  const canZoom = Boolean(image && dimensions)
+  const ratio = dimensions ? dimensions.width / dimensions.height : 1
+  // Fit both axes at 100% and keep the scaled bitmap in the scrollable viewport.
+  const imageWidth = dimensions && `calc(min(${dimensions.width}px, 100cqw, ${65 * ratio}vh, ${640 * ratio}px) * ${zoom / 100})`
+
+  useEffect(() => {
+    const viewport = stage.current
+    if (!viewport) return
+    const step = createWheelStepper()
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return
+      event.preventDefault()
+      event.stopPropagation()
+      const direction = step(event.deltaY)
+      if (canZoom && direction) changeZoom(direction)
+    }
+    viewport.addEventListener('wheel', onWheel, { passive: false })
+    return () => viewport.removeEventListener('wheel', onWheel)
+  }, [image, canZoom, changeZoom])
+
   useEffect(() => {
     let active = true
     let objectUrl = ''
     void window.electronAPI.rocketChatAttachmentPreview(preview.request).then(result => {
       if (!active) return
       if (!result.success) { setError(result.error); return }
-      if ('text' in result) setContent({ text: result.text })
+      if ('document' in result) setContent({ document: result.document })
+      else if ('text' in result) setContent({ text: result.text, previewName: result.previewName })
       else {
         objectUrl = URL.createObjectURL(new Blob([result.data], { type: result.type }))
         setContent({ url: objectUrl, pdf: result.type === 'application/pdf' })
@@ -108,7 +136,15 @@ export function RocketChatAttachmentPreview({ preview, onClose }: { preview: Att
       <Dialog.Overlay className="modal-overlay rocketchat-attachment-overlay" />
       <Dialog.Content className="modal-content rocketchat-attachment-preview" data-kind={preview.kind} aria-describedby={undefined}>
         <header>
-          <Dialog.Title className="modal-title">{preview.name}</Dialog.Title>
+          <Dialog.Title className="modal-title" title={preview.name}>{preview.name}</Dialog.Title>
+          {preview.kind === 'image' && !error && <div className="rocketchat-image-zoom" role="group" aria-label="이미지 배율">
+            <button type="button" aria-label="이미지 축소" title="이미지 축소 (Ctrl+휠 아래)" disabled={!canZoom || zoom <= MIN_IMAGE_ZOOM}
+              onClick={() => changeZoom(-1)}><RiZoomOutLine size={16} aria-hidden="true" /></button>
+            <button type="button" className="rocketchat-image-zoom-value" aria-label={`화면에 맞추기 (${zoom}%)`} title="화면에 맞추기"
+              disabled={zoom === MIN_IMAGE_ZOOM} onClick={() => setZoom(MIN_IMAGE_ZOOM)}>{zoom}%</button>
+            <button type="button" aria-label="이미지 확대" title="이미지 확대 (Ctrl+휠 위)" disabled={!canZoom || zoom >= MAX_IMAGE_ZOOM}
+              onClick={() => changeZoom(1)}><RiZoomInLine size={16} aria-hidden="true" /></button>
+          </div>}
           <DownloadAttachment {...preview} />
           <Dialog.Close className="rocketchat-attachment-close" aria-label={preview.kind === 'image' ? '이미지 보기 닫기' : '미리보기 닫기'}>
             <RiCloseLine size={20} aria-hidden="true" />
@@ -116,10 +152,15 @@ export function RocketChatAttachmentPreview({ preview, onClose }: { preview: Att
         </header>
         {error ? <p className="rocketchat-error" role="alert">{error}</p>
           : !content ? <p role="status">첨부파일을 불러오는 중…</p>
-          : 'text' in content ? <pre tabIndex={0}>{content.text || '빈 파일입니다.'}</pre>
+          : 'document' in content ? <OfficePreview document={content.document} />
+          : 'text' in content ? <AttachmentText name={content.previewName ?? preview.name} text={content.text} />
           : content.pdf ? <iframe src={content.url} title={preview.name} referrerPolicy="no-referrer" />
-          : <PreviewImage url={content.url} name={preview.name}
-            onError={() => setError('이미지를 표시할 수 없습니다. 다운로드해서 확인해 주세요.')} />}
+          : <div ref={stage} className="rocketchat-image-stage" data-local-wheel-zoom tabIndex={0} aria-label="이미지 보기"
+            aria-description="Ctrl 키를 누르고 휠을 움직여 이미지를 확대하거나 축소합니다.">
+            <img src={content.url} alt={preview.name} style={{ width: imageWidth || undefined }}
+              onError={() => setError('이미지를 표시할 수 없습니다. 다운로드해서 확인해 주세요.')}
+              onLoad={({ currentTarget }) => setDimensions({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })} />
+          </div>}
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>

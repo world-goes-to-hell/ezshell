@@ -33,6 +33,8 @@ export function WindowZoom({ kind }: { kind: ZoomWindowKind }) {
     // Capture phase: the editors and lists below must not scroll (or do anything else) on Ctrl + wheel
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey || event.altKey || event.metaKey) return
+      // A nested preview can reserve Ctrl + wheel for its own content zoom.
+      if (event.target instanceof Element && event.target.closest('[data-local-wheel-zoom]')) return
       event.preventDefault()
       event.stopPropagation()
       const direction = toStep(event.deltaY)

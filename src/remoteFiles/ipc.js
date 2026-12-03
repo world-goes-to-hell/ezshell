@@ -6,6 +6,7 @@ const path = require('node:path')
 const { userMessage, DocumentError } = require('./documents.js')
 const { repoTop } = require('../localFiles/git.js')
 const { realDirectory, resolveInsideRoot, sameOrInside } = require('../localFiles/roots.js')
+const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 
 const LOCKED_MESSAGE = '앱이 잠겨 있습니다.'
 
@@ -14,7 +15,7 @@ const LOCKED_MESSAGE = '앱이 잠겨 있습니다.'
  * on this PC (made first when missing). `isLocked()` is true while the app is locked: logs are not
  * followed then. Returns `closeViewWindows()`, which main calls when the app locks.
  */
-function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLocked = () => false, fromMainWindow = () => false, isKnownContainer = () => false, resolveLocal = null, revealLocal = null }) {
+function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLocked = () => false, fromMainWindow = () => false, isKnownContainer = () => false, resolveLocal = null, revealLocal = null, openOfficeFile = null }) {
   const fileWindows = new Map()
   const dirty = new Set()
   const moving = new Set()
@@ -24,7 +25,7 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
 
   const answer = (work) => async (event, request) => {
     try {
-      return { success: true, ...(await work(event.sender.id, request || {})) }
+      return { success: true, ...(await work(event.sender.id, request || {}, event)) }
     } catch (err) {
       return { success: false, error: userMessage(err) }
     }
@@ -280,12 +281,39 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     }
   })
 
-  ipcMain.handle('remote-file-load', answer((senderId, { docId }) => {
+  ipcMain.handle('remote-file-load', answer(async (senderId, { docId }, event) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      throw new DocumentError('파일 창의 주 화면에서만 문서를 읽을 수 있습니다.')
+    }
     refuseWhileLocked()
     const state = fileWindows.get(senderId)
     if (state?.draft && state.ids.includes(docId)) return { ...docs.resumeEdit(senderId, docId), draft: state.draft }
-    return docs.load(senderId, docId)
+    const file = await docs.load(senderId, docId)
+    refuseWhileLocked()
+    return file
   }))
+  ipcMain.handle('remote-file-open-office-app', async (event, request) => {
+    const docId = request?.docId
+    const activeDocument = () => {
+      const state = fileWindows.get(event.sender.id)
+      if (typeof docId !== 'string' || isLocked() || !openOfficeFile || !state || state.win.webContents !== event.sender ||
+        !event.senderFrame || event.senderFrame !== event.sender.mainFrame || state.activeId !== docId) return null
+      const doc = docs.find(docId)
+      return doc?.ownerId === state.ownerId && doc.officePreviewed ? doc : null
+    }
+    try {
+      const doc = activeDocument()
+      if (!doc) throw new DocumentError('이 창에서 미리 보고 있는 로컬 문서를 확인해 주세요.')
+      const found = await resolveLocalPreviewPath(doc.local.path)
+      if (!found.stat.isFile() || path.relative(doc.local.path, found.path) || activeDocument()?.local !== doc.local) {
+        throw new DocumentError('문서 위치가 바뀌었습니다. 파일을 다시 열어 주세요.')
+      }
+      if (await openOfficeFile(found.path)) throw new DocumentError('연결된 문서 앱에서 파일을 열지 못했습니다.')
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: userMessage(err) }
+    }
+  })
   ipcMain.on('remote-file-draft-restored', (event, { docId } = {}) => {
     const state = fileWindows.get(event.sender.id)
     if (state?.ids.includes(docId)) state.draft = null

@@ -3,7 +3,7 @@
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
-const { uploadUrl, readUpload, saveUpload, MAX_FILE_BYTES } = require('./attachments.js')
+const { uploadUrl, readUpload, saveUpload, imagePreviewType, MAX_FILE_BYTES } = require('./attachments.js')
 
 const MAX_PAGE = 100
 const SYNC_OVERLAP_MS = 2000
@@ -11,9 +11,12 @@ const MAX_RETRY_429 = 3
 const MAX_WAIT_MS = 30_000
 const UPLOAD_TIMEOUT_MS = 120_000
 const MAX_TEXT = 65_536
+const MAX_AVATAR_BYTES = 512 * 1024
 const HISTORY_ENDPOINTS = { c: 'channels.history', p: 'groups.history', d: 'im.history' }
+const MEMBER_ENDPOINTS = { c: 'channels.members', p: 'groups.members', d: 'im.members' }
 const ID_PATTERN = /^[A-Za-z0-9]{1,64}$/
 const REACTION_PATTERN = /^:[A-Za-z0-9_+.-]{1,64}:$/
+const MENTION_QUERY = /^[\p{L}\p{N}\p{M}_.-]{0,64}$/u
 
 class RocketChatError extends Error {
   constructor(message, { status, code, retryIn } = {}) {
@@ -43,6 +46,8 @@ function isRocketChatId(value) {
 function isRocketChatReaction(value) {
   return typeof value === 'string' && REACTION_PATTERN.test(value)
 }
+
+const isMentionQuery = value => typeof value === 'string' && MENTION_QUERY.test(value)
 
 function rocketChatTime(value) {
   let time
@@ -158,6 +163,8 @@ function socketSendError(error) {
 function normalizeMessage(raw, username, userId) {
   const sender = raw.u
   const updatedAt = rocketChatTime(raw._updatedAt)
+  const mentions = Array.isArray(raw.mentions) ? [...new Set(raw.mentions.slice(0, 100)
+    .map(member => member?.username).filter(user => user && isMentionQuery(user)))] : []
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter(item => item && typeof item === 'object').slice(0, 20).map(item => {
       const link = [item.title_link, item.image_url, item.video_url, item.audio_url].find(value => typeof value === 'string' && value) ?? ''
@@ -181,6 +188,7 @@ function normalizeMessage(raw, username, userId) {
     system: typeof raw.t === 'string' ? raw.t : null,
     threadId: typeof raw.tmid === 'string' && raw.tmid ? raw.tmid : null,
     attachments,
+    ...(mentions.length && { mentions }),
     reactions: Object.entries(raw.reactions ?? {}).flatMap(([emoji, reaction]) => {
       if (!isRocketChatReaction(emoji) || !Array.isArray(reaction?.usernames) || !reaction.usernames.length) return []
       return [{ emoji, count: reaction.usernames.length, mine: reaction.usernames.includes(username) }]
@@ -368,6 +376,26 @@ function createRocketChatClient({
       await saveUpload(response, destination, requestSignal, canSave)
     },
 
+    async downloadAvatar({ user, roomId }) {
+      const validUser = typeof user === 'string' && /^[\p{L}\p{N}_.@:+-]{1,200}$/u.test(user) && user !== '.' && user !== '..'
+      const target = roomId ? (isRocketChatId(roomId) && `room/${roomId}`) : (validUser && encodeURIComponent(user))
+      if (!target) return null
+      signal?.throwIfAborted()
+      const timeout = AbortSignal.timeout(Math.min(timeoutMs, 5000))
+      const response = await fetchImpl(`${base}/avatar/${target}?size=64`, {
+        headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        credentials: 'omit', cache: 'no-store', redirect: 'error'
+      })
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {})
+        return null
+      }
+      const data = await readUpload(response, MAX_AVATAR_BYTES)
+      const type = imagePreviewType(data)
+      return type ? { type, data: Uint8Array.from(data).buffer } : null
+    },
+
     // Checks the credentials and tells whose account this is
     async me() {
       const body = await get('me')
@@ -379,6 +407,48 @@ function createRocketChatClient({
     async listRooms() {
       const body = await get('subscriptions.get')
       return sortRooms((Array.isArray(body.update) ? body.update : []).map(item => normalizeRoom(item)).filter(Boolean))
+    },
+
+    async findMentionMembers(room, filter) {
+      if (!isRocketChatId(room.id) || !Object.hasOwn(MEMBER_ENDPOINTS, room.type) || !isMentionQuery(filter)) {
+        throw new RocketChatError('멘션 검색어를 확인해 주세요.')
+      }
+      const result = await request(MEMBER_ENDPOINTS[room.type], {
+        params: { roomId: room.id, count: 25, ...(filter && room.type !== 'd' && { filter }) },
+        retryRateLimit: false, requestTimeout: 6000
+      })
+      if (!Array.isArray(result.members)) throw new RocketChatError('대화 참여자 목록을 확인하지 못했습니다.')
+      const query = filter.toLowerCase()
+      const matches = new Map()
+      for (const member of result.members.slice(0, 25)) {
+        const user = member?.username
+        if (!user || !isMentionQuery(user) || user === username || member._id === userId || ['all', 'here'].includes(user.toLowerCase())) continue
+        const name = label(member.name)
+        if (user.toLowerCase().includes(query) || name.toLowerCase().includes(query)) matches.set(user, { username: user, name })
+      }
+      return [...matches.values()].sort((a, b) => Number(b.username.toLowerCase().startsWith(query)) - Number(a.username.toLowerCase().startsWith(query))).slice(0, 8)
+    },
+
+    async openDirectRoom(peer) {
+      if (typeof peer !== 'string' || !/^[^\s,\x00-\x1f\x7f]{1,200}$/.test(peer) || peer === username) {
+        throw new RocketChatError('이 대화의 상대를 다시 선택해 주세요.')
+      }
+      const { room } = await request('im.create', {
+        post: { username: peer },
+        rejectWrite(status, code) {
+          if (status === 429) return '잠시 후 1:1 채팅을 다시 열어 주세요.'
+          if (status === 403 || code === 'error-not-allowed') return '로켓챗에서 1:1 채팅을 시작할 권한이 없습니다.'
+          if (code === 'error-invalid-user') return '로켓챗에서 상대 계정을 찾지 못했습니다.'
+          return null
+        }
+      })
+      const id = room?.rid ?? room?._id
+      if (room?.t !== 'd' || !isRocketChatId(id) || (room._id !== undefined && room._id !== id) ||
+          !Array.isArray(room.usernames) || room.usernames.length !== 2 ||
+          !room.usernames.includes(peer) || !room.usernames.includes(username)) {
+        throw new RocketChatError('서버에서 상대와의 1:1 채팅을 확인하지 못했습니다.', { code: 'bad-response' })
+      }
+      return id
     },
 
     async markRoomRead(roomId) {
@@ -523,5 +593,5 @@ function createRocketChatClient({
   }
 }
 
-module.exports = { createRocketChatClient, normalizeBaseUrl, normalizeMessage, normalizeRoom, sortRooms, isRocketChatId, isRocketChatReaction,
+module.exports = { createRocketChatClient, normalizeBaseUrl, normalizeMessage, normalizeRoom, sortRooms, isRocketChatId, isRocketChatReaction, isMentionQuery,
   rocketChatTime, roomSyncCursor, validateMessageText, RocketChatError }

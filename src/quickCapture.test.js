@@ -14,7 +14,7 @@ const normalize = action => action && action.region
   ? (({ region, image, ...rest }) => ({ ...rest, shots: [fromScreen({ region, image: image ?? null })] }))(action)
   : action
 
-function setup(result = { action: 'copy', region: selection, comment: '' }, options = {}) {
+function setup(result = { action: 'copy', region: selection, comment: '' }, { loadOverlay = async () => {}, ...options } = {}) {
   const actions = (Array.isArray(result) ? [...result] : [result && { action: 'copy', ...result }]).map(normalize)
   const png = Buffer.from('cropped png')
   const cropOf = region => ({
@@ -51,7 +51,7 @@ function setup(result = { action: 'copy', region: selection, comment: '' }, opti
           return next
         })
       })
-      this.loadURL = vi.fn(async () => {})
+      this.loadURL = vi.fn(async () => { if (!this.options.transparent) await loadOverlay(this) })
       this.show = vi.fn()
       this.showInactive = vi.fn()
       this.hide = vi.fn()
@@ -87,8 +87,8 @@ describe('the quick screen capture', () => {
       toDataURL: () => 'data:image/png;base64,second', isEmpty: () => false, getSize: () => ({ width: 1920, height: 1080 }),
       crop: vi.fn(region => ({ toPNG: () => Buffer.from('second png'), getSize: () => region, toDataURL: () => 'data:,', toBitmap: () => Buffer.alloc(4) }))
     })
-    const twoDisplays = (result, image2 = secondImage()) => {
-      const env = setup(result, { getDisplays: () => [second, env0display] })
+    const twoDisplays = (result, image2 = secondImage(), options = {}) => {
+      const env = setup(result, { getDisplays: () => [second, env0display], ...options })
       const env0display = env.display
       env.desktopCapturer.getSources.mockImplementation(async () => [{ display_id: '8', thumbnail: image2 }, { display_id: '5', thumbnail: env.image }])
       return { ...env, image2 }
@@ -108,6 +108,38 @@ describe('the quick screen capture', () => {
       capture.cancel()
       expect(await started).toBe(false)
       expect(windows[1].destroyed).toBe(true)
+    })
+
+    it('prepares other displays while one overlay is loading, then shows the full set together', async () => {
+      let loaded
+      const first = new Promise(resolve => { loaded = resolve })
+      const { capture, windows } = twoDisplays(['hold', 'hold'], undefined, {
+        loadOverlay: win => win.options.x < 0 ? first : Promise.resolve()
+      })
+      const result = capture.start()
+      try {
+        await vi.waitFor(() => expect(windows[1]?.webContents.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('window.setCaptureImage(')))
+        expect(windows[0].webContents.executeJavaScript).not.toHaveBeenCalled()
+        expect(windows.every(win => !win.show.mock.calls.length)).toBe(true)
+        loaded()
+        await vi.waitFor(() => expect(windows.every(win => win.show.mock.calls.length === 1)).toBe(true))
+      } finally {
+        capture.cancel()
+        loaded()
+        await result
+      }
+    })
+
+    it('closes pending overlays on cancellation and never shows them after a late load', async () => {
+      let loaded
+      const pending = new Promise(resolve => { loaded = resolve })
+      const { capture, windows } = twoDisplays(['hold', 'hold'], undefined, { loadOverlay: () => pending })
+      const result = capture.start()
+      await vi.waitFor(() => expect(windows).toHaveLength(2))
+      capture.cancel()
+      loaded()
+      expect(await result).toBe(false)
+      expect(windows.every(win => win.destroyed && !win.show.mock.calls.length && !win.webContents.executeJavaScript.mock.calls.length)).toBe(true)
     })
 
     it('copies from the screen of the display it was chosen on', async () => {
@@ -151,6 +183,52 @@ describe('the quick screen capture', () => {
     expect(await capture.start()).toBe(true)
     expect(decodeURIComponent(windows[1].loadURL.mock.calls[0][0])).toContain(':root{--capture-surface:#17181b;--capture-scheme:dark;}')
   })
+
+  it('loads the hidden page during a native capture and hands its existing PNG to the editor', async () => {
+    let complete
+    const readScreens = vi.fn(() => new Promise(resolve => { complete = resolve }))
+    const nativeImage = { createFromBuffer: vi.fn(() => image) }
+    const { capture, desktopCapturer, image, windows, scripts } = setup({ region: selection, comment: '' }, { readScreens, nativeImage })
+    const png = Buffer.from('native png')
+    const result = capture.start()
+    try {
+      await vi.waitFor(() => expect(readScreens).toHaveBeenCalledOnce())
+      expect(windows[0].loadURL).toHaveBeenCalledOnce()
+      expect(windows[0].show).not.toHaveBeenCalled()
+      complete([png])
+      expect(await result).toBe(true)
+      expect(nativeImage.createFromBuffer).toHaveBeenCalledWith(png)
+      expect(scripts).toContain(`window.setCaptureImage("data:image/png;base64,${png.toString('base64')}")`)
+      expect(desktopCapturer.getSources).not.toHaveBeenCalled()
+    } finally { capture.cancel() }
+  })
+
+  it('uses Electron on an unavailable native capture and omits an unreadable secondary display', async () => {
+    const readScreens = vi.fn(async () => null)
+    const nativeImage = { createFromBuffer: vi.fn() }
+    const getDisplays = () => [{ id: 8, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } }]
+    const { capture, desktopCapturer, windows, onError } = setup({ region: selection, comment: '' }, { readScreens, nativeImage, getDisplays })
+    expect(await capture.start()).toBe(true)
+    expect(desktopCapturer.getSources).toHaveBeenCalledTimes(2)
+    expect(windows[0].show).toHaveBeenCalledOnce()
+    expect(windows[1].show).not.toHaveBeenCalled()
+    expect(windows[1].destroy).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('aborts the native reader and closes hidden windows when the capture is cancelled', async () => {
+    const readScreens = vi.fn((_, signal) => new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once: true })))
+    const { capture, desktopCapturer, windows } = setup(null, { readScreens, nativeImage: {} })
+    const result = capture.start()
+    await vi.waitFor(() => expect(readScreens).toHaveBeenCalledOnce())
+    capture.cancelCapture()
+    expect(await result).toBe(false)
+    expect(readScreens.mock.calls[0][1].aborted).toBe(true)
+    expect(windows[0].destroy).toHaveBeenCalledOnce()
+    expect(windows[0].show).not.toHaveBeenCalled()
+    expect(desktopCapturer.getSources).not.toHaveBeenCalled()
+  })
+
   it('clamps the selection to the image and rejects empty or invalid rectangles', () => {
     const size = { width: 100, height: 50 }
     expect(pixelRegion({ left: -0.05, top: 0.5, width: 0.15, height: 0.6 }, size)).toEqual({ x: 0, y: 25, width: 10, height: 25 })

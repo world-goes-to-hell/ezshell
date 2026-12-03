@@ -579,10 +579,28 @@ const remoteFileIpc = registerRemoteFileIpc({
   isKnownContainer: (sessionId, name) => containers.isKnown(sessionId, name),
   resolveLocal: (root, relative) => localRoots.resolveInside(root, relative),
   revealLocal: (file) => shell.showItemInFolder(file),
+  openOfficeFile: (file) => shell.openPath(file),
   openFolder: async (dir) => {
     await fs.promises.mkdir(dir, { recursive: true });
     const failure = await shell.openPath(dir);
     if (failure) throw new Error(failure);
+  }
+});
+
+ipcMain.handle('local-file-choose', async (event) => {
+  const allowed = () => !isAppLocked && fromMainWindow(event) && event.senderFrame && event.senderFrame === event.sender.mainFrame;
+  if (!allowed()) return { ok: false, error: '본창에서 잠금을 해제해 주세요.' };
+  try {
+    const chosen = await dialog.showOpenDialog(mainWindow, { title: '로컬 파일 열기', properties: ['openFile'] });
+    if (chosen.canceled) return { ok: true };
+    if (!allowed()) return { ok: false, error: '본창에서 잠금을 해제해 주세요.' };
+    const { resolveLocalPreviewPath } = require('./src/agentChat/localPreview.js');
+    const file = await resolveLocalPreviewPath(chosen.filePaths[0]);
+    if (!file.stat.isFile() || !allowed()) return { ok: false, error: '이 PC의 파일을 선택해 주세요.' };
+    const { EDIT_MAX_BYTES } = require('./src/localFiles/localRead.js');
+    return remoteFileIpc.openLocalFile(file.path, '이 PC', { previewText: file.stat.size > EDIT_MAX_BYTES });
+  } catch {
+    return { ok: false, error: '이 PC의 파일을 열지 못했습니다.' };
   }
 });
 
@@ -730,6 +748,9 @@ function localPaneMap() {
 // The picker's favorite projects and the last place sent to, shared by the capture's 바로작업 and 복사한 내용 보내기:
 // one object, so the two never overwrite each other's file with what they each read first
 const captureTargets = require('./src/quickCapture.js').createCaptureTargets(path.join(userDataPath, 'quick-capture-targets.json'));
+const windowsCapture = process.platform === 'win32' && !hiddenTestWindows
+  ? require('./src/quickCaptureWin.js').createWindowsCapture() : null;
+if (windowsCapture) void app.whenReady().then(() => windowsCapture.warm());
 const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   BrowserWindow,
   clipboard,
@@ -742,6 +763,9 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
   },
   // Every display gets an overlay; the region is chosen on any of them (2026-12-01 user request)
   getDisplays: () => require('electron').screen.getAllDisplays(),
+  readScreens: windowsCapture && ((displays, signal) => windowsCapture.capture(
+    displays.map(display => electron.screen.dipToScreenRect(null, display.bounds)), signal
+  )),
   isAvailable: () => process.platform === 'win32' && !isAppLocked && mainWindow && !mainWindow.isDestroyed()
     && !(mainWindow.isFocused() && shortcutRecorder === mainWindow.webContents),
   pausePointerEffects: () => globalPointerEffects.pauseForCapture(BrowserWindow.getAllWindows()
@@ -825,6 +849,7 @@ ipcMain.on('quick-capture-start', (event) => {
 app.on('will-quit', () => {
   globalDoubleTab.stop();
   quickCapture.cancel();
+  windowsCapture?.stop();
   globalPointerEffects.stop();
   globalPointer.stop();
 });

@@ -403,7 +403,7 @@ export function RemoteLogView({ docId, file, onRefresh }: RemoteLogViewProps) {
           )}
         </div>
         {preview.mode === 'split' && <FilePreviewDivider format="csv" onPointerDown={preview.startDrag} onReset={preview.resetSplit} />}
-        {preview.mode !== 'code' && <CsvPreview text={preview.text} incomplete={file.truncated || isTrimmed} />}
+        {preview.mode !== 'code' && <CsvPreview text={preview.text} name={name} incomplete={file.truncated || isTrimmed} />}
         {prefs.isOutlineOpen && preview.mode === 'code' && (
           <LogOutlinePanel
             outline={outline}

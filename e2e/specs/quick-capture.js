@@ -124,6 +124,12 @@ const { check, finish } = createChecks()
     return count
   }
   const clickButton = async (overlay, selector) => overlay.click(...await overlay.center(`document.querySelector(${JSON.stringify(selector)})`))
+  const pressKey = async (overlay, key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    const event = { key, code, windowsVirtualKeyCode, modifiers }
+    await overlay.send('Input.dispatchKeyEvent', { type: 'keyDown', ...event })
+    await overlay.send('Input.dispatchKeyEvent', { type: 'keyUp', ...event })
+  }
+  const currentShot = 'window.captureEditor.exportShots(true)[window.captureEditor.active()]'
   const chooseTheme = async (name, id) => {
     await main.send('Page.bringToFront')
     await main.js(`document.querySelector('.title-bar-btn[title="설정"]').click()`)
@@ -474,9 +480,9 @@ const { check, finish } = createChecks()
     !document.querySelector('#ink').hidden && document.querySelector('[data-tool="arrow"]').getAttribute('aria-pressed') === 'true'
     && document.querySelector('#undo').disabled
   `), await overlay.js(`JSON.stringify({ ink: document.querySelector('#ink').hidden, arrow: document.querySelector('[data-tool="arrow"]').getAttribute('aria-pressed'), undo: document.querySelector('#undo').disabled })`))
-  check('the toolbar shows the names and shortcuts of all six tools', await overlay.js(`(() => {
+  check('the toolbar shows the names and shortcuts of all seven tools', await overlay.js(`(() => {
     const tools = [...document.querySelectorAll('[data-tool]')]
-    return tools.map(button => button.querySelector('kbd').textContent).join('') === 'ARPTNM' && tools.every(button => {
+    return tools.map(button => button.querySelector('kbd').textContent).join('') === 'VARPTNM' && tools.every(button => {
       const label = button.getAttribute('aria-label')
       const key = button.getAttribute('aria-keyshortcuts')
       return button.innerText.includes(label) && button.title.includes(label + ' (' + key + ')')
@@ -501,6 +507,28 @@ const { check, finish } = createChecks()
   await clickButton(overlay, '#undo')
   check('undo takes back the last mark', await overlay.js('!document.querySelector("#redo").disabled'))
   await clickButton(overlay, '#redo')
+  const originalBox = await overlay.js(`${currentShot}.marks[1]`)
+  await pressKey(overlay, 'v', 'KeyV', 86)
+  await drag(overlay, [230, 310], [360, 340])
+  const movedBox = await overlay.js(`${currentShot}.marks[1]`)
+  check('Select can move a box without redrawing the other annotations', movedBox.from.x > originalBox.from.x &&
+    movedBox.from.y > originalBox.from.y &&
+    Math.abs((movedBox.to.x - movedBox.from.x) - (originalBox.to.x - originalBox.from.x)) < 0.01)
+  await drag(overlay, [430, 370], [470, 405])
+  await clickButton(overlay, '[data-color="#0a84ff"]')
+  await clickButton(overlay, '[data-width="7"]')
+  const resized = await overlay.js(`${currentShot}.marks[1]`)
+  check('a selected box can be resized from a corner, recolored and made thicker',
+    resized.from.x === movedBox.from.x && resized.to.x > movedBox.to.x && resized.to.y > movedBox.to.y &&
+    resized.color === '#0a84ff' && resized.width > movedBox.width, JSON.stringify(resized))
+  await overlay.shot('quick-capture-select-mark')
+  const beforeDelete = await overlay.js(`${currentShot}.image`)
+  await pressKey(overlay, 'Delete', 'Delete', 46)
+  check('Delete removes only the selected mark', await overlay.js(`${currentShot}.marks.map(mark => mark.type).join(',') === 'arrow'`))
+  await pressKey(overlay, 'z', 'KeyZ', 90, 2)
+  check('undo restores the box and selected outlines stay out of the exported PNG', await overlay.js(
+    `${currentShot}.marks[1]?.type === 'box' && ${currentShot}.image === ${JSON.stringify(beforeDelete)}`))
+  await clickButton(overlay, '[data-tool="arrow"]')
   await overlay.shot('quick-capture-toolbar')
   await overlay.shot('quick-capture-marks')
   await clickButton(overlay, '#work')
@@ -740,6 +768,27 @@ const { check, finish } = createChecks()
     !document.querySelector('.ink-text') && !document.querySelector('#undo').disabled && window.captureEditor.hasMarks()
   `, 3000))
   await second.shot('quick-capture-text-mosaic')
+  await clickButton(second, '[data-tool="select"]')
+  await second.click(251, 158)
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await second.send('Input.dispatchMouseEvent', { type, button: 'left', x: 251, y: 158, clickCount: 2 })
+  }
+  check('double-click reopens the existing text for editing', await second.until(`document.activeElement?.value === '여기 확인'`))
+  await second.type('수정한 글자')
+  await pressKey(second, 'Enter', 'Enter', 13)
+  check('editing updates the original text annotation', await second.js(`${currentShot}.marks.filter(mark => mark.type === 'text').map(mark => mark.text).join('|') === '수정한 글자'`))
+  await second.js(`document.querySelector('#comment').value = ${JSON.stringify(claudeComment + '\n1. 확인할 부분')}`)
+  await second.click(200, 200)
+  await clickButton(second, '#edit-mark')
+  check('the selected badge opens with its current number', await second.until(`document.activeElement.getAttribute('aria-label') === '표시할 번호' && document.activeElement.value === '1'`))
+  await second.type('7')
+  await pressKey(second, 'Enter', 'Enter', 13)
+  check('changing a badge number preserves the matching comment text', await second.js(`
+    ${currentShot}.marks[0].n === 7 && document.querySelector('#comment').value.endsWith('7. 확인할 부분')`))
+  await clickButton(second, '#undo')
+  check('undo restores both the badge number and its comment number', await second.js(`
+    ${currentShot}.marks[0].n === 1 && document.querySelector('#comment').value.endsWith('1. 확인할 부분')`))
+  await second.js(`document.querySelector('#comment').value = ${JSON.stringify(claudeComment)}`)
   await clickButton(second, '#work')
   await second.until('!document.querySelector("#picker").hidden')
   check('the next quick work keeps the star and offers the agent last sent to', await second.until(`
@@ -822,6 +871,17 @@ const { check, finish } = createChecks()
     document.querySelector('.shot-pick').getAttribute('aria-pressed') === 'true' && window.captureEditor.active() === 0 &&
     !document.querySelector('#undo').disabled && document.querySelector('#reselect').disabled
   `))
+  const oldArrow = await secondShot.js(`(() => {
+    const canvas = document.querySelector('#ink'), rect = canvas.getBoundingClientRect()
+    const { from, to } = window.captureEditor.exportShots(false)[0].marks[0]
+    return { x: rect.left + (from.x + to.x) / 2 * rect.width / canvas.width,
+      y: rect.top + (from.y + to.y) / 2 * rect.height / canvas.height, from }
+  })()`)
+  await clickButton(secondShot, '[data-tool="select"]')
+  await drag(secondShot, [oldArrow.x, oldArrow.y], [oldArrow.x + 25, oldArrow.y + 10])
+  check('a mark from an earlier capture stays editable after the overlay reopens', await secondShot.js(`
+    window.captureEditor.exportShots(false)[0].marks[0].from.x > ${oldArrow.from.x} &&
+    window.captureEditor.exportShots(false)[1].marks.length === 0`))
   await secondShot.shot('quick-capture-run-first')
   await clickButton(secondShot, '[data-tool="badge"]')
   const firstBox = await secondShot.js(`(() => { const r = document.querySelector('#ink').getBoundingClientRect(); return [r.left + 30, r.top + 30] })()`)
@@ -833,6 +893,15 @@ const { check, finish } = createChecks()
   check('badge numbers go on across the captures of the run', await secondShot.until(`
     document.querySelector('#comment').value === ${JSON.stringify(runComment + nl + '1.' + nl + '2. ')}
   `), await secondShot.js(`JSON.stringify(document.querySelector('#comment').value)`))
+  await clickButton(secondShot, '[data-tool="select"]')
+  await secondShot.click(...secondBox)
+  await clickButton(secondShot, '#edit-mark')
+  await secondShot.until(`document.activeElement?.value === '2'`)
+  await secondShot.type('1')
+  await pressKey(secondShot, 'Enter', 'Enter', 13)
+  check('number editing refuses a number used on another capture', await secondShot.js(`document.activeElement?.validity.customError`))
+  await pressEscape(secondShot)
+  await clickButton(secondShot, '[data-tool="badge"]')
   await secondShot.js('document.querySelector("#comment").blur()')
   await pressEscape(secondShot)
   check('one Escape on two captures shows the cancellation confirmation', await secondShot.until(`${cancelDialog}.open`))

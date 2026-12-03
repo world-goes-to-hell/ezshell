@@ -7,6 +7,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { connect, createChecks, unlock, findPage, pages, pageProblems, sleep, SET } = require('../support/driver')
+const { wordDocument } = require('../support/documentFixture')
 
 const { check, finish } = createChecks()
 
@@ -25,6 +26,8 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'page.js'), 'document.body.dataset.preview = "ready"')
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#085c93"/></svg>')
   fs.writeFileSync(path.join(repo, 'README.md'), '# Hello\n\n- **item** <script>alert(1)</script>\n')
+  fs.writeFileSync(path.join(repo, 'proposal.docx'), wordDocument())
+  fs.writeFileSync(path.join(repo, 'report.tsv'), '서버\t코드\r\n서울, 본사\t007\r\n')
   const csvName = 'metrics.CSV'
   fs.writeFileSync(path.join(repo, csvName), '이름,시각,코드,값\r\n"서울, 서버",1796184936308511600,007,=1+1\r\n' +
     Array.from({ length: 240 }, (_, index) => `서버 ${index + 1},${index},000,값\r\n`).join(''))
@@ -341,6 +344,17 @@ const { check, finish } = createChecks()
     }
 
     // ---- CSV: source and an Excel-style table in the same editor ----
+    const cellButton = name => `document.querySelector('[aria-label="${name} 셀 편집"]')`
+    const cellDialog = `document.querySelector('.csv-edit-dialog')`
+    const fillCell = async (page, name, value) => {
+      await page.js(`${cellButton(name)}?.click()`)
+      await page.until(`${cellDialog}?.querySelector('textarea') === document.activeElement`)
+      await page.js(`(() => {
+        const field = ${cellDialog}.querySelector('textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(value)})
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      })()`)
+    }
     const csv = await openFile(csvName)
     check('a CSV file has text, side-by-side and table modes', !!csv && await csv.page.until(`
       [...document.querySelectorAll('.remote-view-option')].map(button => button.textContent).join('|') ===
@@ -370,7 +384,75 @@ const { check, finish } = createChecks()
       await csv.page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...csvUndo })
       await csv.page.send('Input.dispatchKeyEvent', { type: 'keyUp', ...csvUndo })
       check('switching modes also keeps the editor undo history', await csv.page.until(`!document.querySelector('.cm-content').textContent.includes('변경 이름')`))
+
+      const tableScroll = `(() => { const grid = document.querySelector('.csv-grid-scroll'); return [grid.scrollLeft, grid.scrollTop].join(',') })()`
+      await csv.page.js(`${mode('table')}.click()`)
+      await csv.page.until(`!!document.querySelector('.csv-grid-scroll')`)
+      await csv.page.js(`(() => {
+        const grid = document.querySelector('.csv-grid-scroll')
+        grid.scrollTop = grid.scrollHeight
+        grid.scrollLeft = 60
+      })()`)
+      await csv.page.until(`!!${cellButton('B242')}`)
+      const tablePosition = await csv.page.js(tableScroll)
+      await fillCell(csv.page, 'B242', '취소할 값')
+      await csv.page.js(`${cellDialog}.querySelector('.btn-secondary').click()`)
+      check('cancel closes the cell dialog and leaves its value and table scroll intact', await csv.page.until(`!${cellDialog} &&
+        ${cellButton('B242')}.textContent === '239' && ${tableScroll} === ${JSON.stringify(tablePosition)} &&
+        document.activeElement === ${cellButton('B242')}`))
+      await fillCell(csv.page, 'B242', '"신규", 값')
+      await csv.page.shot('local-workspace-files-csv-cell-edit')
+      await csv.page.js(`${cellDialog}.querySelector('.btn-primary').click()`)
+      check('applying a cell in table mode keeps the table in place', await csv.page.until(`!${cellDialog} &&
+        ${cellButton('B242')}.textContent === '"신규", 값' && ${tableScroll} === ${JSON.stringify(tablePosition)} &&
+        document.activeElement === ${cellButton('B242')}`))
+      for (const type of ['rawKeyDown', 'keyUp']) await csv.page.send('Input.dispatchKeyEvent', { type, ...csvUndo })
+      check('undo from the table restores the cell value', await csv.page.until(`${cellButton('B242')}?.textContent === '239'`))
+      for (const type of ['rawKeyDown', 'keyUp']) await csv.page.send('Input.dispatchKeyEvent', { type, ...csvUndo, modifiers: csvUndo.modifiers | 8 })
+      check('redo from the table reapplies the cell value', await csv.page.until(`${cellButton('B242')}?.textContent === '"신규", 값'`))
+      for (const type of ['rawKeyDown', 'keyUp']) await csv.page.send('Input.dispatchKeyEvent', { type, ...csvUndo })
+      await csv.page.until(`document.querySelector('.remote-file-status-details').textContent.includes('저장됨')`)
       await closeFile(csv)
+    }
+
+    const report = await openFile('report.tsv')
+    if (report) {
+      await report.page.until(`!!document.querySelector('.remote-view-option[data-mode="split"]')`)
+      await report.page.js(`document.querySelector('.remote-view-option[data-mode="split"]').click()`)
+      check('a local TSV stays editable and separates columns on tabs', await report.page.until(`
+        !document.querySelector('.remote-edit-pane')?.hidden &&
+        [...document.querySelectorAll('.csv-grid tbody tr:nth-child(2) td')].map(cell => cell.textContent).join('|') === '서울, 본사|007'`))
+      const sourcePosition = `(() => { const scroll = document.querySelector('.cm-scroller');
+        return [document.querySelector('.remote-file-status-details span:nth-child(3)').textContent, scroll.scrollLeft, scroll.scrollTop].join(',') })()`
+      const beforeCell = await report.page.js(sourcePosition)
+      const tsvFile = path.join(repo, 'report.tsv')
+      const original = fs.readFileSync(tsvFile, 'utf8')
+      await fillCell(report.page, 'B2', '새 "코드"\t008')
+      await report.page.js(`${cellDialog}.querySelector('.btn-primary').click()`)
+      check('editing a TSV cell in split mode updates its quoted raw text and keeps the editor cursor and scroll', await report.page.until(`
+        ${cellButton('B2')}.textContent === '새 "코드"\t008' && ${sourcePosition} === ${JSON.stringify(beforeCell)} &&
+        document.querySelector('.cm-line:nth-child(2)').textContent === '서울, 본사\t"새 ""코드""\t008"'`))
+      check('applying a TSV cell still requires saving to disk', fs.readFileSync(tsvFile, 'utf8') === original)
+      await report.page.js(`document.querySelector('[aria-label="저장"]').click()`)
+      const confirmTsv = `document.querySelector('.remote-file-save-dialog .btn-primary')`
+      check('the TSV uses the usual file save review', await report.page.until(`!!${confirmTsv} && !${confirmTsv}.disabled`))
+      await report.page.js(`${confirmTsv}?.click()`)
+      await report.page.until(`!${confirmTsv} && document.querySelector('.remote-file-status-details').textContent.includes('저장됨')`)
+      check('saving the TSV preserves its original CRLF and fields outside the edited cell',
+        fs.readFileSync(tsvFile, 'utf8') === original.replace('007', '"새 ""코드""\t008"'))
+      await closeFile(report)
+      fs.writeFileSync(tsvFile, original)
+    } else check('the local TSV opens', false)
+
+    const proposal = await openFile('proposal.docx')
+    check('a local DOCX opens in the shared document preview with a button for its default app',
+      !!proposal && await proposal.page.until(`
+        document.querySelector('.office-document .office-run-bold')?.textContent === '로컬 문서 미리보기' &&
+        document.querySelector('.office-document td')?.textContent === '검증용 표' &&
+        !!document.querySelector('[aria-label="기본 앱에서 열기"]') && !document.querySelector('.cm-content')`))
+    if (proposal) {
+      await proposal.page.shot('local-workspace-files-docx-preview')
+      await closeFile(proposal)
     }
 
     // ---- A .properties file: comment, key and value in different colours ----

@@ -5,11 +5,12 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { Readable } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
+const { officeFormatOf } = require('../documentPreview/format')
 
 const MAX_FILES = 10
 const MAX_FILE_BYTES = 20 * 1024 * 1024
 const MAX_TOTAL_BYTES = 50 * 1024 * 1024
-const TEXT_EXTENSIONS = new Set(['.txt', '.log', '.md', '.csv', '.tsv', '.json', '.xml', '.yaml', '.yml', '.ini', '.conf', '.sql'])
+const TEXT_EXTENSIONS = new Set(['.txt', '.log', '.md', '.markdown', '.mdown', '.mkd', '.csv', '.tsv', '.json', '.xml', '.yaml', '.yml', '.ini', '.conf', '.sql'])
 
 // The account headers belong only on this workspace's upload route. Raw links never leave main.
 function uploadUrl(base, link) {
@@ -75,8 +76,10 @@ function downloadFileName(url) {
 }
 
 function documentPreviewKind(url) {
-  const extension = path.extname(downloadFileName(url)).toLowerCase()
+  const name = downloadFileName(url)
+  const extension = path.extname(name).toLowerCase()
   if (extension === '.pdf') return 'pdf'
+  if (officeFormatOf(name)) return 'office'
   return TEXT_EXTENSIONS.has(extension) ? 'text' : null
 }
 

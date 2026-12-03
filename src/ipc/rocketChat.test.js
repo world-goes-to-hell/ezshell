@@ -71,6 +71,38 @@ describe('Rocket.Chat IPC', () => {
     expect(f.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('loads mention candidates only for an open, unlocked conversation and returns just the member labels', async () => {
+    const requested = []
+    const channel = { ...roomView, roomId: 'channel1' }
+    const f = fixture(async input => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [
+        { rid: 'channel1', t: 'c' }, { rid: 'other', t: 'p' }
+      ] })
+      if (url.pathname.endsWith('/channels.members')) {
+        requested.push(Object.fromEntries(url.searchParams))
+        return Response.json({ members: [
+          { _id: 'user1', username: 'tester', name: '같은 이름' },
+          { _id: 'user2', username: 'hana', name: '하나', email: 'private@example.com' },
+          { _id: 'user3', username: 'duri', name: '두리' },
+          { _id: 'user4', username: 'all', name: '하나' }
+        ] })
+      }
+      return Response.json({ messages: [] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect((await f.ask('mention-members', { ...channel, query: '' })).success).toBe(false)
+    await f.ask('history', { ...channel, start: true })
+    expect((await f.ask('mention-members', { ...channel, roomId: 'other', query: '' })).success).toBe(false)
+    expect((await f.ask('mention-members', { ...channel, query: '.*(abc)' })).success).toBe(false)
+    expect(await f.ask('mention-members', { ...channel, query: '하' })).toEqual({ success: true, members: [{ username: 'hana', name: '하나' }] })
+    expect(requested).toEqual([{ roomId: 'channel1', count: '25', filter: '하' }])
+    f.lock()
+    expect((await f.ask('mention-members', { ...channel, query: '' })).success).toBe(false)
+  })
+
   it('only grants detached views to opened tabs, isolates them from the main frame and releases them individually', async () => {
     const detached = { sender: { mainFrame: {} } }
     detached.senderFrame = detached.sender.mainFrame
@@ -81,6 +113,7 @@ describe('Rocket.Chat IPC', () => {
       hasRoom: id => ids.includes(id),
       open: id => { if (!ids.includes(id)) ids.push(id); state.activeId = id; return true },
       select: id => { state.activeId = id; return ids.includes(id) },
+      reorder: vi.fn(() => true),
       state: () => state,
       remove: id => { ids.splice(ids.indexOf(id), 1); return true },
       close: vi.fn()
@@ -105,6 +138,17 @@ describe('Rocket.Chat IPC', () => {
     expect(await f.ask('history', { ...second, start: true }, detached)).toMatchObject({ success: true, messages: [{ text: 'room2' }] })
     expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] })).success).toBe(false)
     expect((await f.ask('read-room', { ...roomView, messageId: 'msg1' }, detached)).success).toBe(false)
+    expect((await f.ask('window-open', { roomId: 'unknown' }, detached)).success).toBe(false)
+    expect((await f.ask('window-open', { roomId: 'room1' }, { ...detached, senderFrame: {} })).success).toBe(false)
+    expect(await f.ask('window-open', { roomId: 'room1' }, detached)).toEqual({ success: true, opened: true })
+    expect(state).toEqual({ roomIds: ['room1', 'room2'], activeId: 'room1' })
+    const move = { roomId: 'room1', targetId: 'room2', after: true }
+    expect((await f.ask('window-reorder', move)).success).toBe(false)
+    expect((await f.ask('window-reorder', move, { ...detached, senderFrame: {} })).success).toBe(false)
+    expect((await f.ask('window-reorder', { ...move, after: 'true' }, detached)).success).toBe(false)
+    expect(chatWindow.reorder).not.toHaveBeenCalled()
+    expect(await f.ask('window-reorder', move, detached)).toEqual({ success: true })
+    expect(chatWindow.reorder).toHaveBeenCalledWith('room1', 'room2', true)
     expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] }, detached)).text).toContain('room1')
     await f.ask('window-remove', 'room1', detached)
     expect((await f.ask('compose', { ...roomView, messageIds: ['msg1'] }, detached)).success).toBe(false)
@@ -127,6 +171,75 @@ describe('Rocket.Chat IPC', () => {
     expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: '/outside.txt' }] })).success).toBe(false)
     expect((await f.ask('send-attachments', { ...input, files: [{ ...file, data: new ArrayBuffer(20 * 1024 * 1024 + 1) }] })).success).toBe(false)
     expect(f.fetchImpl.mock.calls.some(([url]) => new URL(url).pathname.includes('/rooms.media/'))).toBe(false)
+  })
+
+  it('loads and reuses scoped raster avatars without accepting renderer URLs or credentials in the URL', async () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const requested = []
+    const f = fixture(async (input, options) => {
+      const url = new URL(input)
+      if (url.pathname.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (url.pathname.endsWith('/subscriptions.get')) return Response.json({ update: [
+        { rid: 'room1', t: 'd', name: 'colleague' }, { rid: 'channel1', t: 'c', name: 'channel' }
+      ] })
+      if (url.pathname.startsWith('/avatar/')) {
+        requested.push(url.pathname)
+        expect(url.origin + url.search).toBe('https://example.com?size=64')
+        expect(options).toMatchObject({ redirect: 'error', credentials: 'omit' })
+        return new Response(url.pathname.endsWith('colleague') ? png : '<svg/>')
+      }
+      return Response.json({ messages: [{ _id: 'received', ts: sampleTime, msg: 'hello', u: { username: 'colleague' } }] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect((await f.ask('avatar', { roomId: 'unknown', user: 'colleague' })).success).toBe(false)
+    expect((await f.ask('avatar', { ...roomView, messageId: 'received' })).success).toBe(false)
+    await f.ask('history', { ...roomView, start: true })
+    expect(await f.ask('avatar', { roomId: 'room1', url: 'https://elsewhere.test' })).toMatchObject({ success: true, image: { type: 'image/png' } })
+    expect(await f.ask('avatar', { ...roomView, messageId: 'received' })).toMatchObject({ success: true, image: { type: 'image/png' } })
+    expect(await f.ask('avatar', { roomId: 'channel1' })).toEqual({ success: true, image: null })
+    expect(requested).toEqual(['/avatar/colleague', '/avatar/room/channel1'])
+    f.lock()
+    expect((await f.ask('avatar', { roomId: 'room1' })).success).toBe(false)
+  })
+
+  it('opens a direct room only for the sender of a visible channel message and checks the returned members', async () => {
+    const channel = { ...roomView, roomId: 'channel1' }
+    const target = { ...channel, messageId: 'peerMessage', username: 'different-user' }
+    const requests = []
+    let validMembers = false
+    let created = false
+    const f = fixture(async (input, options) => {
+      const endpoint = new URL(input).pathname
+      if (endpoint.endsWith('/me')) return Response.json({ _id: 'user1', username: 'tester' })
+      if (endpoint.endsWith('/subscriptions.get')) return Response.json({ update: [
+        { rid: 'channel1', t: 'c', name: 'channel' },
+        ...(created ? [{ rid: 'direct1', t: 'd', name: 'colleague' }] : [])
+      ] })
+      if (endpoint.endsWith('/im.create')) {
+        requests.push(JSON.parse(options.body))
+        created = validMembers
+        return Response.json({ success: true, room: { t: 'd', rid: 'direct1', usernames: ['tester', validMembers ? 'colleague' : 'stranger'] } })
+      }
+      return Response.json({ messages: [
+        { _id: 'peerMessage', ts: sampleTime, msg: 'peer', u: { username: 'colleague' } },
+        { _id: 'ownMessage', ts: sampleTime, msg: 'own', u: { _id: 'user1', username: 'tester' } }
+      ] })
+    })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect((await f.ask('open-direct-room', target)).success).toBe(false)
+    await f.ask('history', { ...channel, start: true })
+    expect((await f.ask('open-direct-room', target, { ...event, senderFrame: {} })).success).toBe(false)
+    expect((await f.ask('open-direct-room', { ...target, messageId: 'unknown' })).success).toBe(false)
+    expect((await f.ask('open-direct-room', { ...target, messageId: 'ownMessage' })).success).toBe(false)
+    expect(requests).toEqual([])
+    expect((await f.ask('open-direct-room', target)).success).toBe(false)
+    validMembers = true
+    expect(await f.ask('open-direct-room', target)).toEqual({ success: true, roomId: 'direct1', opened: false })
+    expect(requests).toEqual([{ username: 'colleague' }, { username: 'colleague' }])
+    expect(await f.ask('history', { ...roomView, roomId: 'direct1', viewId: '00000000-0000-4000-8000-000000000002', start: true }))
+      .toMatchObject({ success: true })
   })
 
   it('previews and saves another user’s attachments with room-scoped IDs and atomically replaces a chosen file', async () => {
@@ -195,7 +308,7 @@ describe('Rocket.Chat IPC', () => {
     expect(new URL(f.fetchImpl.mock.lastCall[0]).pathname).toBe('/file-upload/thumb/small.png')
     const previewFile = id => f.ask('attachment-preview', { ...input, attachmentId: id })
     await expect(previewFile('text')).resolves.toEqual({ success: true, type: 'text/plain', text })
-    await expect(previewFile('legacy')).resolves.toMatchObject({ success: true, text: '한글' })
+    await expect(previewFile('legacy')).resolves.toMatchObject({ success: true, text: '한글', previewName: 'notes.md' })
     await expect(previewFile('utf16')).resolves.toMatchObject({ success: true, text })
     await expect(previewFile('binary')).resolves.toMatchObject({ success: false, error: expect.stringContaining('텍스트로 읽을 수 없는') })
     await expect(previewFile('large')).resolves.toMatchObject({ success: false, error: expect.stringContaining('첨부파일이 커서') })

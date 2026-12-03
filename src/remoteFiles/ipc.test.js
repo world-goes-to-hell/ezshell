@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { EventEmitter } from 'events'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,6 +12,7 @@ const { registerRemoteFileIpc } = require('./ipc.js')
 const { createRemoteDocuments, MESSAGES } = require('./documents.js')
 const { createFakeSftp } = require('../mcp/fakeSftp.testhelper.js')
 const { createLocalRoots } = require('../localFiles/roots.js')
+const { wordDocument } = require('../../e2e/support/documentFixture')
 
 function fakeWindow(id) {
   const win = new EventEmitter()
@@ -35,7 +36,7 @@ function fakeWindow(id) {
   return win
 }
 
-function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, revealLocal, localFiles } = {}) {
+function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, revealLocal, localFiles, openOfficeFile } = {}) {
   const handlers = new Map()
   const listeners = new Map()
   const ipcMain = { handle: (channel, fn) => handlers.set(channel, fn), on: (channel, fn) => listeners.set(channel, fn) }
@@ -43,8 +44,8 @@ function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, re
   const docs = createRemoteDocuments({ openSftp: async () => sftp, serverOf: () => null, backups: { root: 'unused', store: {} }, localFiles })
   const windows = []
   let nextId = 100
-  const { closeViewWindows } = registerRemoteFileIpc({
-    ipcMain, docs, isLocked, fromMainWindow, resolveLocal, revealLocal, openFolder: async () => {},
+  const { closeViewWindows, openLocalFile } = registerRemoteFileIpc({
+    ipcMain, docs, isLocked, fromMainWindow, resolveLocal, revealLocal, openOfficeFile, openFolder: async () => {},
     createWindow: atCursor => {
       const win = fakeWindow(nextId++)
       if (atCursor) win.filePageReady = waitForDetachedPage?.()
@@ -57,7 +58,7 @@ function setup({ isLocked, waitForDetachedPage, fromMainWindow, resolveLocal, re
     return handlers.get(channel)({ sender, senderFrame: subframe ? {} : sender.mainFrame }, request)
   }
   const send = (channel, senderId, request) => listeners.get(channel)({ sender: { id: senderId } }, request)
-  return { invoke, send, windows, docs, closeViewWindows }
+  return { invoke, send, windows, docs, closeViewWindows, openLocalFile }
 }
 
 const openRequest = { sessionId: 'tab-1', sessionName: 'dev', remotePath: '/etc/a.conf', mode: 'edit' }
@@ -65,6 +66,34 @@ const secondEdit = { ...openRequest, remotePath: '/etc/b.log' }
 const draft = { editor: JSON.stringify({ doc: 'draft\n', selection: { ranges: [{ anchor: 2, head: 2 }], main: 0 } }), top: 0, left: 0, ending: 'lf' }
 
 describe('file window IPC', () => {
+  it('opens only a successfully previewed local Office file from its own primary frame', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'ezshell-office-preview-')))
+    try {
+      const file = join(root, 'notes.docx')
+      writeFileSync(file, wordDocument())
+      let locked = false
+      const openOfficeFile = vi.fn(async () => '')
+      const { invoke, windows, openLocalFile } = setup({ isLocked: () => locked, openOfficeFile,
+        localFiles: { read: require('../localFiles/localRead.js') } })
+      expect(openLocalFile(file, '이 PC')).toEqual({ ok: true })
+      const owner = windows[0].webContents.id
+      const { activeId: docId } = await invoke('remote-file-window-state', owner)
+      const edit = (id, subframe) => invoke('remote-file-open-office-app', id, { docId, path: 'untrusted' }, subframe)
+      expect(await edit(owner)).toMatchObject({ success: false })
+      expect(await invoke('remote-file-load', owner, { docId }, true)).toMatchObject({ success: false })
+      expect(await invoke('remote-file-load', owner, { docId })).toMatchObject({ success: true, kind: 'office', local: true })
+      expect(await edit(owner + 1)).toMatchObject({ success: false })
+      expect(await edit(owner, true)).toMatchObject({ success: false })
+      expect(openOfficeFile).not.toHaveBeenCalled()
+      expect(await edit(owner)).toEqual({ success: true })
+      expect(openOfficeFile).toHaveBeenCalledExactlyOnceWith(file)
+      locked = true
+      expect(await edit(owner)).toMatchObject({ success: false })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('scopes project search and result opening to the active local document of its own frame', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'ezshell-editor-project-')))
     try {

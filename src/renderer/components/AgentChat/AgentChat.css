@@ -741,6 +741,37 @@
 .agent-chat-diff-remove { color: var(--error-text); }
 .agent-chat-diff-hunk { color: var(--text-muted); }
 
+.agent-chat-tool-call {
+  border: 0;
+  border-block-end: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.agent-chat-tool-call .agent-chat-tool-head { min-height: 32px; }
+.agent-chat-tool-call .agent-chat-tool-head:hover { background: var(--bg-hover); }
+.agent-chat-tool-call .agent-chat-tool-head:focus-visible {
+  outline: 2px solid var(--chat-focus, var(--accent));
+  outline-offset: -2px;
+}
+.agent-chat-tool-icon,
+.agent-chat-tool-label { flex: none; color: var(--text-secondary); }
+.agent-chat-tool-label { font-size: 11px; }
+.agent-chat-tool-call .agent-chat-tool-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-chat-tool-call .agent-chat-tool-name,
+.agent-chat-tool-full-name { font-family: var(--font-mono); }
+.agent-chat-tool-call .agent-chat-tool-state { margin-inline-start: auto; }
+.agent-chat-tool-full-name {
+  color: var(--text-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .agent-chat-todos {
   margin: 0;
   padding: 2px 9px 8px;

@@ -5,6 +5,7 @@ const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { connect, createChecks, openLocalAgent, sleep, unlock } = require('../support/driver')
+const { wordDocument } = require('../support/documentFixture')
 
 const { check, finish } = createChecks()
 const SET = `(el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }`
@@ -28,6 +29,7 @@ async function findPage(match, timeout) {
   const lines = Array.from({ length: 300 }, (_, index) => index === 249 ? '    String marker = "needle-in-project";' : `    // line ${index + 1}`)
   write('src/app/OrderService.java', ['public class OrderService {', ...lines.slice(1), '}'].join('\n'))
   write('README.md', '# search project\n')
+  write('docs/proposal.docx', wordDocument())
   write('node_modules/pkg/index.js', 'needle-in-project\n')
   write('.gitignore', 'ignored.log\n')
   write('ignored.log', 'needle-in-project\n')
@@ -169,6 +171,22 @@ async function findPage(match, timeout) {
       check('Escape returns keyboard focus to the editor', await editor.until(`!${dialog} && document.activeElement === ${activeEditor}`))
       await closeFile(lineFile)
     }
+
+    await js('window.focus()')
+    await focusTerminal()
+    await shiftTap()
+    await shiftTap()
+    await until(`!!${dialog} && (${selectedMode}).includes('파일')`)
+    await setQuery('proposal.docx')
+    const proposalRow = `[...document.querySelectorAll('.project-search-row.is-file')].find(row =>
+      row.querySelector('.project-search-name')?.textContent === 'proposal.docx' &&
+      row.querySelector('.project-search-folder')?.textContent === 'docs')`
+    if (!await until(`!!${proposalRow}`)) throw new Error('The DOCX was missing from project file search')
+    const proposal = await openedFile(async () => driver.click(...await driver.center(proposalRow)))
+    check('clicking a DOCX in Shift twice file search opens the document preview', !!proposal && !(await js(`!!${dialog}`)) &&
+      await proposal.page.until(`document.querySelector('.office-document .office-run-bold')?.textContent === '로컬 문서 미리보기' &&
+        document.querySelector('.office-document td')?.textContent === '검증용 표' && !document.querySelector('.cm-content')`))
+    if (proposal) await closeFile(proposal)
 
     await js('window.focus()')
     await focusTerminal()

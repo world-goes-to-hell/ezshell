@@ -4,6 +4,7 @@ import type { AgentMessageSession, RocketChatAgentDraft, RocketChatRoom, RocketC
 import { toast } from '../../stores/toastStore'
 import { CopiedTextAgentDialog } from '../Toast/CopiedTextAgentDialog'
 import { RocketChatPicker, rocketRoomName } from './RocketChatPicker'
+import { RocketChatAvatar } from './RocketChatAvatar'
 import './RocketChat.css'
 
 const EMPTY: RocketChatUnread = { enabled: false, rooms: [], unread: 0, roomsLoaded: false }
@@ -238,6 +239,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
                 const Star = favorite ? RiStarFill : RiStarLine
                 return <li key={room.id} className="rocketchat-room-row">
                   <button type="button" className="rocketchat-room" onClick={() => void openRoom(room.id, true)}>
+                    <RocketChatAvatar name={name} request={{ roomId: room.id }} />
                     <span className="rocketchat-room-name" title={name}>{name}</span>
                     <RocketChatRoomBadges {...room} />
                   </button>
@@ -258,6 +260,7 @@ function RocketChatConversations({ rooms, accountKey }: { rooms: RocketChatRoom[
       {rooms.length === 0 && <p className="workspace-note">표시할 대화가 없습니다.</p>}
     </div>
     {activeRoom && <RocketChatPicker room={activeRoom} onClose={() => setActiveId(null)} onDetach={() => void openRoom(activeRoom.id, false)}
+      onDirectRoom={roomId => setActiveId(current => current === activeRoom.id ? roomId : current)}
       onCompose={value => { setActiveId(null); setDraft(value) }} />}
     {draft && <RocketChatAgentSend key={draft.id} draft={draft} onClose={() => setDraft(null)} />}
   </>

@@ -1,0 +1,49 @@
+.office-sheet-panel[data-state="active"] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.office-sheets .csv-grid thead th:not(.csv-row-number) { min-width: 148px; }
+.office-sheets .csv-cell-value { width: 128px; }
+
+.office-sheet-tabs {
+  display: flex;
+  order: 1;
+  flex: 0 0 auto;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 4px 6px;
+  border-block-start: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.office-sheet-tab {
+  flex: 0 0 auto;
+  max-width: 16rem;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.office-sheet-tab:is(:hover, :focus-visible) {
+  background: var(--bg-modifier-hover);
+  color: var(--text-primary);
+}
+
+.office-sheet-tab[data-state="active"] {
+  border-color: var(--border);
+  border-block-end-color: var(--accent);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}

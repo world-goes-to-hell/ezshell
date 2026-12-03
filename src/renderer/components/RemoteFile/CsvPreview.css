@@ -48,6 +48,30 @@
 .csv-grid [aria-hidden="true"] td { padding: 0; border: 0; }
 .csv-column-label { margin-inline-start: 10px; color: var(--text-primary); }
 .csv-cell-value { display: block; width: 210px; max-height: 25px; line-height: 25px; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+.csv-cell-edit {
+  height: 25px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: text;
+}
+.csv-cell-edit:hover, .csv-cell-edit:focus-visible { background: var(--bg-hover); }
+.csv-edit-dialog > p { margin: 8px 0 12px; color: var(--text-secondary); }
+.csv-edit-dialog textarea {
+  width: 100%;
+  max-height: 45vh;
+  padding: 8px 10px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.5 var(--font-mono);
+}
+.csv-edit-error { color: var(--error-text, var(--error)); }
 .csv-preview-notice { margin: 8px 12px; color: var(--text-secondary); font-size: 12px; }
 .csv-preview-pages { display: flex; align-items: center; justify-content: center; gap: 12px; border-block-start: 1px solid var(--border); padding: 4px; font-size: 12px; }
 .csv-preview-pages button:disabled { opacity: 0.55; cursor: default; }
