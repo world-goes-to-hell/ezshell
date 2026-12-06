@@ -78,6 +78,8 @@ const claudeRuleLabel = row => {
 }
 const claudeScrollRule = /^\s*─{3,}\s+([↑↓])\s+[1-9]\d*\s+more\s+─{3,}\s*$/u
 const isClaudeRule = row => claudeRule.test(row) || claudeTargetRule.test(row)
+// Codex 0.174 draws its composer between two plain rules, with the status line below the lower one.
+const codexRule = /^\s*─{8,}\s*$/u
 const CLAUDE_SHELL_COUNT = /^(\d+) shells?$/i
 const CLAUDE_FOOTER_HINT = /(?:mode on|permissions on|accept edits on|\? for shortcuts|↓ to manage)/iu
 const CLAUDE_QUEUE_HINT = compact('Press up to edit queued messages')
@@ -321,6 +323,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       }
       const lines = Array.from({ length: cursor - index }, (_, offset) => line(index + offset + 1))
       if (kind === 'claude' && lines.some(isClaudeRule)) continue
+      if (kind === 'codex' && lines.some(row => codexRule.test(row))) continue
       // The empty prompt can have placeholder text to the right of the cursor.
       const atStart = index === cursor && buffer.cursorX === prefix[0].length
       const endsAtCursor = endsAtCursorColumn(cursor)
@@ -364,9 +367,11 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       const promptRow = buffer.getLine(buffer.baseY + first)
       const last = rows.findLastIndex(row => row.trim())
       const statusRow = kind === 'codex' && last > first && CODEX_STATUS_FOOTER.test(rows[last]) ? last : -1
-      const end = statusRow >= 0
+      const lowerRule = kind === 'codex' ? rows.findIndex((row, index) => index > first && codexRule.test(row)) : -1
+      const textEnd = statusRow >= 0
         ? rows.slice(0, statusRow).findLastIndex(row => row.trim()) + 1
         : rows.findIndex((row, index) => index > first && (kind === 'codex' ? !row.trim() : isClaudeRule(row)))
+      const end = lowerRule >= 0 && (textEnd < 0 || lowerRule < textEnd) ? lowerRule : textEnd
       const display = [rows[first].slice(width), ...rows.slice(first + 1, end < 0 ? undefined : end)].join('\n')
       const lastRow = end < 0 ? rows.length - 1 : end - 1
       const target = kind === 'claude' ? claudeRuleLabel(rows[first - 1]) ?? '' : undefined
@@ -376,7 +381,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       // identify the editor. The cursor only needs to point into it, wherever the text ends.
       const caretInside = buffer.cursorY >= first && buffer.cursorY <= lastRow
       const statusBelow = statusRow >= end && end >= 0 && rows.slice(end, statusRow).every(row => !row.trim())
-      const separated = first > 0 && !rows[first - 1].trim() && end >= 0 && !rows[end].trim()
+      const edge = row => !row.trim() || (kind === 'codex' && codexRule.test(row))
+      const separated = first > 0 && edge(rows[first - 1]) && end >= 0 && edge(rows[end])
       const historical = kind === 'codex' && Boolean(promptRow?.getCell(width - 2)?.isDim())
       const bounded = kind === 'codex' && end >= 0 && !historical && (separated || caretInside || statusBelow)
       return { text: compact(display), display, firstRow: first, lastRow, target, bounded, suggestion, historical }

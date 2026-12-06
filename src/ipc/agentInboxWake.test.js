@@ -445,6 +445,45 @@ describe('wake an idle agent with unread messages', () => {
       expect(write.mock.calls).toEqual([[paste], ['\r']])
     })
 
+    // Codex 0.174: rules above and below the composer, a configured status line below that (2026-12-06)
+    const ruledFrame = (text, placeholder = '') => {
+      const rule = '─'.repeat(90)
+      const status = '  GPT-6.2-Sol xhigh · ~\\work · Context\r\n  100% left · 0.174.0 · Standard\r\n' +
+        '  ← for agents · ? for shortcuts                              ⚠ 3 warnings · f2 to view'
+      const draft = text || (placeholder && `\x1b[2m${placeholder}\x1b[22m`)
+      return `\x1b[?2004h\x1b[2J\x1b[H\r\n${rule}\r\n› ${draft}\r\n${rule}\r\n${status}\x1b[3;${text.length + 3}H`
+    }
+
+    it('reads the Codex 0.174 composer between its rules, apart from the status line below', async () => {
+      const { write, state } = setup('codex')
+      state.ids = ['one']
+      await paint(ruledFrame('', 'Ask Codex to do anything'))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(write.mock.calls).toEqual([[paste]])
+      await paint(ruledFrame(PROMPT))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(write.mock.calls).toEqual([[paste], ['\r']])
+    })
+
+    it('leaves a user draft in the Codex 0.174 ruled composer alone', async () => {
+      const { write, state } = setup('codex')
+      state.ids = ['one']
+      await paint(ruledFrame('half-written request'))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(write).not.toHaveBeenCalled()
+    })
+
+    it('sends a chat line into the Codex 0.174 ruled composer', async () => {
+      const { write } = setup('codex')
+      await paint(ruledFrame('', 'Ask Codex to do anything'))
+      const sent = wake.submitText('hello there')
+      await vi.advanceTimersByTimeAsync(50)
+      await paint(ruledFrame('hello there'))
+      await vi.advanceTimersByTimeAsync(1000)
+      await expect(sent).resolves.toEqual({ ok: true })
+      expect(write.mock.calls).toEqual([['\x1b[200~hello there\x1b[201~'], ['\r']])
+    })
+
     it.each([PROMPT, BUSY_PROMPT, REMIND_PROMPT])('recovers an exact notice with unread mail after rebuilding its observer', async text => {
       const { write, state } = setup('codex', 140)
       state.ids = ['one']
