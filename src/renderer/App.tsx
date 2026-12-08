@@ -452,15 +452,15 @@ function App() {
   const { connect, disconnect } = useSSH()
   const { zenMode, toggleZenMode, browserTabMaxWidth } = useUIStore()
   const sidebarMode = useUIStore(state => state.sidebarMode)
+  const sidebarSection = useUIStore(state => state.sidebarSection)
   const workspaceOpen = useWorkspacePanelStore(state => state.isOpen)
-  const closeWorkspace = useWorkspacePanelStore(state => state.close)
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
   useEffect(() => {
     const resize = () => setWindowWidth(window.innerWidth)
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
-  const foldSidebarForWorkspace = workspaceOpen && !zenMode && sidebarMode === 'expanded' && workspaceNeedsSidebarRail(windowWidth)
+  const foldSidebarForWorkspace = workspaceOpen && !zenMode && sidebarMode === 'expanded' && !sidebarSection && workspaceNeedsSidebarRail(windowWidth)
   const sidebarWidth = sidebarMode === 'compact' || foldSidebarForWorkspace ? SIDEBAR_RAIL_WIDTH : SIDEBAR_WIDTH
 
   // SFTP state for active terminal
@@ -1793,7 +1793,7 @@ function App() {
         <Sidebar
           tabGroupView={groupView}
           localTabLabels={localTabLabels}
-          expandAlongsideTerminal={foldSidebarForWorkspace ? closeWorkspace : undefined}
+          autoFolded={foldSidebarForWorkspace}
           onNewConnection={handleNewConnection}
           onQuickConnect={handleQuickConnect}
           onConnectProjectSession={(session, workGroup) => void handleQuickConnect(session, undefined, { workGroup })}

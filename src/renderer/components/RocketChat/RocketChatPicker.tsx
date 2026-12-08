@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { RiArrowDownSLine, RiArrowGoBackLine, RiChat3Line, RiCloseLine,
   RiAttachment2, RiExternalLinkLine, RiFileLine, RiPaletteLine, RiSearchLine, RiSendPlaneLine } from 'react-icons/ri'
@@ -7,6 +7,8 @@ import { useThemeStore } from '../../stores/themeStore'
 import { CHAT_PRESETS, chatAppearance, chatPickerAppThemes, chatThemeChoice, FOLLOW_APP_CHAT_THEME } from '../../themes/chatThemes'
 import type { RocketChatAgentDraft, RocketChatMessage, RocketChatRoom, RocketChatRoomSync, RocketChatThreadRequest } from '../../types'
 import { SelectMenu, type SelectMenuOption } from '../ui/SelectMenu'
+import { TerminalContextMenu } from '../Terminal/TerminalContextMenu'
+import { openBrowserLink, webLinkItems } from '../Terminal/TerminalWebLinkMenu'
 import { RocketChatMessageMenu } from './RocketChatMessageMenu'
 import { MessageTranscript, author, type MessageMenu } from './RocketChatTranscript'
 import { RocketChatThread } from './RocketChatThread'
@@ -36,6 +38,7 @@ function themeOption(value: string, label: string, backgroundColor: string, colo
 }
 
 type ScrollAnchor = { id: string; offset: number }
+type LinkMenu = { x: number; y: number; href: string; trigger: HTMLButtonElement }
 type RoomScroll = { list: HTMLUListElement; anchor: ScrollAnchor | null; top: number; bottom: boolean }
 export const rocketRoomName = (room: RocketChatRoom) => room.displayName || room.name || '이름 없는 대화'
 const nearBottom = (list: HTMLUListElement | null) => !list || list.scrollHeight - list.clientHeight - list.scrollTop <= 24
@@ -76,7 +79,7 @@ function DraftFile({ file, disabled, onRemove }: { file: File; disabled: boolean
   </li>
 }
 
-export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptions, onTheme, detached = false, active = true, onDetach, onDirectRoom }: {
+export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptions, onTheme, detached = false, active = true, onDetach, onDirectRoom, onOpenBrowser }: {
   room: RocketChatRoom
   onCompose: (draft: RocketChatAgentDraft) => void
   menuContainer: HTMLElement | null
@@ -87,6 +90,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
   active?: boolean
   onDetach?: () => void
   onDirectRoom?: (roomId: string) => void
+  onOpenBrowser?: () => void
 }) {
   const Heading = detached ? 'h2' : Dialog.Title
   const [messages, setMessages] = useState<RocketChatMessage[]>([])
@@ -128,6 +132,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
   const searchReturnTop = useRef<number | null>(null)
   const jumpTo = useRef<string | null>(null)
   const [menu, setMenu] = useState<MessageMenu | null>(null)
+  const [linkMenu, setLinkMenu] = useState<LinkMenu | null>(null)
   const [messageChange, setMessageChange] = useState<{ kind: 'edit' | 'delete'; message: RocketChatMessage; row: HTMLElement } | null>(null)
   const [reactionUsage, setReactionUsage] = useState(readReactionUsage)
   const [reacting, setReacting] = useState(false)
@@ -254,6 +259,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
     if (active) return
     stopTyping()
     setMenu(null)
+    setLinkMenu(null)
     setMessageChange(null)
     setAttachmentPreview(null)
   }, [active])
@@ -802,6 +808,15 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
     })
   }
 
+  function showLinkMenu(event: MouseEvent<HTMLDivElement>) {
+    if (selecting || !(event.target instanceof Element)) return
+    const trigger = event.target.closest<HTMLButtonElement>('.rocketchat-markdown-link')
+    const href = trigger?.dataset.href
+    if (!href || !trigger || !event.currentTarget.contains(trigger)) return
+    const bounds = trigger.getBoundingClientRect()
+    setLinkMenu({ href, trigger, x: event.detail ? event.clientX : bounds.left, y: event.detail ? event.clientY : bounds.bottom })
+  }
+
   return <>
     <header className="rocketchat-picker-header">
       <Heading className="modal-title">
@@ -820,8 +835,23 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
       </button>}
       {!detached && <Dialog.Close className="modal-close-btn" aria-label="대화 닫기" title="닫기"><RiCloseLine size={18} aria-hidden="true" /></Dialog.Close>}
     </header>
-    <div className="rocketchat-conversation" ref={conversation} data-thread-open={Boolean(thread) || undefined}
+    <div className="rocketchat-conversation" ref={conversation} onClick={showLinkMenu} data-thread-open={Boolean(thread) || undefined}
       data-split={Boolean(thread && canSplit) || undefined}>
+      {active && !selecting && linkMenu && <TerminalContextMenu
+        key={`${linkMenu.href}:${linkMenu.x}:${linkMenu.y}`} className="rocketchat-link-menu"
+        position={linkMenu} portalContainer={menuContainer} top={[]}
+        target={{ name: linkMenu.href, hint: '웹 주소', items: webLinkItems(linkMenu.href, async destination => {
+          if (await openBrowserLink(linkMenu.href, destination) && destination === 'internal') onOpenBrowser?.()
+        }, {
+          labels: { internal: 'ezShell 브라우저로 이동', external: '기본 브라우저로 이동', copy: '복사' },
+          copyOnly: !/^https?:\/\//i.test(linkMenu.href) || linkMenu.href.length > 4096
+        }) }}
+        onClose={() => {
+          setLinkMenu(null)
+          if (linkMenu.trigger.isConnected && !linkMenu.trigger.closest('[inert], [hidden]')) {
+            linkMenu.trigger.focus({ preventScroll: true })
+          }
+        }} />}
       <div className="rocketchat-room-content" hidden={roomHidden}>
         {searchOpen && <RocketChatSearch roomId={room.id} viewId={ready ? view.current?.id : undefined} encrypted={room.encrypted}
           messages={messages} removed={removedSearchIds} input={searchInput} onClose={closeSearch} onSelect={message => void openMatch(message)} />}
@@ -1065,7 +1095,7 @@ export function RocketChatPicker({ room, onClose, onCompose, onDetach, onDirectR
             if (close && !event.defaultPrevented) { event.preventDefault(); close.click() }
           }}
           data-chat-theme={theme} style={appearance?.style}>
-          <RoomMessages key={room.id} room={room} onCompose={onCompose} menuContainer={menuContainer} onDetach={onDetach} onDirectRoom={onDirectRoom}
+          <RoomMessages key={room.id} room={room} onCompose={onCompose} menuContainer={menuContainer} onDetach={onDetach} onDirectRoom={onDirectRoom} onOpenBrowser={onClose}
             theme={theme} themeOptions={themeOptions} onTheme={selectTheme} />
         </Dialog.Content>
       </Dialog.Portal>

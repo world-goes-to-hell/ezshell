@@ -709,10 +709,20 @@ const dbIpc = registerDbIpc({
 const fromMainWindow = (event) => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
 const desktopCapturer = hiddenTestWindows ? { getSources: async () => [] } : electron.desktopCapturer;
 const workOverview = require('./src/ipc/workOverview.js').registerWorkOverviewIpc({
-  ipcMain,
-  getDisplay: bounds => require('electron').screen.getDisplayMatching(bounds),
+  ipcMain, BrowserWindow,
   getWindow: () => mainWindow,
-  isLocked: () => isAppLocked
+  getDisplay: (point, owner) => point
+    ? electron.screen.getDisplayNearestPoint(electron.screen.screenToDipPoint(point))
+    : electron.screen.getDisplayMatching(owner.getBounds()),
+  isLocked: () => isAppLocked,
+  focusWindow: win => globalDoubleTab.focusOverview(win.getNativeWindowHandle()),
+  preload: path.join(__dirname, '../preload/work-overview.js'),
+  loadPage: win => {
+    const url = process.env.ELECTRON_RENDERER_URL ||
+      ((process.env.NODE_ENV === 'development' || process.argv.includes('--dev')) ? DEV_RENDERER_URL : null);
+    return url ? win.loadURL(new URL('work-overview.html', url).href)
+      : win.loadFile(path.join(__dirname, '../renderer/work-overview.html'));
+  }
 });
 let shortcutRecorder = null;
 ipcMain.on('shortcut-recording', (event, recording) => {
@@ -813,25 +823,13 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
     if (!hiddenTestWindows && Notification.isSupported()) new Notification({ title: 'ezShell 영역 캡처', body: '화면을 캡처하지 못했습니다.' }).show();
   }
 });
-// The work overview shortcut from any program (default Ctrl+Alt+Space, the window sends its setting): the
-// helper brought ezShell forward, the window opens its work overview.
-// Off while locked (every key goes through untouched); looked at each second instead of at each lock site.
-// The overview opens on the monitor of the program that was in front (the helper gives the middle of
-// its window in screen pixels), not on ezShell's.
+// The external shortcut reports the foreground program's position to the overview overlay.
 const globalDoubleTab = require('./src/globalDoubleTab.js').createGlobalDoubleTab({
   allowNativeHook: !hiddenTestWindows,
   onCapture: released => { void quickCapture.start({ released }).finally(() => globalDoubleTab.endCapture()); },
   // Esc right after the hotkey drops only this capture: earlier ones of the run stay with their strip
   onCaptureCancel: () => quickCapture.cancelCapture(),
-  onOverview: point => {
-    if (!mainWindow || mainWindow.isDestroyed() || isAppLocked) return;
-    const { screen } = require('electron');
-    const requestId = workOverview.aimAt(point ? screen.getDisplayNearestPoint(screen.screenToDipPoint ? screen.screenToDipPoint(point) : point) : null);
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.show();
-    mainWindow.focus();
-    if (requestId !== null) mainWindow.webContents.send('work-overview-request', requestId);
-  }
+  onOverview: point => workOverview.open(point)
 });
 setInterval(() => globalDoubleTab.setEnabled(!isAppLocked && Boolean(mainWindow) && !mainWindow.isDestroyed()
   && shortcutRecorder !== mainWindow.webContents), 1000).unref();
@@ -1063,7 +1061,8 @@ const browserReview = require('./src/ipc/browserReview.js').registerBrowserRevie
   fromMainWindow: event => !isAppLocked && fromMainWindow(event),
   resolveWorkspaceRoot: root => localRoots.resolveRoot(root),
   fromTerminalWindow: event => !isAppLocked && Array.from(terminalWindows.values()).some(win => !win.isDestroyed() && win.webContents === event.sender),
-  fromDocumentPreviewWindow: event => remoteFileIpc.owns(event) || rocketChatWindow.owns(event),
+  fromDocumentPreviewWindow: event => remoteFileIpc.owns(event),
+  fromRocketChatWindow: event => rocketChatWindow.owns(event),
   getWindow: () => mainWindow,
   userDataPath,
   getMasterPassword: () => isAppLocked ? null : currentMasterPassword,
@@ -2026,6 +2025,7 @@ ipcMain.handle('setup-master-password', async (event, { password }) => {
   savedSessionRecords = null;
   currentMasterPassword = password;
   isAppLocked = false;
+  if (process.platform === 'win32' && !hiddenTestWindows) workOverview.prepare();
   rocketChat.resume();
   restoreAgentHandoff();
   openAgentMessageStore();
@@ -2052,6 +2052,7 @@ ipcMain.handle('unlock-app', async (event, { password }) => {
     savedSessionRecords = null;
     currentMasterPassword = password;
     isAppLocked = false;
+    if (process.platform === 'win32' && !hiddenTestWindows) workOverview.prepare();
     rocketChat.resume();
     restoreAgentHandoff();
     openAgentMessageStore();

@@ -197,6 +197,9 @@
 }
 .modal-content.rocketchat-picker:has(> .rocketchat-conversation[data-thread-open]) { width: min(1280px, calc(100vw - 32px)); }
 
+/* A previous copy toast can still be visible when the user opens another link menu. */
+.rocketchat-picker:has(.rocketchat-link-menu) { z-index: 10000; }
+
 /* Resolve inherited aliases against the detached window's colors, including in body-level portals. */
 body[data-rocketchat-palette] {
   --accent-alpha: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -957,7 +960,18 @@ button.rocketchat-reaction:enabled:hover { background: var(--bg-hover); }
 .rocketchat-mention-popup li > :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rocketchat-mention-popup li > span, .rocketchat-mention-popup p { color: var(--text-secondary); font-size: 12px; }
 .rocketchat-mention-popup p { margin: 4px 8px; }
-.rocketchat-message-mention { color: var(--accent); font-weight: 600; }
+.rocketchat-message-mention {
+  display: inline-block;
+  max-inline-size: calc(100% - 0.15em);
+  margin-block: 1px;
+  margin-inline-end: 0.15em;
+  padding-inline: 0.35em;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-primary));
+  color: var(--text-link, var(--accent));
+  font-weight: 600;
+}
 
 .rocketchat-compose-box {
   border: 1px solid var(--border-strong);

@@ -7,22 +7,27 @@ import { TERMINAL_WEB_LINK_EVENT, type TerminalWebLink } from './terminalWebLink
 
 type Destination = 'internal' | 'external'
 
-export function webLinkItems(href: string, open: (destination: Destination) => void): TerminalMenuAction[] {
+export function webLinkItems(href: string, open: (destination: Destination) => void, options?: {
+  labels: { internal: string; external: string; copy: string }
+  copyOnly?: boolean
+}): TerminalMenuAction[] {
   return [
-    { label: 'ezShell 브라우저에서 열기', icon: RiGlobalLine, onSelect: () => open('internal') },
-    { label: '브라우저에서 열기', icon: RiExternalLinkLine, onSelect: () => open('external') },
+    { label: options?.labels.internal ?? 'ezShell 브라우저에서 열기', icon: RiGlobalLine, disabled: options?.copyOnly, onSelect: () => open('internal') },
+    { label: options?.labels.external ?? '브라우저에서 열기', icon: RiExternalLinkLine, disabled: options?.copyOnly, onSelect: () => open('external') },
     MENU_SEPARATOR,
-    { label: '주소 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(href) }
+    { label: options?.labels.copy ?? '주소 복사', icon: RiFileCopyLine, onSelect: () => void copyToClipboard(href) }
   ]
 }
 
-async function openLink(href: string, destination: Destination) {
+export async function openBrowserLink(href: string, destination: Destination): Promise<boolean> {
   try {
     const result = await window.electronAPI.browserReviewOpenLink(href, destination)
-    if (!result.success) toast.error('열지 못했습니다', result.error)
+    if (result.success) return true
+    toast.error('열지 못했습니다', result.error)
   } catch {
     toast.error('열지 못했습니다', '브라우저에서 링크를 열 수 없습니다.')
   }
+  return false
 }
 
 /** Shared by the main window's terminals and the detached SSH window. */
@@ -41,7 +46,7 @@ export function TerminalWebLinkMenu() {
       target={{
         name: link.href,
         hint: '웹 주소',
-        items: webLinkItems(link.href, destination => void openLink(link.href, destination))
+        items: webLinkItems(link.href, destination => void openBrowserLink(link.href, destination))
       }}
       top={[]}
       groups={[]}

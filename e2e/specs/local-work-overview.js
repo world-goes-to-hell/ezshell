@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { connect, createChecks, openLocalAgent, sleep, unlock } = require('../support/driver')
+const { connect, createChecks, openLocalAgent, pageProblems, sleep, unlock } = require('../support/driver')
 const { check, finish } = createChecks()
 
 ;(async () => {
@@ -270,5 +270,30 @@ const { check, finish } = createChecks()
   check('the new shortcut opens it from the terminal', await until(`!!${row('codex-1')}`))
   await esc()
   await until(`!${dialog}`)
+
+  const external = () => fs.writeFileSync(path.join(profile, 'test-external-work-overview'), '')
+  external()
+  const overlay = await connect(target => target.url.endsWith('/work-overview.html'))
+  try {
+    check('the external shortcut opens a separate overview without resizing the main window', await overlay.until(`
+      ${row('codex-1')}?.dataset.status === 'blocked' && !!${row('claude-2')}
+    `) && await js(`!${dialog} && ${originalBounds} && window.overviewResizeCount === 0`))
+    await overlay.shot('local-work-overview-external')
+    await overlay.js(`${row('codex-1')}.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`)
+    check('the separate overview shows the selected terminal output', await overlay.until(`
+      ${q('.work-overview-preview .work-overview-output')}?.textContent.trim() &&
+      !['불러오는 중…', '표시할 터미널 출력이 없습니다.'].includes(${q('.work-overview-preview .work-overview-output')}.textContent)
+    `))
+    await overlay.js(`${q('[aria-label="로컬 작업 현황 닫기"]')}.click()`)
+    await overlay.until(`!${dialog}`)
+    external()
+    await overlay.until(`!!${row('claude-2')}`)
+    await overlay.js(`${row('claude-2')}.click()`)
+    check('selecting an agent closes the overlay and focuses its terminal in place', await overlay.until(`!${dialog}`) && await until(`
+      ${activeTab} === ${JSON.stringify(claudeTab)} && ${pane('claude-2')}?.contains(document.activeElement) && ${originalBounds}
+    `))
+    const problems = await pageProblems(overlay)
+    check('the separate overview has no renderer or CSP errors', problems.length === 0, problems)
+  } finally { overlay.close() }
   finish()
 })().catch(error => { console.error(error); process.exit(1) })

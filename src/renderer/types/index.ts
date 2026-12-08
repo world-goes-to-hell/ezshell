@@ -1621,8 +1621,8 @@ declare global {
       maximizeWindow: () => void
       closeWindow: () => void
       toggleFullscreen: () => Promise<void>
-      showWorkOverview: (requestId: number) => Promise<boolean>
-      hideWorkOverview: () => void
+      publishWorkOverview: (requestId: number, state: import('./workOverview').WorkOverviewState) => void
+      publishWorkOverviewPreview: (requestId: number, agentId: string, text: string) => void
       projectHudIsOpen: () => Promise<boolean>
       projectHudToggle: () => Promise<boolean>
       publishProjectHud: (state: import('./projectHud').ProjectHudPublication) => void
@@ -1635,7 +1635,10 @@ declare global {
       pointerSystemApply?: (request: { size: number; cursors: { state: string; png: string; hotspot: [number, number] }[] }) => Promise<boolean>
       pointerSystemRestore?: () => Promise<void>
       pointerEffectsConfigure?: (request: DesktopPointerConfig) => Promise<boolean>
-      onWorkOverviewRequest?: (callback: (requestId: number) => void) => () => void
+      onWorkOverviewRequest: (callback: (requestId: number) => void) => () => void
+      onWorkOverviewClosed: (callback: (requestId: number) => void) => () => void
+      onWorkOverviewJump: (callback: (agentId: string) => void) => () => void
+      onWorkOverviewPreview: (callback: (requestId: number, agentId: string) => void) => () => void
       setShortcutRecording?: (recording: boolean) => void
 
       // SSH

@@ -27,8 +27,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   closeWindow: () => ipcRenderer.send('window-close'),
   toggleFullscreen: () => ipcRenderer.invoke('window-toggle-fullscreen'),
   setShortcutRecording: (recording) => ipcRenderer.send('shortcut-recording', recording),
-  showWorkOverview: (requestId) => ipcRenderer.invoke('work-overview-show', requestId),
-  hideWorkOverview: () => ipcRenderer.send('work-overview-hide'),
+  publishWorkOverview: (id, state) => ipcRenderer.send('work-overview-publish', id, state),
+  publishWorkOverviewPreview: (id, agentId, text) => ipcRenderer.send('work-overview-preview-publish', id, agentId, text),
   projectHudIsOpen: () => ipcRenderer.invoke('project-hud-is-open'),
   projectHudToggle: () => ipcRenderer.invoke('project-hud-toggle'),
   publishProjectHud: (state) => ipcRenderer.send('project-hud-publish', state),
@@ -50,11 +50,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pointerSystemApply: (request) => ipcRenderer.invoke('pointer-system-apply', request),
   pointerSystemRestore: () => ipcRenderer.invoke('pointer-system-restore'),
   pointerEffectsConfigure: (request) => ipcRenderer.invoke('pointer-effects-configure', request),
-  // The overview shortcut while another program was in front (src/globalDoubleTab.js): ezShell came forward, open the overview
+  // The overview window requests its state from the renderer that owns the terminals.
   onWorkOverviewRequest: (callback) => {
     const listener = (_event, requestId) => callback(requestId);
     ipcRenderer.on('work-overview-request', listener);
     return () => ipcRenderer.removeListener('work-overview-request', listener);
+  },
+  onWorkOverviewClosed: callback => {
+    const listener = (_event, id) => callback(id);
+    ipcRenderer.on('work-overview-closed', listener);
+    return () => ipcRenderer.removeListener('work-overview-closed', listener);
+  },
+  onWorkOverviewJump: callback => {
+    const listener = (_event, agentId) => callback(agentId);
+    ipcRenderer.on('work-overview-jump', listener);
+    return () => ipcRenderer.removeListener('work-overview-jump', listener);
+  },
+  onWorkOverviewPreview: callback => {
+    const listener = (_event, id, agentId) => callback(id, agentId);
+    ipcRenderer.on('work-overview-preview', listener);
+    return () => ipcRenderer.removeListener('work-overview-preview', listener);
   },
 
   // 앱 줌 (Ctrl+마우스 휠)

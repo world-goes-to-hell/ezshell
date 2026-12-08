@@ -1,7 +1,7 @@
 /* Sidebar session tree.
    Open: colour is one thin line (a folder's down its left side, a session's own next to its row),
    folders and sessions differ by type, and a state dot stands where every row had the same icon.
-   Folded (.rail): each half of the strip opens its own list over the terminal (useSidebarPeek). */
+   Folded (.rail): each shortcut previews its own list beside the strip (useSidebarPeek). */
 
 .sidebar-panel {
   position: absolute;
@@ -28,9 +28,9 @@
   opacity: 0;
 }
 
-.sidebar[data-peek-section="sessions"] .sidebar-lists > .local-terms,
-.sidebar[data-peek-section="local"] .sidebar-lists > :is(.session-list, .session-list-empty),
-.sidebar[data-peek-section="local"] .sidebar-content > :is(.sidebar-actions, .sidebar-search, .folder-input-wrapper) {
+.sidebar[data-sidebar-section="sessions"] .sidebar-lists > .local-terms,
+.sidebar[data-sidebar-section="local"] .sidebar-lists > :is(.session-list, .session-list-empty),
+.sidebar[data-sidebar-section="local"] .sidebar-content > :is(.sidebar-actions, .sidebar-search, .folder-input-wrapper) {
   display: none;
 }
 
@@ -296,6 +296,7 @@
 }
 
 .sidebar.rail.peek-open .sidebar-panel {
+  inset-inline-start: var(--rail-width);
   box-shadow: 8px 0 24px rgba(0, 0, 0, 0.28);
 }
 
@@ -307,14 +308,17 @@
   transform: translateX(-10px);
 }
 
-/* Two equally sized targets keep both lists reachable when one of them is empty. */
 .rail-summary {
   position: absolute;
   inset: 0 auto 0 0;
-  width: calc(var(--rail-width) - 1px);
+  width: var(--rail-width);
   display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  align-content: safe center;
+  gap: 8px;
   min-height: 0;
+  padding-inline: 2px;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--border);
   color: var(--text-secondary);
   pointer-events: none;
   visibility: hidden;
@@ -322,31 +326,29 @@
   transition: opacity var(--sidebar-motion-duration) var(--sidebar-motion-ease);
 }
 
-.sidebar.rail:not(.peek-open) .rail-summary {
+.sidebar.rail .rail-summary {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
 }
 
 .rail-group {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  min-height: 0;
-  padding: 4px 0;
+  gap: 3px;
+  min-height: 50px;
+  padding: 3px 0;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: inherit;
   cursor: pointer;
 }
 
-.rail-group + .rail-group {
-  border-block-start: 1px solid var(--border);
-}
-
-.rail-group:is(:hover, :focus-visible) {
+.rail-group:is(:hover, :focus-visible, [aria-expanded="true"]) {
   background: var(--bg-modifier-hover);
   color: var(--accent);
 }

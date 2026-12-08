@@ -7,13 +7,12 @@
 //   with exactly those modifiers (not a held key, not an injected one);
 // - while ezShell's own window is in front it lets every key through: the window's handler does the rest
 //   (Sidebar/WorkOverview.tsx);
-// - otherwise the key (down, repeats, up) is kept from the program in front, and once every modifier is
-//   released ezShell's window is brought forward (restored if minimized). Windows lets a process take the
-//   foreground only right after input of its own, hence the Alt tap before SetForegroundWindow. With Alt in
+// - otherwise the key (down, repeats, up) is kept from the program in front and the overview is requested
+//   once every modifier is released. The helper can focus the overlay when it is ready. With Alt in
 //   the binding, a do-nothing key (vkE8, as AutoHotkey's menu mask) is sent at once, so releasing Alt does
 //   not open the menu bar of the program in front.
 // It also tells where the program in front was: "overview <x> <y>", the middle of that window in screen pixels
-// (read before ezShell comes forward), so the overview opens on the monitor the user is working on
+// (read before the overview opens), so the overview opens on the monitor the user is working on
 // (2026-11-22 user report: it opened on ezShell's monitor). Nothing else about that window.
 // The same hook recognizes two configurable capture bindings and reports only "capture".
 // An unmodified Escape cancels an active capture whose overlay is outside the foreground.
@@ -90,8 +89,6 @@ public static class EzShellDoubleTab {
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hwnd);
-  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
-  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int command);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
   [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -100,7 +97,6 @@ public static class EzShellDoubleTab {
   static HookProc keep;
   static IntPtr hook;
   static uint appPid;
-  static IntPtr appWindow;
   static volatile bool enabled = false;
   // The overview binding: modifier bits (Ctrl 1, Alt 4, Shift 8) and a virtual key; 0 is off
   static volatile int overviewBinding = 0;
@@ -122,9 +118,8 @@ public static class EzShellDoubleTab {
   static bool dryRun = false;
   static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
-  public static void Run(uint pid, long window) {
+  public static void Run(uint pid) {
     appPid = pid;
-    appWindow = new IntPtr(window);
     keep = (code, wParam, lParam) => OnKey(code, wParam, lParam);
     hook = SetWindowsHookEx(13, keep, GetModuleHandle(null), 0);
     if (hook == IntPtr.Zero) { Console.Out.WriteLine("error"); Console.Out.Flush(); return; }
@@ -139,6 +134,10 @@ public static class EzShellDoubleTab {
         else if (line.StartsWith("capture-focus ", StringComparison.Ordinal)) {
           long handle;
           if (long.TryParse(line.Substring(14), out handle) && handle > 0) FocusCapture(new IntPtr(handle));
+        }
+        else if (line.StartsWith("overview-focus ", StringComparison.Ordinal)) {
+          long handle;
+          if (long.TryParse(line.Substring(15), out handle) && handle > 0) FocusWindow(new IntPtr(handle));
         }
       }
       Environment.Exit(0);
@@ -278,7 +277,9 @@ public static class EzShellDoubleTab {
         long front = Interlocked.Exchange(ref overviewFront, 0);
         if (front != 0 && FrontStillWaiting(clock.ElapsedMilliseconds)) {
           if (front == -1) captureMessages.Add("capture-release");
-          else ThreadPool.QueueUserWorkItem(_ => BringForward(new IntPtr(front)));
+          else ThreadPool.QueueUserWorkItem(_ => {
+            if (enabled) captureMessages.Add("overview" + Where(new IntPtr(front)));
+          });
         }
       }
     }
@@ -315,10 +316,18 @@ public static class EzShellDoubleTab {
     GetWindowThreadProcessId(window, out pid);
     if (pid != appPid) return;
     Interlocked.Exchange(ref captureWindow, window.ToInt64());
+    FocusWindow(window, true);
+  }
+
+  static void FocusWindow(IntPtr window, bool capture = false) {
+    if (!enabled || dryRun) return;
+    uint pid;
+    GetWindowThreadProcessId(window, out pid);
+    if (pid != appPid) return;
     if (GetForegroundWindow() == window || !IsWindowVisible(window) || SetForegroundWindow(window)) return;
     if (!Pressed(0x10) && !Pressed(0x11) && !Pressed(0x12) && !Pressed(0x5B) && !Pressed(0x5C)) {
       TapAlt();
-      if (Volatile.Read(ref captureState) == 1) SetForegroundWindow(window);
+      if (enabled && (!capture || Volatile.Read(ref captureState) == 1)) SetForegroundWindow(window);
     }
   }
 
@@ -335,27 +344,17 @@ public static class EzShellDoubleTab {
     return " " + ((rect.left + rect.right) / 2) + " " + ((rect.top + rect.bottom) / 2);
   }
 
-  static void BringForward(IntPtr front) {
-    if (!enabled) return;
-    string where = Where(front);
-    if (!dryRun) {
-      if (IsIconic(appWindow)) ShowWindow(appWindow, 9);
-      TapAlt();
-      SetForegroundWindow(appWindow);
-    }
-    captureMessages.Add("overview" + where);
-  }
 }
 `
 
-/** The helper's PowerShell script: the hook's source and the window to bring forward (numbers only) */
+/** The helper's PowerShell script and the process that owns the windows it can focus. */
 function helperScript(pid, windowHandle) {
   if (![pid, windowHandle].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('bad helper arguments')
   // The script goes on PowerShell's command line (-EncodedCommand, UTF-16 in base64), which Windows cuts at
   // 32767 characters. Strip comments, indentation and spaces around punctuation, leaving string literals intact.
   const source = HOOK_SOURCE.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('//')).join('\n')
     .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'| *([(),{};]) */g, (match, punctuation) => punctuation ?? match)
-  return `$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\n${source}\n'@\n[EzShellDoubleTab]::Run(${pid}, ${windowHandle})\n`
+  return `$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\n${source}\n'@\n[EzShellDoubleTab]::Run(${pid})\n`
 }
 
 /** The native window handle Electron gives (a pointer-sized buffer) as a number */
@@ -371,7 +370,7 @@ function handleNumber(buffer) {
 /**
  * @param {object} deps
  * @param {(point: { x: number, y: number } | null) => void} deps.onOverview the overview shortcut while another
- *   program was in front (ezShell is in front now), with the middle of that program's window in screen pixels
+ *   program was in front, with the middle of that program's window in screen pixels
  */
 function createGlobalDoubleTab({ onOverview, onCapture = () => {}, onCaptureCancel = () => {}, platform = process.platform, allowNativeHook = true, spawn = spawnProcess, env = process.env }) {
   let child = null
@@ -504,6 +503,10 @@ function createGlobalDoubleTab({ onOverview, onCapture = () => {}, onCaptureCanc
     focusCapture(windowHandleBuffer) {
       const windowHandle = handleNumber(windowHandleBuffer)
       if (enabled && windowHandle) send(`capture-focus ${windowHandle}`)
+    },
+    focusOverview(windowHandleBuffer) {
+      const windowHandle = handleNumber(windowHandleBuffer)
+      if (enabled && windowHandle) send(`overview-focus ${windowHandle}`)
     },
     endCapture() {
       finishCaptureRelease(false)

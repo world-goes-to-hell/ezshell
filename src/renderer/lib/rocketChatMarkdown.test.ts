@@ -20,12 +20,13 @@ describe('Rocket.Chat Markdown', () => {
     expect(html).toContain('<pre><code class="language-txt">&lt;raw&gt;')
   })
 
-  it('keeps raw tags and images inert and uses only safe copyable link destinations', () => {
+  it('keeps raw tags and images inert and renders a menu trigger for safe link destinations', () => {
     const text = '<b>원문</b> ![대체 문구](https://example.com/private.png) [정상 링크](https://example.com/?a=1&b=2) [파일](file:///C:/test.txt)'
     const html = renderRocketChatMarkdown(text, true)
     expect(html).toContain('&lt;b&gt;원문&lt;/b&gt;')
     expect(html).toContain('[대체 문구]')
     expect(html).toContain('data-href="https://example.com/?a=1&amp;b=2"')
+    expect(html).toContain('aria-haspopup="menu"')
     expect(html?.match(/data-href=/g)).toHaveLength(1)
     expect(html).not.toContain('<img')
     expect(html).not.toContain('<a ')

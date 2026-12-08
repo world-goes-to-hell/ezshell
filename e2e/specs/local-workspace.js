@@ -31,6 +31,20 @@ const { check, finish } = createChecks()
   git(repo, 'update-ref', 'refs/remotes/origin/dev', 'HEAD')
 
   await unlock(driver)
+  const rightRail = q('.workspace-rail')
+  const workspaceClose = q('.workspace-header .workspace-close')
+  for (const section of ['history', 'files', 'changes', 'git', 'run']) {
+    const shortcut = q(`#workspace-rail-${section}`)
+    const tab = q(`#workspace-tab-${section}`)
+    await driver.click(...await driver.center(shortcut))
+    check(`the ${section} shortcut replaces the right rail with its own docked tab`, await until(`
+      !${rightRail} && ${tab}?.getAttribute('aria-selected') === 'true' && !!${q('#workspace-content')}
+    `))
+    await driver.click(...await driver.center(workspaceClose))
+    check(`closing ${section} restores its shortcut and focus`, await until(`
+      ${rightRail}?.getBoundingClientRect().width === 46 && document.activeElement === ${shortcut}
+    `))
+  }
   await js(`${q('.workspace-indicator')}.click()`)
   const filesTab = q('#workspace-tab-files')
   const changesTab = q('#workspace-tab-changes')
@@ -54,6 +68,18 @@ const { check, finish } = createChecks()
   check('the sidebar folds into a rail at 800px and leaves the terminal usable', await until(`
     innerWidth === 800 && ${terminalWidth} >= 419 && !!${q('.sidebar.rail')}
   `))
+  await driver.click(...await driver.center(q('[data-peek-target="sessions"]')))
+  check('a user can still dock the left list without closing the workspace at 800px', await until(`
+    ${q('.sidebar:not(.rail)[data-sidebar-section="sessions"]')} && ${changesTab}?.getAttribute('aria-selected') === 'true'
+  `))
+  // Return to the default sidebar mode before checking its automatic expansion.
+  await js(`${q('.sidebar-toggle')}.click()`)
+  await js(`${workspaceClose}.click()`)
+  await js(`${q('[data-peek-target="sessions"]')}.focus()`)
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'B', code: 'KeyB', modifiers: 10, windowsVirtualKeyCode: 66 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'B', code: 'KeyB', modifiers: 10, windowsVirtualKeyCode: 66 })
+  await until(`!${q('.sidebar.rail')}`)
+  await js(`${q('.workspace-indicator')}.click()`)
   await setViewport(1120)
   check('the sidebar expands again when there is room for both panels', await until(`
     innerWidth === 1120 && ${terminalWidth} >= 419 && !${q('.sidebar.rail')} && !!${q('.workspace-panel')}
@@ -204,15 +230,18 @@ const { check, finish } = createChecks()
   await js(`${q('.local-terms-toggle')}.click()`)
   const storedPane = await js(`localStorage.getItem('sidebarLocalPane')`)
   await toggleSidebar()
-  check('the folded rail gives sessions and local work equal halves', await until(`(() => {
+  check('the folded rail groups sessions and local work around its center', await until(`(() => {
+    const rail = ${foldedSidebar}?.getBoundingClientRect()
     const sessions = ${sessionTarget}.getBoundingClientRect()
     const local = ${localTarget}.getBoundingClientRect()
-    return Boolean(${foldedSidebar}) && sessions.top < local.top &&
-      Math.abs(sessions.height - local.height) < 1 && Math.abs(sessions.bottom - local.top) < 1
+    return Boolean(rail) && sessions.bottom < local.top &&
+      Math.abs((sessions.top + local.bottom) / 2 - (rail.top + rail.bottom) / 2) < 1
   })()`))
+  await until(`${q('.sidebar-panel')}.offsetWidth === ${foldedSidebar}.offsetWidth && !${q('.sidebar-content')}.getAnimations().some(a => a.playState === 'running')`)
+  await shot('sidebars-folded')
   const foldedLeft = await js(mainLeft)
   await driver.move(...await driver.center(localTarget))
-  check('the lower half previews the full local tree even if the docked tree was collapsed', await until(`
+  check('the local shortcut previews the full local tree even if the docked tree was collapsed', await until(`
     ${q('.sidebar.peek-open[data-peek-section="local"]')} && ${q('.local-terms.is-full .local-worktree')} &&
     ${q('.local-terms')}.offsetHeight === ${q('.sidebar-lists')}.offsetHeight &&
     getComputedStyle(${q('.sidebar-lists > .session-list-empty')}).display === 'none' &&
@@ -226,10 +255,11 @@ const { check, finish } = createChecks()
   check('leaving the local preview folds it', await until(`Boolean(${foldedSidebar})`))
 
   await driver.move(...await driver.center(sessionTarget))
-  check('the upper half gives the session list the list area', await until(`
+  check('the session shortcut previews the session list beside the clickable rail', await until(`
     ${q('.sidebar.peek-open[data-peek-section="sessions"]')} &&
     ${q('.sidebar-lists > .session-list-empty')}.offsetHeight === ${q('.sidebar-lists')}.offsetHeight &&
-    getComputedStyle(${q('.local-terms')}).display === 'none' && ${mainLeft} === ${foldedLeft}
+    getComputedStyle(${q('.local-terms')}).display === 'none' && ${mainLeft} === ${foldedLeft} &&
+    !${q('.rail-summary')}.inert && ${q('.sidebar-panel')}.getBoundingClientRect().left === ${foldedLeft}
   `))
   const switchButton = q('.sidebar-peek-switch')
   await until(`${q('.sidebar-panel')}.offsetWidth >= 270`)
@@ -245,11 +275,32 @@ const { check, finish } = createChecks()
   `))
   await driver.move(430, 235)
   await until(`Boolean(${foldedSidebar})`)
+  await driver.move(...await driver.center(sessionTarget))
+  await until(`!!${q('.sidebar.peek-open[data-peek-section="sessions"]')}`)
+  await driver.click(...await driver.center(sessionTarget))
+  check('clicking the hovered session shortcut docks that list and removes its rail', await until(`
+    ${q('.sidebar:not(.rail)[data-sidebar-section="sessions"]')} && ${mainLeft} > ${foldedLeft} &&
+    ${q('.rail-summary')}.inert && !!${rightRail}
+  `))
+  await toggleSidebar()
+  await until(`Boolean(${foldedSidebar})`)
   await js(`${localTarget}.focus()`)
   await driver.enter()
-  check('activating the rail from the keyboard focuses the preview', await until(`
-    ${q('.sidebar.peek-open[data-peek-section="local"]')} && document.activeElement === ${q('.sidebar-toggle')}
+  check('activating the local shortcut from the keyboard docks local work and focuses its close button', await until(`
+    ${q('.sidebar:not(.rail)[data-sidebar-section="local"]')} && document.activeElement === ${q('.sidebar-toggle')}
   `))
+  await driver.click(...await driver.center(q('#workspace-rail-files')))
+  check('opening the files panel leaves the local work sidebar docked', await until(`
+    !${rightRail} && ${filesTab}?.getAttribute('aria-selected') === 'true' && !!${q('.sidebar:not(.rail)[data-sidebar-section="local"]')}
+  `))
+  await shot('sidebars-open')
+  await toggleSidebar()
+  check('closing local work restores its shortcut and leaves the files panel open', await until(`
+    ${foldedSidebar} && document.activeElement === ${localTarget} && ${filesTab}?.getAttribute('aria-selected') === 'true'
+  `))
+  await driver.click(...await driver.center(workspaceClose))
+  await driver.move(...await driver.center(localTarget))
+  await until(`!!${q('.sidebar.peek-open[data-peek-section="local"]')} && ${q('.sidebar-panel')}.offsetWidth >= 270`)
   await toggleSidebar()
   check('pinning restores both lists and the saved local collapse preference', await until(`
     !${q('.sidebar.rail')} && !${switchButton} && ${q('.local-terms.is-collapsed')} && !${q('.local-terms.is-full')} &&

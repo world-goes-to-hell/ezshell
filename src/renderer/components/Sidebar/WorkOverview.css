@@ -165,6 +165,19 @@
   height: auto !important;
 }
 
+.work-overview-window-body { background: transparent; }
+.work-overview-window .work-overview-preview { pointer-events: auto; }
+.work-overview-output {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.5 var(--font-mono);
+  user-select: text;
+}
+
 @media (max-width: 560px) {
   .work-overview { width: calc(100% - 20px); }
   .work-overview-help { display: none; }

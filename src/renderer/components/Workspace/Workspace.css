@@ -1,5 +1,6 @@
 /* The work panel: a column right of the main area (.app-main is a row), beside the terminals */
-.workspace-panel {
+.workspace-panel,
+.workspace-rail {
   position: relative;
   display: flex;
   flex: none;
@@ -9,6 +10,11 @@
   border-left: 1px solid var(--border-strong);
   color: var(--text-primary);
   font-size: 13px;
+}
+
+.workspace-rail {
+  border-color: var(--border);
+  background: var(--bg-secondary);
 }
 
 /* The left edge: drag to change the width */
@@ -47,6 +53,7 @@
 }
 
 .workspace-section {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -60,6 +67,35 @@
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
+}
+
+.workspace-rail .workspace-header {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  padding: 0 3px;
+  border: 0;
+}
+
+.workspace-rail .workspace-sections {
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 4px;
+  overflow-y: auto;
+}
+
+.workspace-rail .workspace-section {
+  flex: 0 0 38px;
+  border-radius: var(--radius-sm);
+}
+
+.workspace-rail .workspace-section svg {
+  width: 17px;
+  height: 17px;
+}
+
+.workspace-rail .workspace-section-label {
+  display: none;
 }
 
 .workspace-section-label {

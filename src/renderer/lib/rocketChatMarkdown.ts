@@ -55,11 +55,11 @@ function createRocketChatMarkdown() {
     : '<span class="rocketchat-task-state" role="img" aria-label="완료">☑</span>'
 
   const escape = md.utils.escapeHtml
-  // Render links as explicit copy actions, as in the file preview. Never navigate the app window.
+  // Render a menu trigger so the conversation controls where the link opens.
   md.renderer.rules.link_open = (tokens, index, _options, env) => {
     if (!env.links) return '<span>'
     const href = escape(tokens[index].attrGet('href') ?? '')
-    return `<button type="button" class="rocketchat-markdown-link" data-href="${href}" title="링크 주소 복사 · ${href}">`
+    return `<button type="button" class="rocketchat-markdown-link" data-href="${href}" aria-haspopup="menu" title="링크 메뉴 · ${href}">`
   }
   md.renderer.rules.link_close = (_tokens, _index, _options, env) => env.links ? '</button>' : '</span>'
   md.renderer.rules.text = (tokens, index, _options, env) => {

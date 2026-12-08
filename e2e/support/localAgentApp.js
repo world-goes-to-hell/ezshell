@@ -10,7 +10,25 @@ const { createFakeAskDialog } = require('./fakeAskDialog.js')
 require('../../out/main/src/testWindows.js').createTestWindows(require('electron'))
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
+if (path.basename(profile).startsWith('ezshell-e2e-rocketchat-send-')) {
+  require('electron').shell.openExternal = async url => {
+    fs.writeFileSync(path.join(profile, 'test-rocketchat-open-external'), url)
+  }
+}
 if (path.basename(profile).startsWith('ezshell-e2e-local-work-overview-')) {
+  const globalShortcut = require('../../out/main/src/globalDoubleTab.js')
+  const createGlobalShortcut = globalShortcut.createGlobalDoubleTab
+  globalShortcut.createGlobalDoubleTab = options => {
+    const watcher = fs.watch(profile, (_event, name) => {
+      if (name !== 'test-external-work-overview') return
+      const trigger = path.join(profile, name)
+      if (!fs.existsSync(trigger)) return
+      fs.unlinkSync(trigger)
+      options.onOverview(null)
+    })
+    app.once('will-quit', () => watcher.close())
+    return createGlobalShortcut(options)
+  }
   const approval = require('../../out/main/src/mcp/approval.js')
   const createBroker = approval.createApprovalBroker
   approval.createApprovalBroker = options => {

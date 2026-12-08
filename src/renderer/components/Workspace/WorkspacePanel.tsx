@@ -1,7 +1,7 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { RiChat3Line, RiChatHistoryLine, RiCloseLine, RiFileEditLine, RiFolder3Line, RiGitBranchLine, RiPlayCircleLine } from 'react-icons/ri'
 import { useWorkspacePanelStore } from '../../stores/workspacePanelStore'
-import { WORKSPACE_DEFAULT_WIDTH, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, clampWorkspaceWidth, type WorkspaceSection } from '../../lib/workspacePanel'
+import { SIDEBAR_RAIL_WIDTH, WORKSPACE_DEFAULT_WIDTH, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, clampWorkspaceWidth, type WorkspaceSection } from '../../lib/workspacePanel'
 import { moveTabFocus } from '../../lib/tabListKeys'
 import { AgentHistoryPanel } from '../AgentHistory/AgentHistoryPanel'
 import { RocketChatWorkspace, useRocketChatUnread } from '../RocketChat/RocketChatWorkspace'
@@ -35,6 +35,7 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
   const width = useWorkspacePanelStore(state => state.width)
   const selectedSection = useWorkspacePanelStore(state => state.section)
   const close = useWorkspacePanelStore(state => state.close)
+  const open = useWorkspacePanelStore(state => state.open)
   const setWidth = useWorkspacePanelStore(state => state.setWidth)
   const setSection = useWorkspacePanelStore(state => state.setSection)
   const rocketChat = useRocketChatUnread()
@@ -80,10 +81,16 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
   }, [reveal, ready, shellRelative, showShellFolder, clearSelection, finishReveal])
   // The latest dragged width: the pointer-up handler may still belong to the render before it
   const drag = useRef<{ startX: number; startWidth: number; width?: number } | null>(null)
+  const headerRef = useRef<HTMLElement>(null)
+  const focusRailOnClose = useRef(false)
+  useLayoutEffect(() => {
+    if (isOpen || !focusRailOnClose.current) return
+    focusRailOnClose.current = false
+    headerRef.current?.querySelector<HTMLButtonElement>(`#workspace-rail-${section}`)?.focus({ preventScroll: true })
+  }, [isOpen, section])
 
-  if (!isOpen) return null
   const clampWidth = (next: number) => clampWorkspaceWidth(next, windowWidth, sidebarWidth)
-  const shown = clampWidth(width)
+  const shown = isOpen ? clampWidth(width) : SIDEBAR_RAIL_WIDTH
 
   // The moves are heard on the window: the pointer soon leaves the thin edge (over a terminal, which
   // keeps its own pointer handling), and pointer capture did not hold for it
@@ -118,8 +125,8 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
   }
 
   return (
-    <aside className="workspace-panel" style={{ width: shown }} aria-label="작업 공간">
-      <div
+    <aside className={isOpen ? 'workspace-panel' : 'workspace-rail'} style={{ width: shown }} aria-label="작업 공간">
+      {isOpen && <div
         className="workspace-resize"
         role="separator"
         aria-orientation="vertical"
@@ -132,9 +139,9 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
         onPointerDown={onPointerDown}
         onDoubleClick={() => setWidth(WORKSPACE_DEFAULT_WIDTH, true)}
         onKeyDown={onKeyDown}
-      />
-      <header className="workspace-header">
-        <div className="workspace-sections" role="tablist" aria-label="작업 공간 구역">
+      />}
+      <header ref={headerRef} className="workspace-header">
+        <div className="workspace-sections" role={isOpen ? 'tablist' : 'group'} aria-label="작업 공간 구역">
           {SECTIONS.map(({ id, label, Icon }) => {
             if (id === 'rocketchat' && !rocketChat.enabled) return null
             const unread = id === 'rocketchat' ? rocketChat.unread : 0
@@ -143,16 +150,17 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
               <button
                 key={id}
                 type="button"
-                role="tab"
-                id={`workspace-tab-${id}`}
+                role={isOpen ? 'tab' : undefined}
+                id={`workspace-${isOpen ? 'tab' : 'rail'}-${id}`}
                 aria-label={description}
                 title={description}
-                aria-selected={section === id}
-                aria-controls="workspace-content"
-                tabIndex={section === id ? 0 : -1}
-                className={`workspace-section${section === id ? ' is-active' : ''}`}
-                onKeyDown={event => moveTabFocus(event, true)}
-                onClick={() => setSection(id)}
+                aria-selected={isOpen ? section === id : undefined}
+                aria-controls={isOpen ? 'workspace-content' : undefined}
+                aria-expanded={isOpen ? undefined : false}
+                tabIndex={isOpen && section !== id ? -1 : 0}
+                className={`workspace-section${isOpen && section === id ? ' is-active' : ''}`}
+                onKeyDown={isOpen ? event => moveTabFocus(event, true) : undefined}
+                onClick={() => isOpen ? setSection(id) : open(id)}
               >
                 <Icon size={15} aria-hidden="true" />
                 <span className="workspace-section-label" aria-hidden="true">{id === 'history' ? '대화' : label}</span>
@@ -161,11 +169,14 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
             )
           })}
         </div>
-        <button type="button" className="workspace-close" onClick={close} aria-label="작업 공간 닫기" title="닫기">
+        {isOpen && <button type="button" className="workspace-close" onClick={() => {
+          focusRailOnClose.current = true
+          close()
+        }} aria-label="작업 공간 닫기" title="닫기">
           <RiCloseLine size={16} />
-        </button>
+        </button>}
       </header>
-      <div className="workspace-content" id="workspace-content" role="tabpanel" aria-labelledby={`workspace-tab-${section}`}>
+      {isOpen && <div className="workspace-content" id="workspace-content" role="tabpanel" aria-labelledby={`workspace-tab-${section}`}>
         {section === 'history' ? <AgentHistoryPanel />
           : section === 'run' ? <WorkspaceRuns folder={folder} />
           : section === 'rocketchat' ? <RocketChatWorkspace snapshot={rocketChat} />
@@ -176,7 +187,7 @@ export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: num
           : <WorkspaceNote>{isLoading ? '작업 폴더를 확인하는 중…' : shellId
             ? '현재 작업 폴더를 읽지 못했습니다.'
             : '로컬 터미널을 선택하면 작업 폴더를 볼 수 있습니다.'}</WorkspaceNote>}
-      </div>
+      </div>}
     </aside>
   )
 }

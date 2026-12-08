@@ -54,7 +54,7 @@ describe('the work overview shortcut from any program', () => {
   })
   it('builds the helper only from numbers', () => {
     const script = helperScript(4321, 987654)
-    expect(script).toContain('[EzShellDoubleTab]::Run(4321, 987654)')
+    expect(script).toContain('[EzShellDoubleTab]::Run(4321)')
     expect(script).toContain('SetWindowsHookEx(13')
     // The window in front is read before ezShell comes forward, in screen pixels
     expect(script).toContain('SetThreadDpiAwarenessContext')
@@ -82,7 +82,7 @@ describe('the work overview shortcut from any program', () => {
     expect(watch.start(handle(77), 1234)).toBe(true)
     const [child] = children
     expect(child.file).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
-    expect(Buffer.from(child.args.at(-1), 'base64').toString('utf16le')).toContain('Run(1234, 77)')
+    expect(Buffer.from(child.args.at(-1), 'base64').toString('utf16le')).toContain('Run(1234)')
 
     // Ctrl+Alt+Space until the window says otherwise: Ctrl 1 + Alt 4, the space bar's virtual key
     child.stdout.emit('data', 'ready\r\n')
@@ -189,8 +189,9 @@ describe('the work overview shortcut from any program', () => {
     expect(onOverview).toHaveBeenCalledWith({ x: 10, y: 20 })
     watch.focusCapture(Buffer.alloc(0))
     watch.focusCapture(handle(42))
+    watch.focusOverview(handle(43))
     watch.endCapture()
-    expect(child.written).toEqual(['on\n', 'capture-focus 42\n', 'capture-end\n'])
+    expect(child.written).toEqual(['on\n', 'capture-focus 42\n', 'overview-focus 43\n', 'capture-end\n'])
     watch.stop()
   })
 

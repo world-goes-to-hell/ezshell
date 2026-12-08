@@ -4,6 +4,8 @@
 import type { TerminalInfo } from '../stores/terminalStore'
 import { isSshTab } from './sessionTabs'
 
+export type SidebarSection = 'sessions' | 'local'
+
 export interface RailCounts {
   sessions: { connected: number; lost: number }
   local: { terminals: number; connected: number; lost: number }

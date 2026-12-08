@@ -920,10 +920,11 @@ async function readInbox(id) {
 
     await press(room)
     if (!await until(`!!${q(chatInput)} && !${q(chatInput)}.disabled`)) throw Error('Markdown room did not open')
+    const linkUrl = `${server.baseUrl}/notes#rocketchat`
     const markdownDraft = [
       '# Markdown 확인', '', '*로켓챗 굵게*와 _기울임_, ~취소선~', '', '> 인용문', '',
       '- [x] 완료 항목', '', '| 이름 | 상태 |', '| --- | --- |', '| 하나 | 준비 |', '',
-      '```txt', '<원문 코드>', '```', '', '[주소](https://example.com/notes)'
+      '```txt', '<원문 코드>', '```', '', `[주소](${linkUrl})`
     ].join('\n')
     await setArea(chatInput, markdownDraft)
     await press(chatSend)
@@ -939,8 +940,37 @@ async function readInbox(id) {
     `) && [...server.posted.values()].some(message => message.msg === markdownDraft))
     await driver.shot('rocketchat-message-markdown')
     await js('navigator.clipboard.writeText = async text => { window.rocketMarkdownCopied = text }')
-    await js(`${markdownText}.querySelector('.rocketchat-markdown-link')?.click()`)
-    check('the Markdown link copies its destination', await until('window.rocketMarkdownCopied === "https://example.com/notes"'))
+    const markdownLink = q(`${picker} .rocketchat-markdown-link[data-href="${linkUrl}"]`)
+    const linkMenu = q('.rocketchat-link-menu')
+    const linkItems = `[...(${linkMenu}?.querySelectorAll('[role="menuitem"]') ?? [])]`
+    const chooseLink = async label => {
+      const item = `${linkItems}.find(item => item.textContent.trim() === ${JSON.stringify(label)})`
+      if (!await until(`(() => {
+        const item = ${item}
+        if (!item) return false
+        const bounds = item.getBoundingClientRect()
+        return item.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2))
+      })()`)) throw Error(`the link menu did not place ${label} where it can be clicked`)
+      await driver.click(...await driver.center(item))
+    }
+    await js(`${markdownLink}.scrollIntoView({ block: 'center' })`)
+    await driver.click(...await driver.center(markdownLink))
+    check('clicking a link offers three actions without automatically copying it', await until(`
+      JSON.stringify(${linkItems}.map(item => item.textContent.trim())) === ${JSON.stringify(JSON.stringify(['ezShell 브라우저로 이동', '기본 브라우저로 이동', '복사']))} &&
+      window.rocketMarkdownCopied === undefined
+    `))
+    await driver.shot('rocketchat-link-menu')
+    await chooseLink('복사')
+    check('the copy action copies the URL and puts focus back on the link', await until(`
+      window.rocketMarkdownCopied === ${JSON.stringify(linkUrl)} && !${linkMenu} && document.activeElement === ${markdownLink}
+    `))
+    await driver.enter()
+    await chooseLink('기본 브라우저로 이동')
+    const externalLinkLog = path.join(profile, 'test-rocketchat-open-external')
+    await until(`!${linkMenu}`)
+    for (let i = 0; i < 40 && !fs.existsSync(externalLinkLog); i++) await sleep(50)
+    check('the default-browser action sends the full URL to Electron and keeps the conversation open',
+      fs.existsSync(externalLinkLog) && fs.readFileSync(externalLinkLog, 'utf8') === linkUrl && await js(`!!${q(picker)}`))
     await js(`${lastRow}.querySelector('.rocketchat-message-copy')?.click()`)
     check('copying the whole message keeps its Markdown source', await until('window.rocketMarkdownCopied === ' + JSON.stringify(markdownDraft)))
     await js('delete navigator.clipboard.writeText')
@@ -959,8 +989,11 @@ async function readInbox(id) {
       ${receivedMarkdown}.textContent.includes('<b>HTML 원문</b>') &&
       ${receivedMarkdown}.textContent.includes('[참조 이미지]') && !${receivedMarkdown}.querySelector('b, img')
     `))
-    await press(picker + ' [aria-label="대화 닫기"]')
-    await until('!' + q(picker))
+    await js(`${markdownLink}.click()`)
+    await chooseLink('ezShell 브라우저로 이동')
+    check('the ezShell action opens the browser tab and brings it into view', await until(`
+      !${q(picker)} && ${q('.browser-review-address input')}?.value === ${JSON.stringify(linkUrl)}
+    `))
 
     await openSettings()
     await press(settings + ' input[role=switch]')

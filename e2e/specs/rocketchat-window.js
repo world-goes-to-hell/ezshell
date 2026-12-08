@@ -49,9 +49,14 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     await press(main, '.rocketchat-room [title="검토 토론"]')
     const discussionAuthor = '.rocketchat-author[aria-label="하나 프로필 보기"]'
     if (!await main.until('!!' + q(discussionAuthor))) throw new Error('no discussion profile')
-    server.addIncoming('discussionAvatar', '@7024, @7031\n프로필 사진 테스트', {
+    server.addIncoming('discussionAvatar', '@7024 @7025 @7026 @7031\n프로필 사진 테스트', {
       roomId: 'discussion1', username: 'duri', name: '두리',
-      mentions: [{ _id: 'user4', username: '7024', name: '테스트 사용자' }, { _id: 'user5', username: '7031' }]
+      mentions: [
+        { _id: 'user4', username: '7024', name: 'SI 기획팀 김테스트 책임' },
+        { _id: 'user6', username: '7025', name: 'SI 개발팀 박예제 선임' },
+        { _id: 'user7', username: '7026', name: 'SI 운영팀 이샘플 선임' },
+        { _id: 'user5', username: '7031' }
+      ]
     })
     const discussionMessage = '[data-message-id="discussionAvatar"]'
     const senderAvatar = discussionMessage + ' button.rocketchat-avatar'
@@ -59,9 +64,32 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     await main.js(`${q(senderAvatar)}.scrollIntoView({ block: 'center' })`)
     check('the discussion shows the sender avatar by the message', await main.until(
       `${q(senderAvatar + ' img')}?.naturalWidth > 0`))
-    check('a live message displays named numeric mentions and falls back to the original handle', await main.until(
-      `${q(discussionMessage + ' .rocketchat-message-text')}?.textContent === ${JSON.stringify('@테스트 사용자, @7031\n프로필 사진 테스트')} &&
-      ${q(discussionMessage + ' .rocketchat-message-mention')}?.textContent === '@테스트 사용자'`))
+    const mentionLabels = ['@SI 기획팀 김테스트 책임', '@SI 개발팀 박예제 선임', '@SI 운영팀 이샘플 선임', '@7031']
+    const bubble = q(discussionMessage + ' .rocketchat-message-bubble')
+    const narrowMentions = await main.js(`(() => {
+      const bubble = ${bubble}
+      const originalWidth = bubble.style.maxInlineSize
+      const labels = [...bubble.querySelectorAll('.rocketchat-message-mention')]
+      try {
+        bubble.style.maxInlineSize = '205px'
+        const bounds = bubble.getBoundingClientRect()
+        const mentionBounds = labels.map(label => label.getBoundingClientRect())
+        return {
+          labels: labels.map(label => label.textContent),
+          boxed: labels.every(label => getComputedStyle(label).borderTopStyle === 'solid'),
+          wrapped: mentionBounds.some(mention => mention.top > mentionBounds[0].bottom),
+          inside: mentionBounds.every(mention => mention.left >= bounds.left && mention.right <= bounds.right),
+        }
+      } finally {
+        bubble.style.maxInlineSize = originalWidth
+      }
+    })()`)
+    check('a live message shows each named mention and unnamed handle in a separate box that wraps',
+      JSON.stringify(narrowMentions.labels) === JSON.stringify(mentionLabels) &&
+      narrowMentions.boxed && narrowMentions.wrapped && narrowMentions.inside)
+    check('mention boxes preserve the spaces and newline in the visible text', await main.js(
+      `${q(discussionMessage + ' .rocketchat-message-text')}?.textContent === ${JSON.stringify(mentionLabels.join(' ') + '\n프로필 사진 테스트')}`))
+    await main.shot('rocketchat-mention-boxes')
     const mentionPopup = '.rocketchat-mention-popup'
     const inlineInput = '.rocketchat-picker textarea'
     await main.js(`${q(inlineInput)}.focus()`)
@@ -344,6 +372,15 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
 
     chat.close()
     const showChat = '[aria-label="로켓챗 별도 창 열기"]'
+    const railChat = '#workspace-rail-rocketchat'
+    await press(main, '.workspace-header [aria-label="작업 공간 닫기"]')
+    check('collapsing the workspace puts Rocket.Chat after Run on the right rail', await main.until(`
+      ${q(railChat)}?.previousElementSibling?.id === 'workspace-rail-run' && !${q(showChat)}
+    `))
+    await press(main, railChat)
+    check('opening Rocket.Chat from the rail restores the separate-window action', await main.until(`
+      ${q('#workspace-tab-rocketchat')}?.getAttribute('aria-selected') === 'true' && !${q('.workspace-rail')} && !!${q(showChat)}
+    `))
     const favorite = '[aria-label="자료 즐겨찾기"]'
     const discussionSection = '[aria-label="토론"] .rocketchat-room-group-title'
     await press(main, '[aria-label="채널 위로 이동"]')
@@ -384,6 +421,19 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     check('the standalone window can close without closing the workspace', !(await findPage(pageIsChat, 1200)) && Boolean(await main.js(q(showChat) + ' !== null')))
     await press(main, '[aria-label="하나 별도 창에서 열기"]')
     check('a room can open directly in a new window from the workspace', Boolean(await findPage(pageIsChat, 5000)))
+    chat.close()
+    chat = await connect(pageIsChat)
+    const detachedUrl = `${server.baseUrl}/notes#detached`
+    server.addIncoming('detachedLink', detachedUrl, { roomId: 'room1' })
+    const detachedLink = '[data-message-id="detachedLink"] .rocketchat-markdown-link'
+    if (!await chat.until(`!!${q(detachedLink)}`)) throw Error('the detached conversation did not show the web link')
+    await press(chat, detachedLink)
+    const internalChoice = `[...document.querySelectorAll('.rocketchat-link-menu [role="menuitem"]')].find(item => item.textContent.trim() === 'ezShell 브라우저로 이동')`
+    if (!await chat.until(`!!${internalChoice}`)) throw Error('the detached link menu did not open')
+    await chat.click(...await chat.center(internalChoice))
+    check('a link from detached chat opens a browser tab in the main window and keeps the room open',
+      await main.until(`${q('.browser-review-address input')}?.value === ${JSON.stringify(detachedUrl)}`) &&
+      await chat.js(`!!${q(detachedLink)} && !${q('.rocketchat-link-menu')}`))
     await main.js('window.electronAPI.lockApp()')
     check('locking the main app closes the private chat window', !(await findPage(pageIsChat, 1000)))
   } finally {
