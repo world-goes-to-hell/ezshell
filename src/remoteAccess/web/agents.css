@@ -32,24 +32,15 @@
 .remote-agent-project-title::before {
   content: '';
   flex: none;
-  width: 11px;
-  height: 8px;
-  border: 1px solid var(--muted);
-  border-radius: 1px;
-}
-
-.remote-agent-project-toggle::before {
   width: 6px;
   height: 6px;
   margin-inline: 1px 4px;
-  border: 0;
-  border-radius: 0;
   border-inline-end: 2px solid currentColor;
   border-block-end: 2px solid currentColor;
   transform: rotate(-45deg);
 }
 
-.remote-agent-project-toggle[aria-expanded='true']::before { transform: rotate(45deg); }
+.remote-agent-project-title[aria-expanded='true']::before { transform: rotate(45deg); }
 .remote-agent-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .remote-agent-project-children {
   margin-inline-start: 8px;
@@ -61,9 +52,7 @@
 
 .remote-agent-chips {
   display: flex;
-  flex: 0 1 auto;
-  gap: 3px;
-  max-width: 72%;
+  gap: 4px;
   padding: 2px;
   overflow-x: auto;
   scrollbar-width: thin;
@@ -77,9 +66,8 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 34px;
-  min-height: 26px;
-  padding: 0 4px;
+  min-height: 22px;
+  padding: 0 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--panel);
@@ -89,6 +77,7 @@
 .remote-agent-chip[data-agent-work='working'] {
   border-color: color-mix(in srgb, var(--success-ink) 42%, var(--line));
 }
+.remote-agent-chip:focus-visible { outline-offset: -2px; }
 
 .remote-agent-chip > svg {
   flex: none;
@@ -97,15 +86,12 @@
   fill: currentColor;
 }
 .remote-agent-chip-provider { color: var(--text); }
+.remote-agent-chip > .remote-agent-chip-status { width: 12px; height: 12px; }
 .remote-agent-chip[data-kind='claude'] .remote-agent-chip-provider { color: #d97757; }
 .remote-agent-chip[data-kind='antigravity'] .remote-agent-chip-provider { color: var(--accent-ink); }
 .remote-agent-chip[data-status='working'] .remote-agent-chip-status { color: var(--success-ink); }
 .remote-agent-chip:is([data-status='blocked'], [data-status='starting']) .remote-agent-chip-status { color: var(--warning-ink); }
 .remote-agent-chip[data-status='error'] .remote-agent-chip-status { color: var(--error); }
-
-@media (pointer: coarse) {
-  .remote-agent-chip { min-width: 44px; min-height: 44px; }
-}
 
 .remote-chat-meta { display: flex; gap: 8px; min-width: 0; }
 .remote-agent-kind { flex: none; }

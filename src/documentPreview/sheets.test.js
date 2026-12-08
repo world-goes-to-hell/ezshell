@@ -64,19 +64,42 @@ describe('XLSX preview', () => {
     expect(input.opened).toEqual(['_rels/.rels', 'custom/book.xml', 'custom/_rels/book.xml.rels', 'custom/labels list.xml', 'data/summary.xml', 'data/detail.xml'])
   })
 
+  it('reads a named web hyperlink and a literal formula without following references', async () => {
+    const file = archive({
+      'xl/workbook.xml': workbook('<sheet name="링크" r:id="sheet"/>'),
+      'xl/_rels/workbook.xml.rels': relationships(relation('sheet', 'worksheet', 'worksheets/a.xml')),
+      'xl/worksheets/a.xml': `<worksheet xmlns:r="${relationshipNamespace}"><sheetData><row>
+        <c r="A1" t="inlineStr"><is><t>안내</t></is></c>
+        <c r="B1" t="str"><f>HYPERLINK("https://example.invalid/reference","자료")</f><v>자료</v></c>
+        <c r="C1" t="str"><f>HYPERLINK(A2,"동적")</f><v>동적</v></c>
+        </row></sheetData><hyperlinks><hyperlink ref="A1" r:id="site"/>
+        <hyperlink ref="D1" r:id="local"/><hyperlink ref="E1" location="A2"/></hyperlinks></worksheet>`,
+      'xl/worksheets/_rels/a.xml.rels': relationships(relation('site', 'hyperlink', 'https://example.invalid/docs?q=1&amp;x=2', 'External') +
+        relation('local', 'hyperlink', 'file:///sample.exe', 'External'))
+    })
+    const [sheet] = (await readSheets('xlsx', file)).sheets
+    expect(sheet.rows).toEqual([['안내', '자료', '동적']])
+    expect(sheet.links).toEqual([
+      { row: 0, column: 1, url: 'https://example.invalid/reference' },
+      { row: 0, column: 0, url: 'https://example.invalid/docs?q=1&x=2' }
+    ])
+    expect(file.opened.every(name => !name.includes('://'))).toBe(true)
+  })
+
   it('bounds preview coordinates and cell text even when dimensions claim millions of rows', async () => {
-    const value = '긴'.repeat(5000)
+    const prefix = '긴'.repeat(32_766)
+    const fullValue = '첫째 줄\n' + '내용'.repeat(2500)
     const result = await readSheets('xlsx', archive({
       'xl/workbook.xml': workbook('<sheet name="큰 시트" r:id="sheet"/>'),
       'xl/_rels/workbook.xml.rels': relationships(relation('sheet', 'worksheet', 'worksheets/a.xml')),
-      'xl/worksheets/a.xml': worksheet(`<row r="1"><c r="A1" t="inlineStr"><is><t>${value}</t></is></c>
+      'xl/worksheets/a.xml': worksheet(`<row r="1"><c r="A1" t="inlineStr"><is><t>${prefix}📌끝</t></is></c>
+        <c r="B1" t="inlineStr"><is><t>${fullValue}</t></is></c>
         <c r="XFD1"><v>1</v></c></row><row r="1048576"><c r="A1048576"><v>2</v></c></row>`)
     }))
     const [sheet] = result.sheets
     expect(sheet.truncated).toBe(true)
-    expect(sheet.rows).toHaveLength(1)
-    expect(sheet.rows[0]).toHaveLength(1)
-    expect(sheet.rows[0][0]).toBe(value.slice(0, 4096))
+    expect(sheet.shortenedCells).toEqual([[0, 0]])
+    expect(sheet.rows).toEqual([[prefix, fullValue]])
   })
 
   it('anchors embedded and floating pictures by sheet relationships while refusing external and out-of-preview pictures', async () => {
@@ -118,6 +141,15 @@ describe('XLSX preview', () => {
 })
 
 describe('ODS preview', () => {
+  it('keeps web links in repeated cells with their display text', async () => {
+    const file = archive({ 'content.xml': odsDocument(`<table:table table:name="문서"><table:table-row>
+      <table:table-cell table:number-columns-repeated="2"><text:p><text:a xlink:href="https://example.invalid/ods">도움말</text:a></text:p></table:table-cell>
+      </table:table-row></table:table>`) })
+    const [sheet] = (await readSheets('ods', file)).sheets
+    expect(sheet.rows).toEqual([['도움말', '도움말']])
+    expect(sheet.links).toEqual([0, 1].map(column => ({ row: 0, column, url: 'https://example.invalid/ods' })))
+  })
+
   it('keeps package pictures in repeated cells and on sheets that only contain images', async () => {
     const file = archive({
       'content.xml': odsDocument(`<table:table table:name="그림 표"><table:table-row>

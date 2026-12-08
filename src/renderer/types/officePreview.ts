@@ -16,6 +16,8 @@ export interface OfficeSheet {
   name: string
   rows: string[][]
   images?: OfficeCellImage[]
+  links?: Array<{ row: number; column: number; url: string }>
+  shortenedCells?: Array<[row: number, column: number]>
   truncated?: boolean
 }
 

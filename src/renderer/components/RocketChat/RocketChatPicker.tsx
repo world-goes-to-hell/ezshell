@@ -106,6 +106,13 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
   const [searchContext, setSearchContext] = useState<RocketChatMessage[] | null>(null)
   const [attachmentPreview, setAttachmentPreview] = useState<AttachmentPreview | null>(null)
   const [thread, setThread] = useState<{ request: RocketChatThreadRequest; rootId: string; trigger: HTMLElement } | null>(null)
+  const [visitedThreadRoots, setVisitedThreadRoots] = useState<ReadonlyMap<string, RocketChatMessage>>(() => new Map())
+  const threadRoots = useMemo(() => {
+    const roots = new Map(visitedThreadRoots)
+    for (const message of searchContext ?? []) if (!message.threadId) roots.set(message.id, message)
+    for (const message of messages) if (!message.threadId) roots.set(message.id, message)
+    return roots
+  }, [visitedThreadRoots, searchContext, messages])
   const [canSplit, setCanSplit] = useState(false)
   const [threadPosting, setThreadPosting] = useState(false)
   const threadPanelId = useId()
@@ -183,6 +190,18 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
     if (!added.length && !updated.length && !removed.length) return
     const deleted = new Set(removed)
     const edited = new Map(updated.map(message => [message.id, message]))
+    setVisitedThreadRoots(roots => {
+      if (!roots.size) return roots
+      const next = new Map(roots)
+      let changed = false
+      for (const id of deleted) if (next.delete(id)) changed = true
+      for (const [id, message] of edited) {
+        if (!next.has(id)) continue
+        next.set(id, message)
+        changed = true
+      }
+      return changed ? next : roots
+    })
     const follow = !roomHidden && !searchContext && nearBottom(list.current)
     if (follow) scrollAfterUpdate.current = true
     setMessages(value => {
@@ -821,11 +840,13 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
             composing={composing} onToggle={toggle} canReact={!postBlocked && !reacting} onReact={(message, emoji) => void react(message, emoji)}
             attachmentScope={attachmentScope} onAttachmentPreview={setAttachmentPreview} onProfile={showProfile}
             onMenu={setMenu} onScroll={handleTranscriptScroll} onReachTop={handleTopReached}
-            onOpenThread={ready && !room.encrypted ? openThread : undefined} openThreadId={thread?.rootId} threadPanelId={threadPanelId} />
+            onOpenThread={ready && !room.encrypted ? openThread : undefined} openThreadId={thread?.rootId} threadPanelId={threadPanelId}
+            threadRoots={threadRoots} />
           {searchContext && <MessageTranscript messages={searchContext} list={contextList} selecting={false} selected={selected}
             composing={false} canReact={false} preview highlightedId={highlightedId}
             attachmentScope={attachmentScope} onAttachmentPreview={setAttachmentPreview} onProfile={showProfile}
-            onOpenThread={ready && !room.encrypted ? openThread : undefined} openThreadId={thread?.rootId} threadPanelId={threadPanelId} />}
+            onOpenThread={ready && !room.encrypted ? openThread : undefined} openThreadId={thread?.rootId} threadPanelId={threadPanelId}
+            threadRoots={threadRoots} />}
           {active && (showingSearchContext || awayFromLatest) && <button type="button"
             className={`rocketchat-jump-latest ${newMessages.size ? 'btn-primary' : 'btn-secondary'}`} onClick={() => {
               showLatest()
@@ -965,6 +986,7 @@ export function RoomMessages({ room, onCompose, menuContainer, theme, themeOptio
       </div>
       {thread && <RocketChatThread key={thread.rootId} id={threadPanelId} request={thread.request} rootId={thread.rootId} active={active} postBlocked={postBlocked}
         drafts={threadDrafts.current} onClose={closeThread} onPostingChange={setThreadPosting} onAttachmentPreview={setAttachmentPreview}
+        onRoot={message => setVisitedThreadRoots(roots => new Map(roots).set(message.id, message))}
         onPosted={message => {
           if (!roomHidden && !showingSearchContext && nearBottom(list.current)) scrollAfterUpdate.current = true
           setMessages(value => value.some(row => row.id === message.id) ? value : [...value, message].sort(byTime))
@@ -993,7 +1015,10 @@ export function useRocketChatTheme() {
         ...appearance.style,
         '--accent-hover': colors.accentHover,
         '--accent-active': colors.accentActive,
-        '--bg-modifier-hover': colors.bgModifierHover
+        '--bg-active': colors.bgActive,
+        '--bg-modifier-hover': colors.bgModifierHover,
+        '--bg-modifier-selected': colors.bgModifierSelected,
+        '--info': colors.info
       }
     }
   }, [appThemes, customThemes, theme])

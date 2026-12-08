@@ -92,7 +92,7 @@ interface LocalProjectsTreeProps {
   /** The tabs of a worktree: its local terminals, and the browser / SSH / DB tabs of its work (strip order) */
   tabsOf: (path: string) => WorktreeTab[]
   currentTabId: string | null
-  renderTab: (tabId: string, label?: string) => ReactNode
+  renderTab: (tabId: string) => ReactNode
   renderTabActions: (tabId: string, name: string, showCloseButton?: boolean) => ReactNode
   onCloseTab: (tabId: string, name: string) => void
   /** The line under a local tab's row: its agents and, for a split tab, the session count */
@@ -503,7 +503,6 @@ export function LocalProjectsTree({
                   const tabToClose = merged ? singleTab : undefined
                   const canSwitchWorktree = isRepo && canSwitchBranch && !merged
                   const rowName = merged ? (singleTab && !singleTab.name.startsWith(project.name) ? singleTab.name : '로컬 터미널') : name
-                  const shownNames = [name, project.name, worktree.branch && `${project.name} · ${worktree.branch}`]
                   const runKey = `r:${pathKey(worktree.path)}`
                   const presets = <RunPresetsSection folder={worktree.path} projectName={project.name}
                     roots={project.worktrees.map(tree => tree.path)} standalone={merged}
@@ -569,10 +568,7 @@ export function LocalProjectsTree({
                       {hasChildren && isTreeOpen && (
                         <div className="local-worktree-content">
                           <ul className="local-terms-list is-nested">
-                            {childTabs.filter(tab => tab.kind === 'local').map((tab, index) => {
-                              const repeated = shownNames.includes(tab.name) || shownNames.includes(tab.name.replace(/ \(\d+\)$/, ''))
-                              return renderTab(tab.id, repeated ? `터미널 ${index + 1}` : tab.name)
-                            })}
+                            {childTabs.filter(tab => tab.kind === 'local').map(tab => renderTab(tab.id))}
                             {childTabs.filter(tab => tab.kind !== 'local').map(tab => renderTab(tab.id))}
                           </ul>
                         </div>

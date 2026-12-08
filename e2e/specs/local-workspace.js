@@ -31,6 +31,35 @@ const { check, finish } = createChecks()
   git(repo, 'update-ref', 'refs/remotes/origin/dev', 'HEAD')
 
   await unlock(driver)
+  await js(`${q('.workspace-indicator')}.click()`)
+  const filesTab = q('#workspace-tab-files')
+  const changesTab = q('#workspace-tab-changes')
+  await until(`!!${filesTab}`)
+  await js(`${filesTab}.click(); ${filesTab}.focus()`)
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 })
+  check('the visible workspace section labels support arrow-key selection', await until(`
+    document.activeElement === ${changesTab} && ${changesTab}.getAttribute('aria-selected') === 'true' &&
+    ${changesTab}.querySelector('.workspace-section-label').textContent === '변경' &&
+    ${filesTab}.tabIndex === -1 && ${changesTab}.tabIndex === 0
+  `))
+  const setViewport = width => send('Emulation.setDeviceMetricsOverride', { width, height: 720, deviceScaleFactor: 1, mobile: false })
+  const terminalWidth = `${q('.main-area')}.getBoundingClientRect().width`
+  await setViewport(1000)
+  check('a 1000px window reserves at least 420px for the main area with both panels open', await until(`
+    innerWidth === 1000 && ${terminalWidth} >= 419 && !${q('.sidebar.rail')} &&
+    ${q('.workspace-resize')}.getAttribute('aria-valuemax') === '300'
+  `))
+  await setViewport(800)
+  check('the sidebar folds into a rail at 800px and leaves the terminal usable', await until(`
+    innerWidth === 800 && ${terminalWidth} >= 419 && !!${q('.sidebar.rail')}
+  `))
+  await setViewport(1120)
+  check('the sidebar expands again when there is room for both panels', await until(`
+    innerWidth === 1120 && ${terminalWidth} >= 419 && !${q('.sidebar.rail')} && !!${q('.workspace-panel')}
+  `))
+  await send('Emulation.clearDeviceMetricsOverride')
+  await js(`${q('.workspace-panel .workspace-close')}.click()`)
   check('without folders or local terminals only the local work actions are shown', await js(`
     !!${q('.local-terms-btn[aria-label="새 로컬 터미널"]')} &&
     !!${q('.local-terms-btn[aria-label="작업 폴더 추가"]')} &&

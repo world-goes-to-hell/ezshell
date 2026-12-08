@@ -75,7 +75,7 @@ const { check, finish } = createChecks()
     await send('Input.insertText', { text: cd })
     await driver.enter()
     check('cd updates the directory and replaces the files shown', await until(`
-      document.querySelector('.workspace-browser-path')?.title === ${JSON.stringify(nested)} &&
+      document.querySelector('.workspace-browser-header :is(.workspace-browser-path, .workspace-git-picker)')?.title === ${JSON.stringify(nested)} &&
       ${file('nested.txt')} && !${file('README.md')}
     `))
 
@@ -122,6 +122,15 @@ const { check, finish } = createChecks()
     check('the changes tab follows the picked worktree and lists its uncommitted changes', await until(`
       ${branch} === 'backend' && !!document.querySelector('.workspace-uncommitted [data-path="backend-draft.txt"]') && !document.querySelector('.workspace-git-list')
     `))
+    await section('files')
+    check('the files tab follows the picked worktree instead of the terminal subfolder', await until(`
+      ${file('backend-draft.txt')} && !${file('nested.txt')}
+    `))
+    await selectWorktree('현재 폴더 · nested folder')
+    check('the file picker can return to the terminal subfolder', await until(`
+      ${file('nested.txt')} && !${file('backend-draft.txt')}
+    `))
+    await selectWorktree('checkouts/backend')
     await section('git')
     await until(`${branch} === 'backend' && ${subjects}[0] === 'Backend checkout commit'`)
     const search = value => js(`(${SET})(document.querySelector('input[aria-label="Git 이력 검색"]'), ${JSON.stringify(value)})`)

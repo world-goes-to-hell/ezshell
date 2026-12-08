@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffLineKind, isMediaFile, joinRelative, relativeInside, revealStep, splitPath, workspaceAbsolutePath } from './workspaceDetails'
+import { FILE_KIND_MARKS, diffLineKind, isMediaFile, joinRelative, relativeInside, revealStep, splitPath, workspaceAbsolutePath } from './workspaceDetails'
 
 describe('workspace details', () => {
   it('opens images and PDFs in the preview, the rest in the editor', () => {
@@ -40,6 +40,10 @@ describe('workspace details', () => {
 
   it('tells the kinds of diff lines apart', () => {
     expect(['@@ -1 +1 @@', '+new', '-old', ' same', '\\ No newline at end of file'].map(diffLineKind)).toEqual(['hunk', 'add', 'remove', 'context', 'note'])
+  })
+
+  it('uses different Git marks for unmerged and untracked files', () => {
+    expect(FILE_KIND_MARKS).toMatchObject({ conflict: 'U', untracked: '?' })
   })
 
   it('splits a path into name and folder', () => {

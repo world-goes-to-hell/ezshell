@@ -89,9 +89,26 @@
 .terminal-tab.active {
   background: var(--bg-primary);
   border-color: transparent;
-  color: var(--accent);
+  color: var(--text-primary);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+
+.terminal-tab-select {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+:is(.terminal-tab, .split-pane-tab-item):has(> .terminal-tab-select:focus-visible) {
+  outline: 2px solid var(--text-primary);
+  outline-offset: -2px;
+}
+
+.terminal-tab-select:focus-visible { outline: none; }
 
 /* A long session name ends in "…" instead of pushing the strip (the full name is in the tooltip) */
 .terminal-tab:not([data-browser-tab]) { max-width: 200px; }
@@ -213,7 +230,8 @@
   line-height: 1;
 }
 
-.tab-close:hover {
+.tab-close:hover,
+.tab-close:focus-visible {
   background: var(--error);
   color: white;
 }

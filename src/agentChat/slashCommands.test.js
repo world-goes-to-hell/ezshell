@@ -41,7 +41,29 @@ describe('the slash commands the user made', () => {
       .toEqual([{ name: '/prompts:review', description: '리뷰', source: 'user' }])
   })
 
+  it('discovers Codex user and project skills, with the nearest project taking precedence', async () => {
+    const home = path.join(root, 'home')
+    const repo = path.join(root, 'repo')
+    const cwd = path.join(repo, 'module')
+    const skill = (folder, name, description) => write(path.join(folder, '.agents', 'skills', name, 'SKILL.md'),
+      `---\nname: ${name}\ndescription: ${description}\n---\nInstructions stay on disk`)
+    write(path.join(repo, '.git'), 'gitdir: fixture')
+    skill(home, 'impeccable', 'UI 검토')
+    skill(home, 'module-check', '사용자 버전')
+    skill(repo, 'repo-check', '저장소 버전')
+    skill(cwd, 'module-check', '작업 폴더 버전')
+    skill(root, 'outside', '저장소 바깥')
+    write(path.join(home, '.agents', 'skills', 'invalid', 'README.md'), 'not a skill')
+
+    expect(await customCommands({ kind: 'codex', cwd, env: {}, home })).toEqual([
+      { name: '$impeccable', description: 'UI 검토', source: 'user' },
+      { name: '$module-check', description: '작업 폴더 버전', source: 'project' },
+      { name: '$repo-check', description: '저장소 버전', source: 'project' }
+    ])
+  })
+
   it('reads no project folder that is not on this PC', async () => {
     expect(await customCommands({ kind: 'claude', cwd: '\\\\host\\share', env: {}, home: path.join(root, 'none') })).toEqual([])
+    expect(await customCommands({ kind: 'codex', cwd: '\\\\host\\share', env: {}, home: path.join(root, 'none') })).toEqual([])
   })
 })

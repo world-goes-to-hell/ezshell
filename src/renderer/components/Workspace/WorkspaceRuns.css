@@ -36,6 +36,7 @@
 .workspace-runs-matches { color: var(--text-secondary); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .workspace-runs-matches { margin-inline-start: auto; }
 .workspace-runs-controls { display: grid; gap: 5px; }
+.workspace-runs-stats,
 .workspace-runs-commands { flex-wrap: wrap; }
 .workspace-runs-commands select { flex: 1 1 72px; }
 
@@ -69,8 +70,8 @@
   align-items: center;
   justify-content: center;
   gap: 3px;
-  min-width: 22px;
-  min-height: 22px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 1px 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -85,27 +86,40 @@
 .workspace-run-list button:disabled { opacity: .48; cursor: default; }
 .workspace-run-list button:focus-visible,
 .workspace-runs select:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.workspace-runs-stats button,
 .workspace-runs-commands button,
 .workspace-runs-recovery button { border-color: var(--border); }
 .workspace-runs-stats button { font-variant-numeric: tabular-nums; }
-.workspace-runs-stats button[aria-pressed='true'] { background: var(--accent-alpha); border-color: var(--accent); color: var(--text-primary); }
-.workspace-runs-stats [data-run-status='running'] span { color: var(--run-ok); }
-.workspace-runs-stats [data-run-status='crashed'] span { color: var(--run-crash); }
-.workspace-runs-stats [data-run-status='unresponsive'] span { color: var(--run-warning); }
+.workspace-runs-stats button[aria-pressed='true'] { background: var(--accent-muted); border-color: var(--accent); color: var(--text-primary); }
+.workspace-runs-stats [data-run-status='running'] svg { color: var(--run-ok); }
+.workspace-runs-stats [data-run-status='crashed'] svg { color: var(--run-crash); }
+.workspace-runs-stats [data-run-status='unresponsive'] svg { color: var(--run-warning); }
+
+.workspace-runs-keyboard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 9px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.workspace-runs-keyboard span { white-space: nowrap; }
+.workspace-runs-keyboard kbd { color: var(--text-primary); font-family: inherit; font-weight: 600; }
 
 .workspace-runs-progress { display: grid; gap: 4px; font-size: 11px; }
 .workspace-runs-progress [role='status'] { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.workspace-runs-progress[data-paused] [role='status'] { color: var(--run-crash); }
+.workspace-runs-progress[data-paused] [role='status'] { color: color-mix(in srgb, var(--run-crash) 65%, var(--text-primary)); }
 .workspace-runs-progress progress { width: 100%; height: 5px; accent-color: var(--accent); }
 .workspace-runs-recovery { flex-wrap: wrap; }
 
 .workspace-runs-scroll { flex: 1; min-height: 0; overflow: auto; }
 .workspace-runs-table { width: 100%; table-layout: fixed; border-spacing: 0; }
-.workspace-runs-table .run-col-step { width: 29px; }
+.workspace-runs-table .run-col-step { width: 34px; }
 .workspace-runs-table .run-col-status { width: 14px; }
-.workspace-runs-table .run-col-port { width: 46px; }
-.workspace-runs-table .run-col-branch { width: 19%; }
-.workspace-runs-table .run-col-actions { width: 49px; }
+.workspace-runs-table .run-col-port { width: 56px; }
+.workspace-runs-table .run-col-branch { width: clamp(42px, 16%, 120px); }
+.workspace-runs-table .run-col-actions { width: 53px; }
 .workspace-runs-table th,
 .workspace-runs-table td { padding: 3px 4px; text-align: start; }
 
@@ -114,7 +128,7 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg-secondary);
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -124,9 +138,9 @@
 .workspace-runs-group th > div { display: flex; align-items: center; gap: 5px; min-height: 22px; }
 .workspace-runs-group th small { margin-inline-end: auto; color: var(--text-secondary); font-weight: 400; }
 .workspace-runs-group button { font-size: 11px; }
-.workspace-runs-row td { border-bottom: 1px solid var(--border); }
+.workspace-runs-row td { padding-block: 5px; border-bottom: 1px solid var(--border); }
 .workspace-runs-row:hover td,
-.workspace-runs-row[data-selected] td { background: var(--accent-alpha); }
+.workspace-runs-row[data-selected] td { background: var(--accent-muted); }
 .workspace-runs-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .workspace-runs-row:is([data-run-status='crashed'], [data-run-status='startupFailed']) { --run-row-color: var(--run-crash); }
 .workspace-runs-row[data-run-status='unresponsive'] { --run-row-color: var(--run-warning); }
@@ -145,7 +159,7 @@
 .run-cell-port,
 .run-cell-branch {
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 12px;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
@@ -153,14 +167,31 @@
 .workspace-runs-table .run-cell-step { text-align: center; }
 .run-cell-port,
 .run-cell-branch { font-family: var(--font-mono); }
-.workspace-runs .run-cell-port button { min-height: 19px; padding-inline: 0; color: var(--accent); }
-.run-cell-branch[data-different] { color: var(--run-warning); }
+.workspace-runs .run-cell-port button {
+  padding-inline: 0;
+  color: color-mix(in srgb, var(--text-link) 75%, var(--text-primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.run-cell-branch[data-different] { color: color-mix(in srgb, var(--run-warning) 65%, var(--text-primary)); }
 .run-cell-name { min-width: 0; }
 .run-cell-name > span { display: flex; align-items: center; gap: 3px; }
 .run-cell-name > span > svg { flex-shrink: 0; color: var(--run-warning); }
-.run-cell-name strong,
-.run-cell-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run-cell-name strong { font-weight: 550; }
-.run-cell-name small { color: var(--run-row-color, var(--text-secondary)); font-size: 10px; }
+.run-cell-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.run-cell-name small {
+  display: block;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--run-row-color, var(--text-secondary)) 65%, var(--text-primary));
+  font-size: 12px;
+  line-height: 1.35;
+}
+.run-cell-name button {
+  max-width: 100%;
+  margin-top: 4px;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  white-space: normal;
+}
+.run-cell-name button svg { flex: none; }
 .workspace-runs-table td:last-child { padding-inline: 1px; }
 .run-cell-actions { display: flex; align-items: center; justify-content: end; gap: 1px; }

@@ -1,18 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { RiCloseLine, RiMoreFill, RiSearchLine, RiStarFill } from 'react-icons/ri'
+import { RiCircleFill, RiCloseLine, RiContrast2Line, RiErrorWarningFill, RiMoreFill, RiSearchLine, RiStarFill } from 'react-icons/ri'
 import { useLocalProjects } from '../../hooks/useLocalProjects'
 import { folderLabel, pathKey, worktreeOf } from '../../lib/localWorkspaceTree'
 import { readBundleChoice, writeBundleChoice, type RunBundle } from '../../lib/runBundles'
 import { openRunPanel, runPresetActions, runProjectActions, runStageActions, type RunActionItem } from '../../lib/runPresetActions'
 import { RunMenuActions } from '../Sidebar/RunPresetContextMenu'
 import { groupRunPanelRows, runPanelPort, runPanelStatus, RUN_STATUS_LABELS, type RunPanelGroup, type RunPanelRow } from '../../lib/runPanel'
-import { IDLE_STATE, type RunPreset } from '../../lib/runPresets'
+import { IDLE_STATE, isRunActive, type RunPreset } from '../../lib/runPresets'
 import { cleanProposals } from '../../lib/runSuggestions'
 import { refreshNestedRepositoryProject, repositoryForPreset, useNestedRepositories } from '../../stores/nestedRepositoryStore'
 import { loadRunPresets, runPresetApi, selectWorktree, useRunPresets, type WorktreeRuns } from '../../stores/runPresetStore'
 import { toggleRunPresetPin, useRunSummary } from '../../stores/runSummaryStore'
 import { useWorkspacePanelStore, type RunPanelStatus, type RunPanelTarget } from '../../stores/workspacePanelStore'
+import { confirmDialog } from '../../stores/confirmStore'
 import { buildProjectNodes } from '../Sidebar/LocalProjectsTree'
 import { RunBundleDialog } from '../Sidebar/RunBundleDialog'
 import { RunSendDialog } from '../Sidebar/RunCrashNotices'
@@ -24,8 +25,11 @@ import { WorkspaceNote } from './WorkspaceBrowser'
 import { WorkspaceRepositoryControls } from './WorkspaceRepositoryControls'
 import './WorkspaceRuns.css'
 
-const STATUS_FILTERS: readonly RunPanelStatus[] = ['running', 'crashed', 'unresponsive']
-const STATUS_MARKS = { running: '●', crashed: '⚠', unresponsive: '◐' }
+const STATUS_FILTERS = [
+  { kind: 'running', Icon: RiCircleFill },
+  { kind: 'crashed', Icon: RiErrorWarningFill },
+  { kind: 'unresponsive', Icon: RiContrast2Line },
+] as const
 const NO_ROOTS: string[] = []
 const NO_PINS: string[] = []
 const NO_STAGES: string[][] = []
@@ -107,11 +111,13 @@ function RunTable({ runs, name, roots, branch, target }: {
   const [revealId, setRevealId] = useState(target?.presetId)
   const filter = useRef<HTMLInputElement>(null)
   const table = useRef<HTMLDivElement>(null)
+  const keyboardHelpId = useId()
   const snapshot = useRef<{ key: string; groups: (RunPanelGroup & { stageIds?: string[] })[] } | null>(null)
   const bundle = bundles.find(item => item.id === bundleId) ?? null
   const commonBranch = branch ?? nested?.branch ?? null
   const stages = startOrderConfigured ? startOrder?.stages.map(stage => stage.ids) ?? NO_STAGES
     : batch && batch.status !== 'cancelled' ? batch.stages : NO_STAGES
+  const hasStages = stages.length > 0
   const stageById = new Map(stages.flatMap((ids, step) => ids.map(id => [id, step] as const)))
 
   useEffect(() => {
@@ -168,13 +174,36 @@ function RunTable({ runs, name, roots, branch, target }: {
   const closeDialog = () => setDialog(null)
   const stopAll = projectActions.find(item => item.id === 'stopAll')!
   const startAll = projectActions.find(item => item.id === 'startAll')!
+  const pendingIds = batch && batch.status !== 'cancelled' ? new Set(batch.stages.slice(batch.index).flat()) : null
+  const stopTargets = rows.filter(({ preset, state }) => isRunActive(state) || pendingIds?.has(preset.id))
+  const stopProject: RunActionItem = {
+    ...stopAll,
+    label: `프로젝트 전체 중지 · ${stopTargets.length}개`,
+    run: async () => {
+      const visibleIds = new Set(shownIds)
+      const hidden = stopTargets.filter(({ preset }) => !visibleIds.has(preset.id))
+      if (hidden.length > 0) {
+        const names = hidden.slice(0, 4).map(({ preset }) => preset.name).join(', ')
+        const more = hidden.length > 4 ? ` 외 ${hidden.length - 4}개` : ''
+        const worktree = branch ? `${name} · ${branch}` : name
+        const confirmed = await confirmDialog({
+          title: '프로젝트 전체 중지',
+          message: `${worktree}의 실행 ${stopTargets.length}개를 중지하거나 기동을 취소합니다. 현재 목록에 숨겨진 ${hidden.length}개도 포함됩니다 (${names}${more}).`,
+          confirmLabel: '전체 중지',
+          danger: true
+        })
+        if (!confirmed) return
+      }
+      await stopAll.run()
+    }
+  }
   const bundleAction = bundle && (projectActions.find(item => item.id === 'stopBundle' && item.enabled)
     ?? projectActions.find(item => item.id === 'startBundle'))
   const recovery = projectActions.filter(item => RECOVERY_ACTIONS.has(item.id))
   const activeStepId = batch?.status !== 'cancelled' ? batch?.stages[batch.index]?.[0] : undefined
   const activeStep = activeStepId ? stageById.get(activeStepId) : undefined
 
-  const keyRow = (event: KeyboardEvent<HTMLTableRowElement>, id: string, actions: RunActionItem[]) => {
+  const keyRow = (event: KeyboardEvent<HTMLTableRowElement>, id: string, shortcuts: ReturnType<typeof rowKeys>) => {
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return
     const key = event.key.toLowerCase()
     if (key === 'arrowup' || key === 'arrowdown') {
@@ -183,11 +212,8 @@ function RunTable({ runs, name, roots, branch, target }: {
     } else if (key === 'enter') {
       setMenuId(id)
     } else {
-      const wanted = key === 'l' ? ['log'] : key === 'r' ? ['restart']
-        : key === ' ' ? ['stop', 'start', 'restart'] : []
-      if (!wanted.length) return
-      const action = actions.find(item => item.enabled && wanted.includes(item.id))
-      if (action) void action.run()
+      if (key !== 'l' && key !== 'r' && key !== ' ') return
+      void shortcuts[key]?.run()
     }
     event.preventDefault()
   }
@@ -212,10 +238,10 @@ function RunTable({ runs, name, roots, branch, target }: {
           <RiCloseLine aria-hidden="true" />
         </button>}
       </div>
-      <div className="workspace-runs-stats">
-        {STATUS_FILTERS.map(kind => <button key={kind} type="button" data-run-status={kind} aria-pressed={status === kind}
-          title={RUN_STATUS_LABELS[kind]} aria-label={`${RUN_STATUS_LABELS[kind]} ${counts[kind]}개`} onClick={() => chooseStatus(kind)}>
-          <span aria-hidden="true">{STATUS_MARKS[kind]}</span> {counts[kind]}
+      <div className="workspace-runs-stats" role="group" aria-label="실행 상태 필터">
+        {STATUS_FILTERS.map(({ kind, Icon }) => <button key={kind} type="button" data-run-status={kind} aria-pressed={status === kind}
+          onClick={() => chooseStatus(kind)}>
+          <Icon size={12} aria-hidden="true" />{RUN_STATUS_LABELS[kind]} {counts[kind]}개
         </button>)}
         {(query.trim() || status || bundle) && <span className="workspace-runs-matches" aria-live="polite">{shownIds.length}/{presets.length}</span>}
       </div>
@@ -227,11 +253,15 @@ function RunTable({ runs, name, roots, branch, target }: {
         </select>}
         {bundleAction && <ActionButton item={bundleAction} text />}
         <ActionButton item={startAll} text />
-        <ActionButton item={stopAll} text />
+        <ActionButton item={stopProject} text />
         <RunMenu label="실행 프로젝트 메뉴" actions={projectActions.filter(item => !['startAll', 'stopAll', 'panel', bundleAction?.id].includes(item.id)
           && !RECOVERY_ACTIONS.has(item.id))} />
       </div>
       {batch && batch.status !== 'cancelled' && <RunProgress batch={batch} actions={recovery} />}
+      {shownIds.length > 0 && <p className="workspace-runs-keyboard" id={keyboardHelpId}>
+        <span><kbd>↑ ↓</kbd> 행 이동</span><span><kbd>Enter</kbd> 동작 메뉴</span><span><kbd>L</kbd> 로그</span>
+        <span><kbd>R</kbd> 재기동</span><span><kbd>Space</kbd> 실행 제어</span>
+      </p>}
     </div>
     <div className="workspace-runs-scroll" ref={table}
       onPointerEnter={() => setPointerIn(true)} onPointerLeave={() => setPointerIn(false)}
@@ -239,10 +269,10 @@ function RunTable({ runs, name, roots, branch, target }: {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFocusIn(false)
       }}>
       {!shownIds.length ? <WorkspaceNote>{presets.length ? '조건에 맞는 실행 구성이 없습니다.' : '등록된 실행 구성이 없습니다.'}</WorkspaceNote>
-        : <table className="workspace-runs-table" aria-label="실행 구성">
-          <colgroup><col className="run-col-step" /><col className="run-col-status" /><col /><col className="run-col-port" />
+        : <table className="workspace-runs-table" aria-label="실행 구성" aria-describedby={keyboardHelpId}>
+          <colgroup>{hasStages && <col className="run-col-step" />}<col className="run-col-status" /><col /><col className="run-col-port" />
             <col className="run-col-branch" /><col className="run-col-actions" /></colgroup>
-          <thead><tr><th scope="col">단계</th><th scope="col" aria-label="상태" /><th scope="col">이름</th><th scope="col">포트</th>
+          <thead><tr>{hasStages && <th scope="col" className="run-cell-step">단계</th>}<th scope="col" aria-label="상태" /><th scope="col">이름</th><th scope="col">포트</th>
             <th scope="col">브랜치</th><th scope="col" aria-label="동작" /></tr></thead>
           {groups.map(group => {
             const members = group.ids.flatMap(id => byId.get(id) ?? [])
@@ -252,7 +282,7 @@ function RunTable({ runs, name, roots, branch, target }: {
             const stageActions = group.step === undefined ? [] : runStageActions(runs, ids)
             return <tbody key={group.id}>
               {group.label && <tr className="workspace-runs-group" data-current={group.step !== undefined && group.step === activeStep || undefined}>
-                <th colSpan={6} scope="rowgroup">
+                <th colSpan={hasStages ? 6 : 5} scope="rowgroup">
                   <div>
                     <span>{group.label}</span>
                     {group.id !== 'problems' && <small aria-label={`${ids.length}개 중 ${running}개 실행 중`}>{running}/{ids.length}</small>}
@@ -271,6 +301,9 @@ function RunTable({ runs, name, roots, branch, target }: {
                   onDiagnose: () => setDialog({ kind: 'diagnose', preset }),
                   onSend: () => setDialog({ kind: 'send', preset })
                 }).filter(item => item.id !== 'panel')
+                const keyActions = rowKeys(actions)
+                const hasIssue = kind === 'crashed' || kind === 'startupFailed' || kind === 'unresponsive'
+                const recoveryAction = hasIssue && (keyActions.l ?? actions.find(item => item.id === 'diagnose' && item.enabled))
                 const primary = actions.find(item => item.enabled && (kind === 'unresponsive' || kind === 'startupFailed' ? item.id === 'restart' : ['start', 'stop', 'restart'].includes(item.id)))
                 const open = actions.find(item => item.id === 'open' && item.enabled)
                 const waiting = batch?.status === 'waiting' && batch.ids.includes(id)
@@ -280,14 +313,17 @@ function RunTable({ runs, name, roots, branch, target }: {
                     : state.failureReason ? `${RUN_STATUS_LABELS[kind]} · ${state.failureReason}` : RUN_STATUS_LABELS[kind]
                 return <tr key={id} className="workspace-runs-row" data-workspace-run={id} data-run-status={kind}
                   data-selected={activeId === id || undefined} tabIndex={activeId === id ? 0 : -1}
-                  onFocus={() => setSelectedId(id)} onKeyDown={event => keyRow(event, id, actions)}
+                  onFocus={() => setSelectedId(id)} onKeyDown={event => keyRow(event, id, keyActions)}
                   onClick={event => { if (!(event.target instanceof Element && event.target.closest('button'))) event.currentTarget.focus() }}
                   onContextMenu={event => { event.preventDefault(); event.currentTarget.focus(); setMenuId(id) }}>
-                  <td className="run-cell-step">{step === undefined ? '–' : step + 1}</td>
+                  {hasStages && <td className="run-cell-step">{step === undefined ? '–' : step + 1}</td>}
                   <td><span className="run-state-dot" aria-hidden="true" /></td>
-                  <td className="run-cell-name" title={`${preset.name} · ${preset.relative} · ${statusText}`}>
-                    <span>{pinned && <RiStarFill size={11} aria-label="고정됨" />}<strong>{preset.name}</strong></span>
+                  <td className="run-cell-name">
+                    <span title={`${preset.name} · ${preset.relative}`}>
+                      {pinned && <RiStarFill size={11} aria-label="고정됨" />}<strong>{preset.name}</strong>
+                    </span>
                     <small>{statusText}</small>
+                    {recoveryAction && <ActionButton item={recoveryAction} name={preset.name} text tabIndex={activeId === id ? 0 : -1} />}
                   </td>
                   <td className="run-cell-port">{port && open
                     ? <button type="button" tabIndex={-1} title={open.label} aria-label={`${preset.name} ${open.label} ${port}`} onClick={() => void open.run()}>{port}</button>
@@ -295,7 +331,7 @@ function RunTable({ runs, name, roots, branch, target }: {
                   <td className="run-cell-branch" title={branch ?? undefined} data-different={branchDiffers || undefined}>{branch || '–'}</td>
                   <td><div className="run-cell-actions">
                     {primary && <ActionButton item={primary} name={preset.name} />}
-                    <RunMenu label={`${preset.name} 동작`} actions={actions} open={menuId === id}
+                    <RunMenu label={`${preset.name} 동작`} actions={actions} shortcuts={rowMenuKeys(keyActions)} open={menuId === id}
                       onOpenChange={open => setMenuId(open ? id : null)} restoreFocus={() => rowElement(id)?.focus()} />
                   </div></td>
                 </tr>
@@ -314,17 +350,35 @@ function RunTable({ runs, name, roots, branch, target }: {
   </div>
 }
 
-function ActionButton({ item, name, text }: { item: RunActionItem; name?: string; text?: boolean }) {
+function rowKeys(actions: RunActionItem[]) {
+  return {
+    l: actions.find(item => item.enabled && item.id === 'log'),
+    r: actions.find(item => item.enabled && item.id === 'restart'),
+    ' ': actions.find(item => item.enabled && ['start', 'stop', 'restart'].includes(item.id)),
+  }
+}
+
+function rowMenuKeys(actions: ReturnType<typeof rowKeys>): Readonly<Record<string, string>> {
+  const shortcuts: Record<string, string> = {}
+  if (actions.l) shortcuts[actions.l.id] = 'L'
+  if (actions.r) shortcuts[actions.r.id] = 'R'
+  const toggle = actions[' ']
+  if (toggle) shortcuts[toggle.id] = toggle === actions.r ? 'R / Space' : 'Space'
+  return shortcuts
+}
+
+function ActionButton({ item, name, text, tabIndex }: { item: RunActionItem; name?: string; text?: boolean; tabIndex?: number }) {
   const label = name ? `${name} ${item.label}` : item.label
   return <button type="button" data-run-action={item.id} disabled={!item.enabled} title={label}
-    aria-label={label} tabIndex={name ? -1 : undefined} onClick={() => void item.run()}>
+    aria-label={label} tabIndex={tabIndex ?? (name ? -1 : undefined)} onClick={() => void item.run()}>
     <item.Icon size={13} aria-hidden="true" />{text && item.label}
   </button>
 }
 
-function RunMenu({ label, actions, open, onOpenChange, restoreFocus }: {
+function RunMenu({ label, actions, shortcuts, open, onOpenChange, restoreFocus }: {
   label: string
   actions: RunActionItem[]
+  shortcuts?: Readonly<Record<string, string>>
   open?: boolean
   onOpenChange?: (open: boolean) => void
   restoreFocus?: () => void
@@ -342,7 +396,7 @@ function RunMenu({ label, actions, open, onOpenChange, restoreFocus }: {
           event.preventDefault()
           if (document.activeElement === document.body) restoreFocus()
         }}>
-        <RunMenuActions actions={actions} />
+        <RunMenuActions actions={actions} shortcuts={shortcuts} />
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>

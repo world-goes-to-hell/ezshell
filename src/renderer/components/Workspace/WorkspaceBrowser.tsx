@@ -5,7 +5,7 @@ import { workspaceGitGraph, type GitGraphRow } from '../../lib/workspaceGitGraph
 import { folderName } from '../../lib/agentHistory'
 import { TreeLevel, TreeRevealContext, WorkspaceFileResults, type TreeReveal } from './WorkspaceDetails'
 import { CommitFiles } from './WorkspaceGitChanges'
-import { useGitTarget } from './useGitTarget'
+import type { GitTarget } from './useGitTarget'
 
 const searchFiles = (folder: string, query: string) => window.electronAPI.workspaceDirectorySearch?.(folder, query)
 // node_modules, build output and the like too (the default search lists those folders but does not read them)
@@ -80,10 +80,21 @@ export function WorkspaceNote({ children, error = false }: { children: ReactNode
 }
 
 /** The folder as a tree: folders expand in place, files open in the file window */
-export function WorkspaceFiles({ folder, reveal, onRevealed }: { folder: string; reveal?: { relative: string; seq: number } | null; onRevealed?: (seq: number) => void }) {
+export function WorkspaceFiles({ folder, picker, reveal, onRevealed, onRefreshRepositories }: {
+  folder: string; picker?: ReactNode; reveal?: { relative: string; seq: number } | null
+  onRevealed?: (seq: number) => void; onRefreshRepositories: () => void
+}) {
   // Refresh reads the tree again from the top (open folders close again)
-  const [revision, setRevision] = useState(0)
+  const [browse, setBrowse] = useState({ folder, revision: 0 })
   const [query, setQuery] = useState('')
+  const [includeAll, setIncludeAll] = useState(false)
+  // Keep the header mounted for keyboard navigation while replacing the tree and the old search.
+  if (browse.folder !== folder) {
+    setBrowse({ folder, revision: 0 })
+    setQuery('')
+    setIncludeAll(false)
+  }
+  const { revision } = browse
   const term = query.trim()
   // A chat's folder link: the search gives way to the tree, which opens up to that folder. A folder the
   // tree never reaches (a long folder shows only part of its entries) lets the request go after a while
@@ -107,18 +118,17 @@ export function WorkspaceFiles({ folder, reveal, onRevealed }: { folder: string;
     ignoreCase: /^[a-zA-Z]:|^\\\\/.test(folder),
     done: () => doneRef.current?.(revealSeq)
   }, [revealSeq, revealTarget, folder])
-  // Situational: kept while this folder's panel is open; the default search leaves those folders out
-  const [includeAll, setIncludeAll] = useState(false)
   const found = useWorkspaceSearch<WorkspaceDirectorySearchResult>(folder, term, revision, includeAll ? searchAllFiles : searchFiles, 90)
   useEffect(() => { void prepareFiles(folder, false, includeAll) }, [folder, includeAll])
   const refresh = async () => {
+    onRefreshRepositories()
     await prepareFiles(folder, true, includeAll)
-    setRevision(value => value + 1)
+    setBrowse(current => current.folder === folder ? { folder, revision: current.revision + 1 } : current)
   }
   const label = folderName(folder)
   return (
     <>
-      <BrowserHeader folder={folder} onRefresh={() => void refresh()} />
+      <BrowserHeader folder={folder} picker={picker} onRefresh={() => void refresh()} />
       <WorkspaceSearchBox label="파일·폴더 검색" placeholder="파일 이름 또는 경로" query={query} onChange={setQuery} />
       <div className="workspace-file-browse" hidden={Boolean(term)}>
         <TreeRevealContext.Provider value={treeReveal}>
@@ -302,8 +312,7 @@ function GitUpstreamStatus({ repo, onRefresh }: { repo: WorkspaceGitRepository; 
   )
 }
 
-export function WorkspaceGit({ folder }: { folder: string }) {
-  const target = useGitTarget(folder, { offerAllBranches: true })
+export function WorkspaceGit({ target }: { target: GitTarget }) {
   const { result, repo, revision } = target
   const data = result?.data
   const repoRoot = repo?.root

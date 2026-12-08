@@ -29,7 +29,7 @@ npm run build:publish   # GitHub Releases 배포 (설치형·latest.yml 만, ele
 - 앱은 `npx` 를 거치지 않고 Electron 실행 파일로 직접 띄운다 (`npx` 를 끝내면 Electron 이 남아 디버깅 포트를 잡고, 다음 명세가 옛 앱에 붙는다).
 - 명세를 쓸 때: 앞에 있지 않은 탭은 `display: none` 이 아니라 `visibility: hidden` 으로 숨는다 (탭 내용이 배치를 유지한다). 보이는 탭을 고를 때 `offsetParent` 만 보면 숨은 탭도 잡힌다. 숨은 탭의 터미널(`.xterm`)은 `content-visibility: hidden` 이라 그리기를 멈춘다: 숨은 탭 터미널의 줄(`.xterm-rows`)은 앞으로 가져온 뒤에 읽는다.
 - 바꾸면 안 되는 것: 같은 이유로 탭 내용 안에서 숨김을 풀 때 `visibility: visible` 을 쓰지 않고 `inherit` 를 쓴다. 자식의 `visible` 은 숨은 탭을 뚫고 앞 탭 위에 그려진다 (`docs/fix/2026-11-25-chat-time-shows-through-hidden-tab.md`).
-- 화면 시험은 기본으로 `EZSHELL_TEST_HIDDEN_WINDOWS=1`을 켜 모든 창을 모니터 밖에 표시한다. CDP가 페이지 내부 포커스와 입력을 처리한다. 실제 창이 필요한 `local-work-overview`, `window-place`는 기본 실행에서 이유를 알리고 건너뛴다. 사용자가 실제 창을 봐도 되는 경우에 `npm run e2e -- --visible <명세>`로 실행한다.
+- 화면 시험은 기본으로 `EZSHELL_TEST_HIDDEN_WINDOWS=1`을 켜 모든 창을 모니터 밖에 표시한다. CDP가 페이지 내부 포커스와 입력을 처리한다. 실제 창이 필요한 `window-place`는 기본 실행에서 이유를 알리고 건너뛴다. 사용자가 실제 창을 봐도 되는 경우에 `npm run e2e -- --visible <명세>`로 실행한다.
 - 패키징된 앱은 숨김 모드를 읽지 않는다. 실제 창을 띄우기로 한 경우 `E2E_APP=<release/.../win-unpacked/ezShell.exe 의 전체 경로> npm run e2e -- --visible`로 실행한다.
 - 화면 테스트에서 창 크기를 잴 때: 페이지의 `outerWidth`·`screenX` 는 프레임 없는 창의 보이지 않는 크기 조절 테두리(좌우·아래 8px)를 포함하고, main 의 `getBounds`(앱이 저장하는 값)는 포함하지 않는다. 페이지의 `window.moveTo`·`resizeTo` 도 준 숫자에 정확히 놓지 않는다 (`e2e/specs/window-place.js` 의 `isAt`).
 

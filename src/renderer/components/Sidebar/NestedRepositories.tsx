@@ -104,9 +104,10 @@ function RemoteAction({ folder, open }: { folder: string; open: (folder: string)
     aria-label={`${folder} 원격 주소 바꾸기`}>원격 주소 바꾸기</button>
 }
 
-export function NestedRepositoryList({ root, onAddPreset }: {
+export function NestedRepositoryList({ root, onAddPreset, onSelectRepository }: {
   root: string
   onAddPreset: (relative: string) => void
+  onSelectRepository?: (path: string) => void
 }) {
   const id = pathKey(root)
   const group = useNestedRepositories(state => state.groups[id])
@@ -231,6 +232,7 @@ export function NestedRepositoryList({ root, onAddPreset }: {
       {menu && <TerminalContextMenu position={menu.position} onClose={() => setMenu(null)}
         target={{ name: menu.repository.folder, hint: '하위 저장소', items: [] }}
         top={menuSections<TerminalMenuEntry>(
+          onSelectRepository ? [{ label: '작업 공간에서 보기', icon: RiFolderOpenLine, onSelect: () => onSelectRepository(menu.repository.path) }] : [],
           [
             { label: '로컬 터미널 열기', icon: RiTerminalBoxLine, onSelect: () => openTerminal(menu.repository) },
             { label: '최신으로 받기', icon: RiDownloadLine, disabled: pullPending(progress?.[menu.repository.folder]),

@@ -28,6 +28,7 @@ const { check, finish } = createChecks()
   const q = selector => `document.querySelector(${JSON.stringify(selector)})`
   const dialog = q('.work-overview')
   const row = id => q(`.work-overview-agent[data-agent-id="${id}"]`)
+  const project = id => `${row(id)}?.closest('.work-overview-project')`
   const pane = id => `${q(`[aria-label="${id} 메시지함"]`)}?.closest('[data-local-shell-id]')`
   const preview = q('.work-overview-preview-host')
   const activeTab = `${q('.terminal-tab.active')}?.dataset.tabId`
@@ -48,9 +49,31 @@ const { check, finish } = createChecks()
   if (!(await until(`${pane('claude-2')}?.dataset.localTabId === ${activeTab} && !!${activeTab}`))) throw new Error('Claude fixture did not open')
   const claudeTab = await js(activeTab)
   const originalSize = await js('[outerWidth, outerHeight, screenX, screenY].join()')
+  const originalBounds = `[outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(originalSize)}`
+  await js(`window.overviewResizeCount = 0; window.addEventListener('resize', () => { window.overviewResizeCount++ })`)
   const codexShell = await js(`${pane('codex-1')}.dataset.localShellId`)
   fs.writeFileSync(path.join(profile, 'codex-1-program-status'), 'state=blocked:app=codex:kind=question:msg=VGVzdA==')
   fs.writeFileSync(path.join(profile, 'claude-2-program-status'), 'state=working:app=claude-code')
+
+  await js(`${q('.project-hud-indicator')}.click()`)
+  const hud = await connect(target => target.url.endsWith('/project-hud.html'))
+  const hudAgent = id => q(`.project-hud-panel [data-agent-id="${id}"]`)
+  try {
+    check('the HUD groups the live agent chips by registered project and reflects their status', await hud.until(`
+      ${hudAgent('codex-1')}?.closest('li').querySelector('.project-hud-name').textContent === 'service' &&
+      ${hudAgent('codex-1')}?.dataset.status === 'blocked' &&
+      ${hudAgent('claude-2')}?.closest('li').querySelector('.project-hud-name').textContent === 'tools' &&
+      ${hudAgent('claude-2')}?.dataset.status === 'working'
+    `))
+    await hud.js(`${hudAgent('codex-1')}.click()`)
+    check('clicking a HUD agent opens its project and focuses its exact terminal pane', await until(`
+      ${activeTab} === ${JSON.stringify(codexTab)} && ${pane('codex-1')}?.contains(document.activeElement)
+    `))
+    await hud.js(`${hudAgent('claude-2')}.click()`)
+    await until(`${activeTab} === ${JSON.stringify(claudeTab)}`)
+    await hud.shot('local-project-hud-agents')
+    await hud.js(`${q('.project-hud-close')}.click()`)
+  } finally { hud.close() }
 
   // Pressed while the Claude pane's terminal has the keyboard: a shell's Tab Tab completion opened it before
   await js(`${pane('claude-2')}.querySelector('.xterm-helper-textarea')?.focus()`)
@@ -63,15 +86,15 @@ const { check, finish } = createChecks()
     ${row('codex-1')}?.closest('.work-overview-project').querySelector('h3').textContent === 'service' &&
     ${row('claude-2')}?.closest('.work-overview-project').querySelector('h3').textContent === 'tools' &&
     ${row('codex-1')}?.dataset.status === 'blocked' && ${row('claude-2')}?.dataset.status === 'working' &&
-    getComputedStyle(${q('.work-overview-backdrop')}).backdropFilter === 'blur(14px)'
+    getComputedStyle(${q('.work-overview-backdrop')}).backdropFilter === 'none' &&
+    getComputedStyle(${project('codex-1')}).animationName === 'none'
   `), await js(`${dialog}?.textContent`))
-  check('the overview fills the monitor and lays out projects as cards', await until(`
-    Math.abs(outerWidth - screen.width) <= 2 && Math.abs(outerHeight - screen.height) <= 2 &&
+  check('the overview lays out project cards within the existing window', await until(`
+    ${originalBounds} && window.overviewResizeCount === 0 &&
     ${q('.work-overview-grid')}.children.length === 2 &&
     getComputedStyle(${q('.work-overview-grid')}).gridTemplateColumns.split(' ').length > 1
-  `), await js('JSON.stringify({ current: [outerWidth, outerHeight], display: [screen.width, screen.height] })'))
+  `), await js('JSON.stringify({ bounds: [outerWidth, outerHeight, screenX, screenY], resizes: window.overviewResizeCount })'))
 
-  const project = id => `${row(id)}?.closest('.work-overview-project')`
   await click(...await center(`${project('codex-1')}?.querySelector('h3')`))
   check('clicking inside a project card keeps the overview open', await js(`!!${dialog}`))
   const gap = await js(`(() => {
@@ -80,8 +103,8 @@ const { check, finish } = createChecks()
     return [(first.right + second.left) / 2, first.top + first.height / 2]
   })()`)
   await click(...gap)
-  check('clicking the empty space between cards closes the overview and restores the window', await until(`
-    !${dialog} && [outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(originalSize)}
+  check('clicking the empty space between cards closes the overview without resizing the window', await until(`
+    !${dialog} && ${originalBounds} && window.overviewResizeCount === 0
   `))
   await overview()
   if (!(await until(`!!${row('codex-1')}`))) throw new Error('The overview did not reopen after clicking the background')
@@ -91,12 +114,12 @@ const { check, finish } = createChecks()
   check('hover shows the real Codex shell while Claude remains the active tab', await until(`
     ${preview}?.contains(${pane('codex-1')}) && ${activeTab} === ${JSON.stringify(claudeTab)}
   `))
-  // Most of the screen's height (2026-11-24 user request: 460px showed only a few lines)
+  // Most of the viewport height (2026-11-24 user request: 460px showed only a few lines)
   const previewHeight = await js(`(() => {
     const box = document.querySelector('.work-overview-preview').getBoundingClientRect()
     return { height: Math.round(box.height), top: Math.round(box.top), bottom: Math.round(box.bottom), viewport: innerHeight }
   })()`)
-  check('the preview takes most of the screen height and stays on screen',
+  check('the preview takes most of the viewport height and stays within it',
     previewHeight.height >= Math.min(Math.round(previewHeight.viewport * 0.8), previewHeight.viewport - 40) - 2 &&
     previewHeight.top >= 0 && previewHeight.bottom <= previewHeight.viewport, JSON.stringify(previewHeight))
   await driver.shot('local-work-overview')
@@ -116,7 +139,7 @@ const { check, finish } = createChecks()
   for (let attempt = 0; attempt < 20 && !readInput().slice(offset).includes('preview answer\r'); attempt++) await sleep(100)
   check('typing and Enter in the temporary view reach the selected shell', readInput().slice(offset).includes('preview answer\r'))
   check('interacting with the preview keeps the other workspace active', await js(`${activeTab} === ${JSON.stringify(claudeTab)}`))
-  const background = await js('[innerWidth / 2, innerHeight - 24]')
+  const background = await js('[innerWidth / 2, innerHeight - 10]')
   await move(...background)
   await sleep(650)
   check('leaving the preview keeps it open while its input has focus', await js(`
@@ -133,7 +156,7 @@ const { check, finish } = createChecks()
   await esc()
   await click(...background)
   await sleep(550)
-  check('MCP approval stays in front without shifting the fullscreen overview or its preview', await js(`
+  check('MCP approval stays in front without shifting the overview or its preview', await js(`
     ${approval}?.contains(document.activeElement) &&
     [outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(overviewBounds)} &&
     ${preview}?.contains(window.overviewTestPane) &&
@@ -161,8 +184,8 @@ const { check, finish } = createChecks()
   check('click switches workspaces and focuses the selected agent', await until(`
     !${dialog} && ${activeTab} === ${JSON.stringify(codexTab)} && ${pane('codex-1')}?.contains(document.activeElement)
   `))
-  check('closing the overview restores the original window bounds', await until(`
-    [outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(originalSize)}
+  check('window bounds stay fixed through opening, previewing and closing the overview', await until(`
+    ${originalBounds} && window.overviewResizeCount === 0
   `))
 
   const [x, y] = await center(screen)
@@ -176,7 +199,7 @@ const { check, finish } = createChecks()
     ${preview}?.contains(${pane('codex-1')}) &&
     ${splitPanes}.filter(pane => pane.checkVisibility()).length === 1 && ${pane('codex-1')}.checkVisibility()
   `), await js(`JSON.stringify({ inPreview: !!${preview}?.contains(${pane('codex-1')}), preview: !!document.querySelector('.work-overview-preview'), panes: ${splitPanes}.map(p => [p.dataset.localShellId, p.checkVisibility(), getComputedStyle(p).display, Math.round(p.getBoundingClientRect().height)]) })`))
-  await click(...await js('[innerWidth / 2, innerHeight - 24]'))
+  await click(...background)
   check('clicking the blank background with a preview open closes the overview and restores both panes', await until(`
     !${dialog} && ${splitPanes}.every(pane => pane.checkVisibility())
   `))

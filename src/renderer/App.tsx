@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useState, useRef, type CSSProperties } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { RiDatabase2Line, RiComputerLine, RiGlobalLine } from 'react-icons/ri'
 import { Sidebar } from './components/Sidebar/Sidebar'
@@ -54,7 +54,9 @@ import { focusTabPane } from './lib/paneFocus'
 import { MAIN_PANE, paneIds } from './lib/splitTree'
 import type { LocalDevelopmentTask } from './types'
 import { useTabGroups } from './hooks/useTabGroups'
-import { localTerminalChoices } from './lib/tabGroups'
+import { useProjectHud } from './hooks/useProjectHud'
+import { localTerminalChoices, repeatedLocalTabLabels } from './lib/tabGroups'
+import { moveTabFocus } from './lib/tabListKeys'
 import { HandoffProjectsContext } from './components/AgentChat/HandoffProjectsContext'
 import { useTabStripScroll } from './hooks/useTabStripScroll'
 import { addScreenRefusal, dragDivider, evenSizes } from './lib/screenPanes'
@@ -87,6 +89,8 @@ import { OPEN_SETTINGS_EVENT } from './lib/settingsNavigation'
 import { startDesktopPointerEffects } from './lib/pointerDesktop'
 import { LOCAL_PROJECT_SERVERS_EVENT, TAB_DROP_TAKEN_EVENT, linkServer, readProjectServers, writeProjectServers } from './lib/localProjectServers'
 import { WorkspacePanel } from './components/Workspace/WorkspacePanel'
+import { SIDEBAR_RAIL_WIDTH, SIDEBAR_WIDTH, workspaceNeedsSidebarRail } from './lib/workspacePanel'
+import { useWorkspacePanelStore } from './stores/workspacePanelStore'
 import { SnippetManager } from './components/Snippets/SnippetManager'
 import { StatsDashboard } from './components/Modal/StatsDashboard'
 import { BatchCommandModal } from './components/Modal/BatchCommandModal'
@@ -417,7 +421,9 @@ function App() {
   const tabStripRef = useTabStripScroll(activeTerminalId)
   // The tab strip shows one work at a time (hooks/useTabGroups.ts)
   const groupView = useTabGroups(!isLocked)
+  const projectHudOpen = useProjectHud(groupView.projectNodes, !isLocked && !isCheckingLock)
   const { projects: localProjects, groups: localGroups } = groupView
+  const localTabLabels = useMemo(() => repeatedLocalTabLabels(localGroups, terminals), [localGroups, terminals])
   useEffect(() => {
     if (isLocked) return
     const tabGroups = localGroups.flatMap(({ key, label, tabIds }) =>
@@ -445,6 +451,17 @@ function App() {
   const { isOpen, setOpen } = useSftpStore()
   const { connect, disconnect } = useSSH()
   const { zenMode, toggleZenMode, browserTabMaxWidth } = useUIStore()
+  const sidebarMode = useUIStore(state => state.sidebarMode)
+  const workspaceOpen = useWorkspacePanelStore(state => state.isOpen)
+  const closeWorkspace = useWorkspacePanelStore(state => state.close)
+  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth)
+  useEffect(() => {
+    const resize = () => setWindowWidth(window.innerWidth)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  const foldSidebarForWorkspace = workspaceOpen && !zenMode && sidebarMode === 'expanded' && workspaceNeedsSidebarRail(windowWidth)
+  const sidebarWidth = sidebarMode === 'compact' || foldSidebarForWorkspace ? SIDEBAR_RAIL_WIDTH : SIDEBAR_WIDTH
 
   // SFTP state for active terminal
   const sftpOpen = activeTerminalId ? isOpen(activeTerminalId) : false
@@ -1766,7 +1783,8 @@ function App() {
     <div className="app-container">
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <TitleBar onSettingsClick={handleOpenSettings} />
-      <div className={`app-main ${zenMode ? 'zen-mode' : ''}`}>
+      <div className={`app-main ${zenMode ? 'zen-mode' : ''}`}
+        style={{ '--sidebar-width': `${SIDEBAR_WIDTH}px`, '--rail-width': `${SIDEBAR_RAIL_WIDTH}px` } as CSSProperties}>
         {zenMode && (
           <div className="zen-mode-indicator">
             Zen Mode · ESC×2로 해제 · Ctrl+Shift+Z
@@ -1774,6 +1792,8 @@ function App() {
         )}
         <Sidebar
           tabGroupView={groupView}
+          localTabLabels={localTabLabels}
+          expandAlongsideTerminal={foldSidebarForWorkspace ? closeWorkspace : undefined}
           onNewConnection={handleNewConnection}
           onQuickConnect={handleQuickConnect}
           onConnectProjectSession={(session, workGroup) => void handleQuickConnect(session, undefined, { workGroup })}
@@ -1805,60 +1825,67 @@ function App() {
               {layout.mode !== 'split' && (
                 <div className="terminal-tabs terminal-tab-header">
                   {workSelector}
-                  <div ref={tabStripRef} className="terminal-tab-items" role="group" aria-label="열린 탭">
+                  <div ref={tabStripRef} className="terminal-tab-items" role="tablist" aria-label="열린 탭">
                     <AnimatePresence initial={false} mode="popLayout">
-                      {terminalArray.filter(([sessionId]) => shownTabs.has(sessionId)).map(([sessionId, terminal]) => (
-                        <motion.div
-                          key={sessionId}
-                          data-tab-id={sessionId}
-                          data-browser-tab={terminal.browser ? '' : undefined}
-                          className={`terminal-tab ${sessionId === activeTerminalId ? 'active' : ''} ${terminal.hasActivity ? 'has-activity' : ''} ${draggingTabId === sessionId ? 'dragging' : ''}`}
-                          onClick={() => setActiveTerminal(sessionId)}
-                          onContextMenu={(e) => handleTabContextMenu(e, sessionId)}
-                          {...middleClickClose(() => void requestCloseTabs([sessionId]))}
-                          draggable
-                          // motion.div treats onDragStart/onDragEnd as its own gesture props
-                          // and never forwards them to the DOM, so use the capture variants
-                          onDragStartCapture={(e) => handleTabDragStart(e, sessionId)}
-                          onDragEndCapture={event => handleTabDragEnd(event, sessionId)}
-                          variants={reducedMotion ? undefined : tabVariants}
-                          initial="hidden"
-                          animate="visible"
-                          exit="exit"
-                          layout={!reducedMotion}
-                          transition={SPRINGS.snappy}
-                          style={sessionId === activeTerminalId && terminal.color ? {
-                            borderColor: terminal.color,
-                            backgroundColor: `${terminal.color}20`,
-                            color: terminal.color,
-                            boxShadow: `inset 0 -2px 0 ${terminal.color}`
-                          } : undefined}
-                        >
-                          {terminal.color && (
-                            <span
-                              className="tab-color-dot"
-                              style={{ backgroundColor: terminal.color }}
-                            />
-                          )}
-                          {terminal.db && <RiDatabase2Line size={13} className="tab-db-icon" aria-label="DB" />}
-                          {terminal.local && <RiComputerLine size={13} className="tab-local-icon" aria-label="로컬" />}
-                          {terminal.browser && <RiGlobalLine size={13} className="tab-local-icon" aria-hidden />}
-                          <span data-tab-label title={terminal.title || `${terminal.username}@${terminal.host}`}>{terminal.title || `${terminal.username}@${terminal.host}`}</span>
-                          {terminal.browser && <BrowserTabWorkIndicator tabId={sessionId} />}
-                          {terminal.local && <DevelopmentTabDots tabId={sessionId} />}
-                          {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={groupView.worktreeForFolder(terminal.local.cwd)} />}
-                          {terminal.local && <AgentTabMessages tabId={sessionId} />}
-                          {sessionId in sessionLogFiles && <span className="tab-log-indicator" role="img" aria-label="로그 저장 중" title={`로그 저장 중: ${sessionLogFiles[sessionId]}`} />}
-                          {terminal.hasActivity && <span className="activity-indicator" />}
-                          <motion.button
-                            className="tab-close"
-                            aria-label="탭 닫기"
-                            onClick={(e) => { e.stopPropagation(); void requestCloseTabs([sessionId]) }}
-                            whileHover={reducedMotion ? undefined : { scale: 1.1 }}
-                            whileTap={reducedMotion ? undefined : { scale: 0.9 }}
-                          >×</motion.button>
-                        </motion.div>
-                      ))}
+                      {terminalArray.filter(([sessionId]) => shownTabs.has(sessionId)).map(([sessionId, terminal]) => {
+                        const tabTitle = terminal.title || (terminal.local ? '로컬 터미널' : `${terminal.username}@${terminal.host}`)
+                        const displayName = localTabLabels.get(sessionId) ?? tabTitle
+                        const selected = sessionId === activeTerminalId
+                        return (
+                          <motion.div
+                            key={sessionId}
+                            data-tab-id={sessionId}
+                            data-browser-tab={terminal.browser ? '' : undefined}
+                            className={`terminal-tab ${sessionId === activeTerminalId ? 'active' : ''} ${terminal.hasActivity ? 'has-activity' : ''} ${draggingTabId === sessionId ? 'dragging' : ''}`}
+                            onClick={() => setActiveTerminal(sessionId)}
+                            onContextMenu={(e) => handleTabContextMenu(e, sessionId)}
+                            {...middleClickClose(() => void requestCloseTabs([sessionId]))}
+                            draggable
+                            // motion.div treats onDragStart/onDragEnd as its own gesture props
+                            // and never forwards them to the DOM, so use the capture variants
+                            onDragStartCapture={(e) => handleTabDragStart(e, sessionId)}
+                            onDragEndCapture={event => handleTabDragEnd(event, sessionId)}
+                            variants={reducedMotion ? undefined : tabVariants}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                            layout={!reducedMotion}
+                            transition={SPRINGS.snappy}
+                            style={sessionId === activeTerminalId && terminal.color ? {
+                              borderColor: terminal.color,
+                              backgroundColor: `${terminal.color}20`,
+                              boxShadow: `inset 0 -2px 0 ${terminal.color}`
+                            } : undefined}
+                          >
+                            {terminal.color && (
+                              <span
+                                className="tab-color-dot"
+                                style={{ backgroundColor: terminal.color }}
+                              />
+                            )}
+                            {terminal.db && <RiDatabase2Line size={13} className="tab-db-icon" aria-label="DB" />}
+                            {terminal.local && <RiComputerLine size={13} className="tab-local-icon" aria-label="로컬" />}
+                            {terminal.browser && <RiGlobalLine size={13} className="tab-local-icon" aria-hidden />}
+                            <button type="button" role="tab" className="terminal-tab-select" data-tab-label aria-selected={selected}
+                              tabIndex={selected ? 0 : -1} title={displayName === tabTitle ? tabTitle : `${displayName} · ${tabTitle}`}
+                              onKeyDown={event => moveTabFocus(event)}>{displayName}</button>
+                            {terminal.browser && <BrowserTabWorkIndicator tabId={sessionId} />}
+                            {terminal.local && <DevelopmentTabDots tabId={sessionId} />}
+                            {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={groupView.worktreeForFolder(terminal.local.cwd)} />}
+                            {terminal.local && <AgentTabMessages tabId={sessionId} />}
+                            {sessionId in sessionLogFiles && <span className="tab-log-indicator" role="img" aria-label="로그 저장 중" title={`로그 저장 중: ${sessionLogFiles[sessionId]}`} />}
+                            {terminal.hasActivity && <span className="activity-indicator" />}
+                            <motion.button
+                              className="tab-close"
+                              type="button" aria-label={`${displayName} 탭 닫기`} title={`${displayName} 탭 닫기`}
+                              tabIndex={selected ? 0 : -1}
+                              onClick={(e) => { e.stopPropagation(); void requestCloseTabs([sessionId]) }}
+                              whileHover={reducedMotion ? undefined : { scale: 1.1 }}
+                              whileTap={reducedMotion ? undefined : { scale: 0.9 }}
+                            >×</motion.button>
+                          </motion.div>
+                        )
+                      })}
                     </AnimatePresence>
                   </div>
                   {/* Outside the strip that scrolls: always in reach however many tabs are open */}
@@ -1919,6 +1946,7 @@ function App() {
                               paneType={index === 0 ? 'primary' : 'secondary'}
                               workSelector={index === 0 ? workSelector : undefined}
                               terminalIds={terminalIds}
+                              localTabLabels={localTabLabels}
                               activeTerminalId={activeId}
                               isActivePane={isFocused}
                               onTabSelect={(terminalId) => {
@@ -2019,9 +2047,9 @@ function App() {
             </>
           )}
         </main>
-        {!zenMode && <WorkspacePanel />}
+        {!zenMode && <WorkspacePanel windowWidth={windowWidth} sidebarWidth={sidebarWidth} />}
       </div>
-      <Footer />
+      <Footer projectHudOpen={projectHudOpen} />
       <WorkOverview groupView={groupView} />
       <McpApprovalDialog />
       <ConfirmDialogHost />

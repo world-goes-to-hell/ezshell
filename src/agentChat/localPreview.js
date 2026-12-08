@@ -3,6 +3,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { isLocalFilePath } = require('../localKeyPath.js')
 const { previewKind } = require('../remoteFiles/fileKind.js')
+const { officeFormatOf, MAX_OFFICE_BYTES } = require('../documentPreview/format')
+const { OfficePreviewError, readOfficePreview } = require('../documentPreview')
 
 const MB = 1024 * 1024
 const TEXT_HEAD_BYTES = MB
@@ -144,12 +146,25 @@ async function readLinkPreview(target, permitted = () => true) {
   }
   if (!stat.isFile()) return { ...metadata, kind: 'unavailable', reason: 'unsupported' }
 
-  const { kind, mime } = previewKind(path.basename(entry.path))
-  const limit = kind === 'text' ? TEXT_MAX_BYTES : MEDIA_MAX_BYTES
+  const name = path.basename(entry.path)
+  const officeFormat = officeFormatOf(name)
+  const { kind, mime } = previewKind(name)
+  const readAsText = !officeFormat && kind === 'text'
+  const limit = officeFormat ? MAX_OFFICE_BYTES : readAsText ? TEXT_MAX_BYTES : MEDIA_MAX_BYTES
   if (stat.size > limit) return { ...metadata, kind: 'unavailable', reason: 'too-large' }
-  const length = kind === 'text' ? Math.min(stat.size, TEXT_HEAD_BYTES) : stat.size
+  const length = readAsText ? Math.min(stat.size, TEXT_HEAD_BYTES) : stat.size
   const data = await readPrefix(entry, length, permitted)
   if (!permitted()) throw new Error('Preview no longer requested')
+  if (officeFormat) {
+    try {
+      const document = await readOfficePreview(officeFormat, data)
+      if (!permitted()) throw new Error('Preview no longer requested')
+      return { ...metadata, kind: 'office', document }
+    } catch (error) {
+      if (!(error instanceof OfficePreviewError) || !permitted()) throw error
+      return { ...metadata, kind: 'unavailable', reason: 'document-error', message: error.userMessage }
+    }
+  }
   if (kind !== 'text') {
     return matchesMedia(data, mime) ? { ...metadata, kind, mime, data } : { ...metadata, kind: 'unavailable', reason: 'unsupported' }
   }

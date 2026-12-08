@@ -1,10 +1,10 @@
-// The slash commands the chat composer lists when a draft starts with "/" (components/AgentChat/
-// SlashCommandMenu.tsx). The CLIs' own commands are listed here; the ones the user made (commands, skills,
-// prompts) come from main (src/agentChat/slashCommands.js). A CLI version can add or drop commands: a
+// Commands and skills listed by the chat composer (components/AgentChat/SlashCommandMenu.tsx).
+// Built-in commands are listed here. Installed commands and skills come from main
+// (src/agentChat/slashCommands.js). A CLI version can add or drop commands: a
 // command missing here can still be typed and sent as it is.
 
 export interface SlashCommand {
-  /** With the slash: "/compact" */
+  /** With the prefix: "/compact" or "$impeccable" */
   name: string
   description: string
   /** Opens a screen of the CLI's own: the pane shows the terminal while it is open */
@@ -89,7 +89,15 @@ export function allSlashCommands(kind: 'claude' | 'codex', custom: readonly Omit
 export function matchSlashCommands(draft: string, commands: readonly SlashCommand[], max = 50): SlashCommand[] | null {
   const typed = /^\/([^\s/]*)$/.exec(draft)
   if (!typed) return null
-  const word = typed[1].toLowerCase()
+  return matchCommandNames(typed[1], commands.filter(command => command.name.startsWith('/')), max)
+}
+
+export function matchSkillCommands(query: string, commands: readonly SlashCommand[], max = 50): SlashCommand[] {
+  return matchCommandNames(query, commands.filter(command => command.name.startsWith('$')), max)
+}
+
+function matchCommandNames(query: string, commands: readonly SlashCommand[], max: number): SlashCommand[] {
+  const word = query.toLowerCase()
   if (!word) return commands.slice(0, max)
   const starts: SlashCommand[] = []
   const contains: SlashCommand[] = []
@@ -101,6 +109,21 @@ export function matchSlashCommands(draft: string, commands: readonly SlashComman
     else if (command.description.toLowerCase().includes(word)) described.push(command)
   }
   return [...starts, ...contains, ...described].slice(0, max)
+}
+
+/** The `$` token at the caret, including any part of the name after the caret. */
+export function skillTokenAt(draft: string, caret: number) {
+  const typed = /(?:^|\s)\$([\w.-]{0,64})$/.exec(draft.slice(0, caret))
+  if (!typed) return null
+  const query = typed[1]
+  const suffixLength = /^[\w.-]*/.exec(draft.slice(caret))?.[0].length ?? 0
+  return { query, from: caret - query.length - 1, to: caret + suffixLength }
+}
+
+export function completeSkill(draft: string, token: NonNullable<ReturnType<typeof skillTokenAt>>, command: SlashCommand) {
+  const after = draft.slice(token.to)
+  const prefix = draft.slice(0, token.from) + command.name + (after ? '' : ' ')
+  return { text: prefix + after, caret: prefix.length }
 }
 
 /** The draft once a command was picked: its name and a space (ready for a value) */

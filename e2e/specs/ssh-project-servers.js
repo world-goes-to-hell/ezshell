@@ -47,13 +47,19 @@ const SESSION = 'e2e-project-server'
     return row?.style.getPropertyValue('--server-color') === '#22c55e' && getComputedStyle(icon).color === 'rgb(34, 197, 94)'
       && getComputedStyle(row, '::before').backgroundColor === 'rgb(34, 197, 94)'
   })()`, 3000))
-  check('with no tab open it is grey', await js(`!${serverRows}[0].querySelector('.local-server-dot').matches('.is-on, .is-off')`))
+  check('with no tab open it has an idle mark and description', await js(`
+    !!${serverRows}[0].querySelector('.local-server-status[data-link-state="idle"]') &&
+    ${serverRows}[0].querySelector('[aria-description="연결 안 됨"]') !== null
+  `))
 
   await js(`${serverRows}[0].querySelector('.local-server-open').click()`)
   check('pressing the server connects it in a tab', await until(`${tabs}.some(t => t.textContent.includes('프로젝트 서버'))`, 20000))
   // 2026-11-20 user requests: the work's open SSH tab is listed in its worktree, and only there
   const workTabRow = name => `[...document.querySelectorAll('.local-worktree [data-work-tab-id]')].find(row => row.textContent.includes(${JSON.stringify(name)}))`
-  check('the server tab is listed under the worktree in the sidebar, with a green dot', await until(`!!${workTabRow('프로젝트 서버')}?.querySelector('.local-terms-dot.is-on')`, 10000))
+  check('the server tab is listed with a connected icon and description', await until(`
+    !!${workTabRow('프로젝트 서버')}?.querySelector('.local-server-status[data-link-state="connected"]') &&
+    ${workTabRow('프로젝트 서버')}.querySelector('.local-terms-open').getAttribute('aria-description') === '연결됨'
+  `, 10000))
   check('and the server is no longer listed twice (the 서버 list keeps the ones to connect)', await until(`${serverRows}.length === 0`, 3000))
   await shot('ssh-project-servers-1-linked')
   // The folded rail: the linked server's tab counts under local work, the quick connect under sessions
@@ -121,7 +127,7 @@ const SESSION = 'e2e-project-server'
   check('opened from the session list, the linked session is a general tab', await until(`(document.querySelector('.tab-group-select-name')?.textContent ?? '일반') === '일반' &&
     ${tabs}.some(t => t.classList.contains('active') && t.textContent.includes('프로젝트 서버'))`, 20000),
     JSON.stringify(await js(`({ group: document.querySelector('.tab-group-select-name')?.textContent, tabs: ${tabs}.map(t => t.textContent) })`)))
-  check('it is not listed in the work, whose 서버 row stays to connect', await js(`!document.querySelector('.local-worktree [data-work-tab-id]') && ${serverRows}.length === 1 && !${serverRows}[0].querySelector('.local-server-dot.is-on')`))
+  check('it is not listed in the work, whose 서버 row stays to connect', await js(`!document.querySelector('.local-worktree [data-work-tab-id]') && ${serverRows}.length === 1 && !!${serverRows}[0].querySelector('.local-server-status[data-link-state="idle"]')`))
   const fromList = await js(`${tabs}.find(t => t.classList.contains('active')).dataset.tabId`)
   await js(`document.querySelector('.terminal-tab[data-tab-id="${fromList}"] .tab-close, .terminal-tab[data-tab-id="${fromList}"] [aria-label*="닫기"]')?.click()`)
   await until(`!document.querySelector('.terminal-tab[data-tab-id="${fromList}"]')`, 5000)
@@ -161,7 +167,7 @@ const SESSION = 'e2e-project-server'
   const assigned = localServer(other, SESSION)
   const otherProject = `[...document.querySelectorAll('.local-project')].find(project => project.dataset.projectFolder === ${JSON.stringify(other)})`
   check('the picked session\'s tab is listed in that work (current, connected) and the saved source row stays idle', await until(`
-    !!${otherProject}?.querySelector(${JSON.stringify(`[data-work-tab-id="${pickedTab}"] .local-terms-row.is-current .local-terms-dot.is-on`)}) && !${assigned} &&
+    !!${otherProject}?.querySelector(${JSON.stringify(`[data-work-tab-id="${pickedTab}"] .local-terms-row.is-current .local-server-status[data-link-state="connected"]`)}) && !${assigned} &&
     ${sourceSession}?.getAttribute('aria-selected') === 'false' &&
     !${sourceSession}.querySelector('.session-tab-badge--connected')
   `))

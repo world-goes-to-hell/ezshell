@@ -223,7 +223,7 @@ describe('telling agents (user decisions of 2026-11-28)', () => {
     await vi.advanceTimersByTimeAsync(0)
   }
 
-  it('tells the agent that changed a file another agent changed before, once', async () => {
+  it('tells the later editor once when both edited the same file during their overlapping turns', async () => {
     await start()
     changed = ['d.js']
     await edit('claude-2', 'd.js', 'toolu_1')
@@ -234,6 +234,73 @@ describe('telling agents (user decisions of 2026-11-28)', () => {
     expect(sent).toHaveLength(1)
     await edit('claude-2', 'd.js', 'toolu_2') // the other way round is a new pair
     expect(sent.map(message => message.id)).toEqual(['codex-5', 'claude-2'])
+  })
+
+  it('keeps both owners without alerting after a completed turn hands off the file', async () => {
+    changed = ['d.js']
+    hook('claude-2', 'UserPromptSubmit')
+    await vi.advanceTimersByTimeAsync(0)
+    await edit('claude-2', 'd.js', 'toolu_1')
+    hook('claude-2', 'Stop')
+    hook('codex-5', 'UserPromptSubmit')
+    await vi.advanceTimersByTimeAsync(0)
+    await edit('codex-5', 'd.js', 'call_1')
+    expect(sent).toEqual([])
+    expect((await list(TOP))[0].agents.map(agent => agent.id)).toEqual(['codex-5', 'claude-2'])
+  })
+
+  it('does not treat a write from before the other agent started as concurrent', async () => {
+    changed = ['d.js']
+    hook('claude-2', 'UserPromptSubmit')
+    await vi.advanceTimersByTimeAsync(0)
+    await edit('claude-2', 'd.js', 'toolu_1')
+    hook('codex-5', 'UserPromptSubmit')
+    await vi.advanceTimersByTimeAsync(0)
+    await edit('codex-5', 'd.js', 'call_1')
+    expect(sent).toEqual([])
+  })
+
+  it('ends the old turn at the next prompt even if its Stop was missing', async () => {
+    await start()
+    changed = ['d.js']
+    await edit('claude-2', 'd.js', 'toolu_1')
+    hook('claude-2', 'UserPromptSubmit')
+    await advance(1)
+    await edit('codex-5', 'd.js', 'call_1')
+    expect(sent).toEqual([])
+  })
+
+  it('does not turn a previous ambiguous write into a confirmed overlap', async () => {
+    await start()
+    changed = ['d.js']
+    hook('claude-2', 'PreToolUse', { toolUseId: 'toolu_1', tool: 'Edit' })
+    hook('codex-5', 'PreToolUse', { toolUseId: 'call_1', tool: 'apply_patch' })
+    write('d.js')
+    hook('claude-2', 'PostToolUse', { toolUseId: 'toolu_1' })
+    hook('codex-5', 'PostToolUse', { toolUseId: 'call_1' })
+    await advance(3500)
+    await edit('codex-5', 'd.js', 'call_2')
+    expect(sent).toEqual([])
+  })
+
+  it('does not notify on attribution to a shell, a late hook or an unconfirmed edit', async () => {
+    await start()
+    changed = ['shell.js', 'late.js', 'stopped.js']
+    for (const [index, file] of changed.entries()) await edit('claude-2', file, `toolu_${index}`)
+    hook('codex-5', 'PreToolUse', { toolUseId: 'call_shell' })
+    write('shell.js')
+    hook('codex-5', 'PostToolUse', { toolUseId: 'call_shell' })
+    await advance(3500)
+    write('late.js')
+    await advance(700)
+    hook('codex-5', 'PreToolUse', { toolUseId: 'call_late', tool: 'apply_patch' })
+    hook('codex-5', 'PostToolUse', { toolUseId: 'call_late' })
+    await advance(3500)
+    hook('codex-5', 'PreToolUse', { toolUseId: 'call_stopped', tool: 'apply_patch' })
+    write('stopped.js')
+    hook('codex-5', 'Stop')
+    await advance(3500)
+    expect(sent).toEqual([])
   })
 
   it('says nothing once the first change was committed (Git wrote its index)', async () => {

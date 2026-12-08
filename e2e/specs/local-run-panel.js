@@ -51,6 +51,7 @@ fs.writeFileSync(path.join(folder, 'backend', 'service.cjs'), `
   const select = `document.querySelector('select[aria-label="실행 프로젝트"]')`
   const rows = `[...document.querySelectorAll('[data-workspace-run]')]`
   const confirm = `document.querySelector('.run-command-dialog .btn-primary')`
+  const stopConfirm = `document.querySelector('.confirm-dialog')`
   const wait = async (condition, ms) => {
     if (!await until(condition, ms)) throw new Error(condition)
   }
@@ -116,6 +117,9 @@ fs.writeFileSync(path.join(folder, 'backend', 'service.cjs'), `
     await enter()
     check('Enter opens the shared row actions', await until(`
       !!document.querySelector('[role=menu]') && document.querySelector('[role=menu]').textContent.includes('실행 진단')`))
+    check('the row menu shows available shortcuts and the table explains row controls', await js(`
+      [...document.querySelectorAll('[role=menu] kbd')].some(key => key.textContent === 'Space') &&
+      document.getElementById(document.querySelector('.workspace-runs-table').getAttribute('aria-describedby'))?.textContent.includes('Enter')`))
     await driver.pick('늘 보이기')
     check('pin changes are shown in the table', await until(`!!${row(checkout)}?.querySelector('[aria-label="고정됨"]')`))
     await js(`${search}.focus()`)
@@ -160,8 +164,12 @@ fs.writeFileSync(path.join(folder, 'backend', 'service.cjs'), `
     check('pointer leaving still holds the order while a row has focus', await js(`${rows}[0] !== ${row(broken)}`))
     await js(`${search}.focus()`)
     check('leaving the table moves the crashed service to the top', await until(`${rows}[0] === ${row(broken)}`))
-    await js(`${panel}.querySelector('button[data-run-status="crashed"]').click()`)
-    check('the crash counter filters the table', await until(`${rows}.length === 1 && ${rows}[0] === ${row(broken)}`))
+    const crashFilter = `${panel}.querySelector('button[data-run-status="crashed"]')`
+    check('the crash filter names the state and its count', await js(`${crashFilter}.textContent.trim() === '비정상 종료 1개'`))
+    await js(`${crashFilter}.click()`)
+    check('the crash filter shows only the failed service and offers direct access to its log', await until(`
+      ${rows}.length === 1 && ${rows}[0] === ${row(broken)} &&
+      ${row(broken)}.querySelector('[data-run-action="log"]')?.textContent.trim() === '로그 보기'`))
     await js(`${search}.focus()`)
     await key('Escape', 'Escape', 27)
 
@@ -174,12 +182,25 @@ fs.writeFileSync(path.join(folder, 'backend', 'service.cjs'), `
     check('a paused batch exposes log, skip, cancel and retry', await until(`
       [...document.querySelectorAll('.workspace-runs-recovery button')].map(button => button.textContent.trim()).join('|') ===
         '로그 보기|건너뛰고 계속|취소|다시 시도'`))
+    await setSearch('infra')
+    await wait(`${rows}.length === 1 && ${mainButton('stopAll')}.textContent.trim() === '프로젝트 전체 중지 · 2개'`)
+    await js(`${mainButton('stopAll')}.click()`)
+    check('project stop previews a queued service hidden by search', await until(`
+      ${stopConfirm}?.textContent.includes('숨겨진 1개') && ${stopConfirm}.textContent.includes('checkout-api')`))
+    await js(`${stopConfirm}.querySelector('.btn-secondary').click()`)
+    await wait(`!document.querySelector('.confirm-dialog') && !!${panel}.querySelector('[data-run-action="retryOrder"]')`)
+    await setSearch('')
     fs.writeFileSync(path.join(backend, 'ready'), '')
     await js(`${panel}.querySelector('[data-run-action="retryOrder"]').click()`)
     check('retry continues to the second stage after the first gate is satisfied', await until(`
       ${row(checkout)}?.dataset.runStatus === 'running' && !${panel}.querySelector('progress')`))
+    await setSearch('checkout')
+    await wait(`${rows}.length === 1 && ${rows}[0] === ${row(checkout)}`)
     await js(`${mainButton('stopAll')}.click()`)
-    check('all stop stops the active services', await until(`${row(infra)}?.dataset.runStatus === 'stopped' &&
+    await wait(`${stopConfirm}?.textContent.includes('숨겨진 1개') && ${stopConfirm}.textContent.includes('infra')`)
+    await js(`${stopConfirm}.querySelector('.btn-danger').click()`)
+    await setSearch('')
+    check('confirmed project stop includes running services hidden by search', await until(`${row(infra)}?.dataset.runStatus === 'stopped' &&
       ${row(checkout)}?.dataset.runStatus === 'stopped'`))
     await choose(select, other)
     check('changing projects selects that project’s own configuration list', await until(`${panel}.textContent.includes('등록된 실행 구성이 없습니다.')`))

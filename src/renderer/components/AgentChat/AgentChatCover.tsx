@@ -42,7 +42,7 @@ import { AskQuestionCard, AskQuestionSummary } from './AskQuestionCard'
 import { CommandOutput } from './CodexMcpOutput'
 import { answerableAskItem, pendingAskItem } from '../../lib/askQuestion'
 import { useAskQuestionStore } from '../../stores/askQuestionStore'
-import { allSlashCommands, draftFor, isSlashCommand, matchSlashCommands, type SlashCommand } from '../../lib/slashCommands'
+import { allSlashCommands, completeSkill, draftFor, isSlashCommand, matchSkillCommands, matchSlashCommands, skillTokenAt, type SlashCommand } from '../../lib/slashCommands'
 import { useAgentScreenReturnStore } from '../../stores/agentScreenReturnStore'
 import { useAgentScreenWatch } from './useAgentScreenWatch'
 import { ClaudeProfileMenu } from './ClaudeProfileMenu'
@@ -526,25 +526,32 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
     // Answered (the result came), or gone: the card's sending state ends with it
     if (askSending && pendingAsk?.id !== askSending.itemId) setAskSending(shellId, null)
   }, [askSending, pendingAsk, setAskSending, shellId])
-  // The slash command list over the composer: the CLI's own commands, and the user's (read once, when first needed)
-  const [customCommands, setCustomCommands] = useState<SlashCommand[] | null>(null)
-  const [slashIndex, setSlashIndex] = useState(0)
-  const [slashClosedFor, setSlashClosedFor] = useState<string | null>(null)
+  const [loadedCommands, setLoadedCommands] = useState<{ shellId: string; list: SlashCommand[] } | null>(null)
+  const [completionIndex, setCompletionIndex] = useState(0)
+  const [caret, setCaret] = useState(0)
+  const [closedCompletion, setClosedCompletion] = useState<{ draft: string; caret: number } | null>(null)
+  const customCommands = loadedCommands?.shellId === shellId ? loadedCommands.list : null
   const slashTyping = Boolean(interactiveKind) && !composerBlocked && draft.startsWith('/') && !draftImages.images.length && !quotes.length
+  const skillToken = interactiveKind === 'codex' && !composerBlocked && !slashTyping ? skillTokenAt(draft, caret) : null
+  // Read skills again each time the picker opens so an installation in another terminal appears here.
+  const shouldLoadCommands = Boolean(skillToken) || (slashTyping && !customCommands)
   useEffect(() => {
-    if (!slashTyping || customCommands || !window.electronAPI.agentChatSlashCommands) return
+    if (!shouldLoadCommands || !window.electronAPI.agentChatSlashCommands) return
     let live = true
     window.electronAPI.agentChatSlashCommands(shellId)
-      .then(list => { if (live) setCustomCommands(list) })
-      .catch(() => { if (live) setCustomCommands([]) })
+      .then(list => { if (live) setLoadedCommands({ shellId, list }) })
+      .catch(() => { if (live) setLoadedCommands({ shellId, list: [] }) })
     return () => { live = false }
-  }, [customCommands, shellId, slashTyping])
-  const slashMatches = useMemo(() => {
-    if (!interactiveKind || !slashTyping || slashClosedFor === draft) return null
-    const matches = matchSlashCommands(draft, allSlashCommands(interactiveKind, customCommands ?? []))
+  }, [shellId, shouldLoadCommands])
+  const skillQuery = skillToken?.query
+  const completionMatches = useMemo(() => {
+    if (!interactiveKind || (closedCompletion?.draft === draft && closedCompletion.caret === caret)) return null
+    const matches = skillQuery !== undefined ? matchSkillCommands(skillQuery, customCommands ?? [])
+      : slashTyping ? matchSlashCommands(draft, allSlashCommands(interactiveKind, customCommands ?? [])) : null
     return matches?.length ? matches : null
-  }, [customCommands, draft, interactiveKind, slashClosedFor, slashTyping])
-  useEffect(() => { setSlashIndex(0) }, [draft])
+  }, [caret, closedCompletion, customCommands, draft, interactiveKind, skillQuery, slashTyping])
+  const activeCompletion = completionMatches ? Math.min(completionIndex, completionMatches.length - 1) : 0
+  useEffect(() => { setCompletionIndex(0) }, [draft, caret])
   const isOver = chat?.state === 'ended' || (!agent && !antigravity)
   // A screen of the CLI's own (not a question) took the composer's place: the terminal shows it. Not while
   // Claude's question waits or its answer is being keyed in (its dialog has its own card and terminal way
@@ -893,6 +900,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
   const placeDraft = (box: HTMLTextAreaElement, text: string, caret: number) => {
     box.value = text
     box.setSelectionRange(caret, caret)
+    setCaret(caret)
     setDraft(text)
   }
 
@@ -1160,9 +1168,16 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
     }
   }
 
-  /** A command picked from the list: one that takes a value waits for it, the others go at once */
-  const pickCommand = (command: SlashCommand) => {
-    if (command.args) setDraft(draftFor(command))
+  const pickCommand = (command: SlashCommand, completeOnly = false) => {
+    const box = boxRef.current
+    if (skillToken && box) {
+      const completed = completeSkill(draft, skillToken, command)
+      placeDraft(box, completed.text, completed.caret)
+      setClosedCompletion({ draft: completed.text, caret: completed.caret })
+      box.focus()
+      return
+    }
+    if (command.args || completeOnly) setDraft(draftFor(command))
     else void send({ override: command.name })
     boxRef.current?.focus()
   }
@@ -1170,18 +1185,18 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Korean input: Enter that ends a composition is not a send
     if (composerBlocked || event.nativeEvent.isComposing) return
-    if (slashMatches && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (completionMatches && !event.altKey && !event.ctrlKey && !event.metaKey) {
       const plain = !event.shiftKey
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
-        setSlashIndex(index => (index + step + slashMatches.length) % slashMatches.length)
+        setCompletionIndex((activeCompletion + step + completionMatches.length) % completionMatches.length)
         return
       }
-      const picked = slashMatches[Math.min(slashIndex, slashMatches.length - 1)]
+      const picked = completionMatches[activeCompletion]
       if (event.key === 'Tab' && plain) {
         event.preventDefault()
-        setDraft(draftFor(picked))
+        pickCommand(picked, true)
         return
       }
       if (event.key === 'Enter' && plain) {
@@ -1192,7 +1207,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        setSlashClosedFor(draft)
+        setClosedCompletion({ draft, caret })
         return
       }
     }
@@ -1499,9 +1514,9 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
               ))}
             </div>
           )}
-          {slashMatches && (
-            <SlashCommandMenu id={`agent-chat-slash-${shellId}`} commands={slashMatches} active={Math.min(slashIndex, slashMatches.length - 1)}
-              onPick={pickCommand} onHover={setSlashIndex} />
+          {completionMatches && (
+            <SlashCommandMenu id={`agent-chat-slash-${shellId}`} commands={completionMatches} active={activeCompletion}
+              onPick={pickCommand} onHover={setCompletionIndex} skills={Boolean(skillToken)} />
           )}
           <div className="agent-chat-composer-row">
             {!antigravity && window.electronAPI.agentChatPickImages && (
@@ -1519,13 +1534,18 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
               readOnly={sending || composerBlocked}
               aria-disabled={composerBlocked || undefined}
               placeholder={`${agentName}에게 보내기 (Enter 보내기, Shift+Enter 줄바꿈)`}
-              onChange={event => setDraft(event.target.value)}
+              onChange={event => {
+                setDraft(event.currentTarget.value)
+                setCaret(event.currentTarget.selectionStart)
+                setClosedCompletion(null)
+              }}
+              onSelect={event => setCaret(event.currentTarget.selectionStart)}
               onPaste={onPaste}
               onKeyDown={onKeyDown}
               aria-label="에이전트에게 보낼 글"
               aria-autocomplete={interactiveKind ? 'list' : undefined}
-              aria-controls={slashMatches ? `agent-chat-slash-${shellId}` : undefined}
-              aria-activedescendant={slashMatches ? `agent-chat-slash-${shellId}-${Math.min(slashIndex, slashMatches.length - 1)}` : undefined}
+              aria-controls={completionMatches ? `agent-chat-slash-${shellId}` : undefined}
+              aria-activedescendant={completionMatches ? `agent-chat-slash-${shellId}-${activeCompletion}` : undefined}
             />
             {!antigravity && (canStop || stopping) && (
               <button type="button" className="agent-chat-stop" onClick={() => void stop()} disabled={stopping} title="지금 작업 중지 (Esc)">

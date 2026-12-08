@@ -24,7 +24,7 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     await main.js(`${themeCategory}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`)
     await selectThemeTab(main, '앱 테마')
     const originalThemeName = await main.js(`${q('.theme-card-main[aria-pressed=true] .theme-name')}.textContent`)
-    await press(main, '.theme-action-btn-primary')
+    await main.js(`[...document.querySelectorAll('.theme-action-btn')].find(button => button.textContent.trim() === '커스텀 테마 만들기').click()`)
     if (!await main.until('!!' + q('#theme-editor-name'))) throw new Error('no theme editor')
     await main.js(`(${SET})(${q('#theme-editor-name')}, '로켓챗 테스트 테마')`)
     await main.js(`(${SET})(${q('.theme-editor-color-grid .color-picker-text')}, '#172733')`)
@@ -32,7 +32,7 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     if (!await main.until(`document.documentElement.dataset.theme.startsWith('custom-')`)) throw new Error('custom theme was not saved')
     const customThemeId = await main.js('document.documentElement.dataset.theme')
     await main.js(`[...document.querySelectorAll('.theme-card-main')].find(card => card.querySelector('.theme-name').textContent === ${JSON.stringify(originalThemeName)}).click()`)
-    await press(main, '.settings-modal [aria-label="Close"]')
+    await press(main, '.settings-modal [aria-label="설정 닫기"]')
     const settings = { enabled: true, baseUrl: server.baseUrl, userId: 'user1', token: server.token }
     const configured = await main.js(`window.electronAPI.rocketChatSettingsSave(${JSON.stringify(settings)})`)
     if (!configured.success) throw new Error('the Rocket.Chat fixture could not be enabled')
@@ -49,12 +49,19 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     await press(main, '.rocketchat-room [title="검토 토론"]')
     const discussionAuthor = '.rocketchat-author[aria-label="하나 프로필 보기"]'
     if (!await main.until('!!' + q(discussionAuthor))) throw new Error('no discussion profile')
-    server.addIncoming('discussionAvatar', '프로필 사진 테스트', { roomId: 'discussion1', username: 'duri', name: '두리' })
-    const senderAvatar = '[data-message-id="discussionAvatar"] button.rocketchat-avatar'
+    server.addIncoming('discussionAvatar', '@7024, @7031\n프로필 사진 테스트', {
+      roomId: 'discussion1', username: 'duri', name: '두리',
+      mentions: [{ _id: 'user4', username: '7024', name: '테스트 사용자' }, { _id: 'user5', username: '7031' }]
+    })
+    const discussionMessage = '[data-message-id="discussionAvatar"]'
+    const senderAvatar = discussionMessage + ' button.rocketchat-avatar'
     if (!await main.until('!!' + q(senderAvatar))) throw new Error('no new discussion avatar')
     await main.js(`${q(senderAvatar)}.scrollIntoView({ block: 'center' })`)
     check('the discussion shows the sender avatar by the message', await main.until(
       `${q(senderAvatar + ' img')}?.naturalWidth > 0`))
+    check('a live message displays named numeric mentions and falls back to the original handle', await main.until(
+      `${q(discussionMessage + ' .rocketchat-message-text')}?.textContent === ${JSON.stringify('@테스트 사용자, @7031\n프로필 사진 테스트')} &&
+      ${q(discussionMessage + ' .rocketchat-message-mention')}?.textContent === '@테스트 사용자'`))
     const mentionPopup = '.rocketchat-mention-popup'
     const inlineInput = '.rocketchat-picker textarea'
     await main.js(`${q(inlineInput)}.focus()`)
@@ -103,6 +110,19 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
       await chat.js(`${choice}.scrollIntoView({ block: 'nearest' })`)
       await chat.click(...await chat.center(choice))
     }
+    const windowColors = `(() => {
+      const getBackground = selector => getComputedStyle(document.querySelector(selector)).backgroundColor
+      return [
+        getComputedStyle(document.body).colorScheme,
+        getBackground('.rocketchat-window'),
+        getBackground('.rocketchat-window > .title-bar'),
+        getBackground('.rocketchat-window-sidebar .rocketchat-room-group'),
+        getBackground('.rocketchat-window-tab[data-active="true"]'),
+        getBackground('#rocketchat-panel-room1 .rocketchat-messages')
+      ]
+    })()`
+    const appWindowColors = await chat.js(windowColors)
+    const mainBackground = await main.js('getComputedStyle(document.body).backgroundColor')
     await chooseTheme('로켓챗 테스트 테마')
     check('a custom theme made in app settings applies to detached chat and saves across windows', await chat.until(`
       ${q(panel('room1'))}?.dataset.chatTheme === ${JSON.stringify(customThemeId)} &&
@@ -110,15 +130,23 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
       document.documentElement.dataset.theme !== ${JSON.stringify(customThemeId)}`) &&
       await main.js(`localStorage.getItem('ezshell.rocketchat.theme')`) === customThemeId)
     await chat.shot('rocketchat-custom-theme')
-    await chooseTheme('앱 테마 따르기')
-    check('choosing to follow the app restores its palette in the detached chat', await chat.until(`
-      ${q(panel('room1'))}?.dataset.chatTheme === 'app' && !${q(panel('room1'))}.style.getPropertyValue('--bg-primary')`))
-    await chat.shot('rocketchat-history-no-count')
+    await chooseTheme('카톡 모드')
+    const kakaoColors = ['light', 'rgb(255, 255, 255)', 'rgb(234, 240, 247)', 'rgb(234, 240, 247)', 'rgb(245, 248, 252)', 'rgb(245, 248, 252)']
+    check('a chat preset repaints the whole detached window including its title, room list and tabs', await chat.until(`
+      ${q('.rocketchat-window')}?.dataset.chatTheme === 'chat-kakao' &&
+      JSON.stringify(${windowColors}) === ${JSON.stringify(JSON.stringify(kakaoColors))}`) &&
+      await main.js('getComputedStyle(document.body).backgroundColor') === mainBackground)
+    await chat.shot('rocketchat-detached-full-theme')
     await press(chat, '[aria-label="받은 문서.pdf 미리보기"]')
     check('PDF preview works in the detached chat as well', await chat.until(
       q('.rocketchat-attachment-preview iframe[title="받은 문서.pdf"]') + '?.src.startsWith("blob:")'))
     await press(chat, '.rocketchat-attachment-preview [aria-label="미리보기 닫기"]')
     await press(chat, '[aria-label="받은 표.xlsx 미리보기"]')
+    const attachmentPreview = q('.rocketchat-attachment-preview')
+    check('an attachment dialog outside the chat panel inherits the detached palette', await chat.until(`
+      ${attachmentPreview} && !${attachmentPreview}.closest('.rocketchat-window') &&
+      getComputedStyle(${attachmentPreview}).backgroundColor === 'rgb(255, 255, 255)' &&
+      getComputedStyle(${attachmentPreview}).colorScheme === 'light'`))
     const workbookPreview = '.rocketchat-attachment-preview .office-sheets'
     const cellPicture = workbookPreview + ' [aria-label="C3 이미지 보기"]'
     check('the attached workbook displays both kinds of embedded sheet pictures', await chat.until(
@@ -134,7 +162,32 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
     await press(chat, pictureDialog + ' [aria-label="이미지 닫기"]')
     check('closing a sheet picture returns focus to the workbook without closing it', await chat.until(
       `!${q(pictureDialog)} && document.activeElement === ${q(cellPicture)}`))
+    const longCell = workbookPreview + ' [aria-label="D2 셀 내용 보기"]'
+    const textDialog = '.office-sheet-value-dialog'
+    await chat.click(...await chat.center(q(longCell)))
+    check('a sheet cell opens its text above the attachment preview', await chat.until(`(() => {
+      const body = ${q(textDialog + ' .office-sheet-value-body')}
+      if (!body?.textContent.endsWith('마지막 값 <확인>')) return false
+      const rect = body.getBoundingClientRect()
+      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === body
+    })()`))
+    await press(chat, textDialog + ' [aria-label="셀 내용 닫기"]')
+    check('closing the cell text returns focus to the selected cell in the attachment', await chat.until(
+      `!${q(textDialog)} && document.activeElement === ${q(longCell)}`))
+    const linkedCell = workbookPreview + ' [aria-label="C2 셀 내용 보기"]'
+    await chat.click(...await chat.center(q(linkedCell)))
+    check('the named link in an attached workbook exposes its destination', await chat.until(
+      `${q(textDialog + ' .preview-web-address')}?.textContent === 'https://example.invalid/preview-guide'`))
+    await chat.click(...await chat.center(q(textDialog + ' .preview-web-link button')))
+    check('the browser action is available in detached chat and leaves the attachment open', await chat.until(
+      `!${q(textDialog)} && !!${attachmentPreview} && document.activeElement === ${q(linkedCell)}`))
     await press(chat, '.rocketchat-attachment-preview [aria-label="미리보기 닫기"]')
+    await chooseTheme('앱 테마 따르기')
+    check('following the app restores its palette throughout the detached window', await chat.until(`
+      ${q('.rocketchat-window')}?.dataset.chatTheme === 'app' &&
+      !document.body.style.getPropertyValue('--bg-primary') &&
+      JSON.stringify(${windowColors}) === ${JSON.stringify(JSON.stringify(appWindowColors))}`))
+    await chat.shot('rocketchat-history-no-count')
     await press(chat, '[aria-label="받은 화면.png 이미지 보기"]')
     const imageStage = q('.rocketchat-image-stage')
     await chat.until(`${imageStage}?.querySelector('img')?.naturalWidth === 256 && !${q('[aria-label="이미지 확대"]')}?.disabled`)
@@ -200,9 +253,9 @@ const setDraft = (driver, selector, text, caret = text.length) => driver.js(`(()
       `${q(input('channel1'))}.value === ${JSON.stringify(sent)} && !${q(mentionPopup)}`) &&
       ![...server.posted.values()].some(message => message.rid === 'channel1'))
     await press(chat, panel('channel1') + ' button[type=submit]')
-    check('sending in a tab posts to the correct room and styles the confirmed mention', await chat.until(
-      `${q(panel('channel1') + ' .rocketchat-message-text')}?.textContent === ${JSON.stringify(sent)} &&
-      ${q(panel('channel1') + ' .rocketchat-message-mention')}?.textContent === '@hana'`) &&
+    check('sending in a tab posts the username and displays the confirmed mention by name', await chat.until(
+      `${q(panel('channel1') + ' .rocketchat-message-text')}?.textContent === ${JSON.stringify('별도 채팅창에서 @하나 확인해 주세요')} &&
+      ${q(panel('channel1') + ' .rocketchat-message-mention')}?.textContent === '@하나'`) &&
       [...server.posted.values()].some(message => message.rid === 'channel1' && message.msg === sent))
 
     await press(main, firstRoom)

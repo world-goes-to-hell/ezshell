@@ -29,6 +29,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setShortcutRecording: (recording) => ipcRenderer.send('shortcut-recording', recording),
   showWorkOverview: (requestId) => ipcRenderer.invoke('work-overview-show', requestId),
   hideWorkOverview: () => ipcRenderer.send('work-overview-hide'),
+  projectHudIsOpen: () => ipcRenderer.invoke('project-hud-is-open'),
+  projectHudToggle: () => ipcRenderer.invoke('project-hud-toggle'),
+  publishProjectHud: (state) => ipcRenderer.send('project-hud-publish', state),
+  onProjectHudOpenChanged: (callback) => {
+    const listener = (_event, open) => callback(open);
+    ipcRenderer.on('project-hud-open-changed', listener);
+    return () => ipcRenderer.removeListener('project-hud-open-changed', listener);
+  },
+  onProjectHudNavigated: (callback) => {
+    const listener = (_event, target) => callback(target);
+    ipcRenderer.on('project-hud-navigated', listener);
+    return () => ipcRenderer.removeListener('project-hud-navigated', listener);
+  },
   // The work overview shortcut, for the helper that hears it while another program is in front
   setWorkOverviewKey: (keys) => ipcRenderer.send('work-overview-key', keys),
   setQuickCaptureKeys: (keys) => ipcRenderer.send('quick-capture-keys', keys),

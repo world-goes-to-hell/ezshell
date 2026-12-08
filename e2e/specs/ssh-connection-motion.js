@@ -222,7 +222,7 @@ const { check, finish } = createChecks()
   `))
 
   await openThemes()
-  await js(`document.querySelector('.theme-action-btn-primary').click()`)
+  await js(`[...document.querySelectorAll('.theme-action-btn')].find(button => button.textContent.trim() === '커스텀 테마 만들기').click()`)
   await until(`!!document.querySelector('#theme-editor-name')`)
   await js(`(() => {
     const set = ${SET}

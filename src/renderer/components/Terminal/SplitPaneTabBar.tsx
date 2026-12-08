@@ -7,6 +7,7 @@ import { readableTextColor } from '../../lib/colorContrast'
 import type { WorktreeNode } from '../Sidebar/LocalProjectsTree'
 import { TabWorktreeBadge } from './TabWorktreeBadge'
 import { useTabStripScroll } from '../../hooks/useTabStripScroll'
+import { moveTabFocus } from '../../lib/tabListKeys'
 import { DevelopmentTabDots } from './DevelopmentRunStatus'
 import { middleClickClose } from '../../lib/middleClickClose'
 import { BrowserTabWorkIndicator } from '../Browser/BrowserAgentControls'
@@ -14,6 +15,7 @@ import { BrowserTabWorkIndicator } from '../Browser/BrowserAgentControls'
 interface SplitPaneTabBarProps {
   paneType: 'primary' | 'secondary'
   terminalIds: string[]
+  localTabLabels: ReadonlyMap<string, string>
   activeTerminalId: string | null
   isActivePane: boolean  // 이 pane이 현재 포커스 상태인지
   onTabSelect: (terminalId: string) => void
@@ -34,6 +36,7 @@ interface SplitPaneTabBarProps {
 
 export function SplitPaneTabBar({
   terminalIds,
+  localTabLabels,
   activeTerminalId,
   isActivePane,
   onTabSelect,
@@ -66,13 +69,14 @@ export function SplitPaneTabBar({
       style={headerBorderColor ? { borderBottomColor: headerBorderColor } : undefined}
     >
       {workSelector}
-      <div ref={stripRef} className="split-pane-tabs">
+      <div ref={stripRef} className="split-pane-tabs" role="tablist" aria-label="분할 화면의 열린 탭">
         {terminalIds.map(terminalId => {
           const terminal = terminals.get(terminalId)
           if (!terminal) return null
 
           const isActive = terminalId === activeTerminalId
-          const displayName = terminal.title || `${terminal.username}@${terminal.host}`
+          const tabTitle = terminal.title || (terminal.local ? '로컬 터미널' : `${terminal.username}@${terminal.host}`)
+          const displayName = localTabLabels.get(terminalId) ?? tabTitle
 
           // Session color is an identity cue (e.g. dev vs prod), not a selection cue:
           // - active tab of the focused pane: filled with the session color
@@ -104,13 +108,14 @@ export function SplitPaneTabBar({
               onClick={() => onTabSelect(terminalId)}
               onContextMenu={event => onTabContextMenu?.(event, terminalId)}
               {...middleClickClose(() => onTabClose(terminalId))}
-              title={displayName}
+              title={displayName === tabTitle ? tabTitle : `${displayName} · ${tabTitle}`}
               style={tabStyle}
             >
               {terminal.db && <RiDatabase2Line size={12} className="tab-db-icon" aria-label="DB" />}
               {terminal.local && <RiComputerLine size={12} className="tab-local-icon" aria-label="로컬" />}
               {terminal.browser && <RiGlobalLine size={12} className="tab-local-icon" aria-hidden />}
-              <span className="split-pane-tab-name" data-tab-label>{displayName}</span>
+              <button type="button" role="tab" className="split-pane-tab-name terminal-tab-select" data-tab-label
+                aria-selected={isActive} tabIndex={isActive ? 0 : -1} onKeyDown={event => moveTabFocus(event)}>{displayName}</button>
               {terminal.browser && <BrowserTabWorkIndicator tabId={terminalId} />}
               {terminal.local && <DevelopmentTabDots tabId={terminalId} />}
               {terminal.local?.cwd && <TabWorktreeBadge cwd={terminal.local.cwd} worktree={worktreeForFolder(terminal.local.cwd)} />}
@@ -123,8 +128,8 @@ export function SplitPaneTabBar({
                   e.stopPropagation()
                   onTabClose(terminalId)
                 }}
-                title="탭 닫기"
-                aria-label="탭 닫기"
+                type="button" title={`${displayName} 탭 닫기`}
+                aria-label={`${displayName} 탭 닫기`} tabIndex={isActive ? 0 : -1}
               >
                 <RiCloseLine size={16} />
               </button>

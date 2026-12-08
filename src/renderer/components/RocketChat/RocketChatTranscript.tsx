@@ -19,8 +19,34 @@ const formatTime = new Intl.DateTimeFormat('ko-KR', {
 
 export const author = (message: RocketChatMessage) => message.name || message.user || '보낸 사람 알 수 없음'
 
+function ThreadReference({ root, expanded, panelId, open }: {
+  root?: RocketChatMessage
+  expanded: boolean
+  panelId?: string
+  open?: (trigger: HTMLButtonElement) => void
+}) {
+  const name = root ? `원글 · ${author(root)}` : '스레드 답글'
+  const text = (root?.body ?? root?.text)?.trim().replace(/\s+/g, ' ')
+  const attachment = root?.attachments[0]?.title
+  const excerpt = root ? (text || (attachment ? `첨부 · ${attachment}` : '첨부 메시지')).slice(0, 160)
+    : open ? '원글 열기' : undefined
+  const content = <>
+    <RiChatThreadLine size={14} aria-hidden="true" />
+    <span className="rocketchat-thread-excerpt">
+      <strong>{name}</strong>
+      {excerpt && <span>{excerpt}</span>}
+    </span>
+  </>
+  const title = excerpt ? `${name} · ${excerpt}` : name
+  return open ? <button type="button" className="rocketchat-thread rocketchat-thread-link"
+    aria-expanded={expanded} aria-controls={expanded ? panelId : undefined}
+    aria-label={root ? `이 답글의 스레드 열기 · ${title}` : '이 답글의 스레드 열기'}
+    title={title} onClick={event => open(event.currentTarget)}>{content}</button>
+    : <span className="rocketchat-thread" title={title}>{content}</span>
+}
+
 export function MessageTranscript({ messages, list, selecting, selected, composing, canReact, onToggle, onMenu, onReact, onScroll, onReachTop, emptyMessage,
-  hidden, preview, highlightedId, attachmentScope, onAttachmentPreview, onProfile, threadView, onOpenThread, openThreadId, threadPanelId, onQuote }: {
+  hidden, preview, highlightedId, attachmentScope, onAttachmentPreview, onProfile, threadView, onOpenThread, openThreadId, threadPanelId, threadRoots, onQuote }: {
   messages: RocketChatMessage[]
   list: RefObject<HTMLUListElement | null>
   selecting: boolean
@@ -43,6 +69,7 @@ export function MessageTranscript({ messages, list, selecting, selected, composi
   onOpenThread?: (message: RocketChatMessage, trigger: HTMLButtonElement) => void
   openThreadId?: string
   threadPanelId?: string
+  threadRoots?: ReadonlyMap<string, RocketChatMessage>
   onQuote?: (message: RocketChatMessage) => void
 }) {
   const visibleReplies = new Map<string, number>()
@@ -113,10 +140,9 @@ export function MessageTranscript({ messages, list, selecting, selected, composi
                   : <strong className="rocketchat-author">{message.mine ? '나' : name}</strong>)}
                 <div className="rocketchat-message-line">
                   <div className="rocketchat-message-bubble">
-                    {message.threadId && !threadView && (openThread ? <button type="button" className="rocketchat-thread rocketchat-thread-link"
-                      aria-expanded={threadExpanded} aria-controls={threadExpanded ? threadPanelId : undefined}
-                      aria-label="이 답글의 스레드 열기" onClick={event => openThread(message, event.currentTarget)}>스레드 답글</button>
-                      : <span className="rocketchat-thread">스레드 답글</span>)}
+                    {message.threadId && !threadView && <ThreadReference root={threadRoots?.get(message.threadId)}
+                      expanded={threadExpanded} panelId={threadPanelId}
+                      open={openThread && (trigger => openThread(message, trigger))} />}
                     {message.quotes?.map((quote, index) => <blockquote className="rocketchat-message-quote" key={index}>
                       {quote.name && <strong>{quote.name}</strong>}
                       <span>{quote.text || '첨부 메시지'}</span>

@@ -13,7 +13,10 @@ function openPhone(storage, now, visualViewport, standalone = false, wide = fals
   const elements = new Map()
   const makeElement = (id = '') => Object.assign(new EventTarget(), {
     id, hidden: true, value: '', checked: id === 'signin-remember', children: [], dataset: {}, attributes: new Map(),
-    style: Object.assign(new Map(), { setProperty(name, value) { this.set(name, value) } }),
+    style: Object.assign(new Map(), {
+      setProperty(name, value) { this.set(name, value) },
+      removeProperty(name) { this.delete(name) }
+    }),
     classList: { toggle() {} },
     querySelector: selector => selector === '.bar' ? null : element(`${id} ${selector}`),
     querySelectorAll: () => [],
@@ -35,6 +38,7 @@ function openPhone(storage, now, visualViewport, standalone = false, wide = fals
       this.parentElement = null
     },
     requestSubmit() { this.dispatchEvent(new Event('submit', { cancelable: true })) },
+    click() { this.dispatchEvent(new Event('click')) },
     cloneNode() { return makeElement(id) },
     focus() {},
     getClientRects() { return [{}] },
@@ -650,6 +654,129 @@ it('remembers the collapsed tablet sidebar and shows only its status counts', ()
   reloaded.element('workspace-sidebar-toggle').dispatchEvent(new Event('click'))
   expect(reloaded.element('view-sessions').hidden).toBe(false)
   expect(reloaded.element('workspace-sidebar-summary').hidden).toBe(true)
+})
+
+it('folds the phone sidebar lists independently and restores their scroll positions', () => {
+  const storage = rememberedDevice()
+  const phone = openPhone(storage, Date.now())
+  const node = phone.element
+  signIn(phone.sockets[0], { agents: true })
+  node('workspace-menu').click()
+  const sessions = node('sidebar-sessions-scroll')
+  const local = node('sidebar-agents-scroll')
+  const divider = node('workspace-sidebar-list-divider')
+  expect(divider.hidden).toBe(false)
+  sessions.scrollTop = 130
+  local.scrollTop = 240
+
+  node('sidebar-sessions-fold').click()
+  expect(node('sidebar-sessions-fold').getAttribute('aria-expanded')).toBe('false')
+  expect(node('view-sessions').hidden).toBe(false)
+  expect(node('sidebar-sessions-body').hidden).toBe(true)
+  expect(local.hidden).toBe(false)
+  expect(divider.hidden).toBe(true)
+  sessions.scrollTop = 0
+  node('sidebar-sessions-fold').click()
+  expect(divider.hidden).toBe(false)
+  expect(sessions.scrollTop).toBe(130)
+
+  node('workspace-menu').click()
+  sessions.scrollTop = 0
+  local.scrollTop = 0
+  node('workspace-menu').click()
+  expect([sessions.scrollTop, local.scrollTop]).toEqual([130, 240])
+
+  node('sidebar-agents-fold').click()
+  const reloaded = openPhone(storage, Date.now())
+  signIn(reloaded.sockets[0], { agents: true })
+  reloaded.element('workspace-menu').click()
+  expect(reloaded.element('sidebar-sessions-body').hidden).toBe(false)
+  expect(reloaded.element('sidebar-agents-scroll').hidden).toBe(true)
+})
+
+function selectSidebarMode(phone, mode) {
+  const select = phone.element('workspace-sidebar-mode')
+  select.value = mode
+  select.dispatchEvent(new Event('change'))
+}
+
+it('shows only the selected sidebar list and keeps the choice when the phone page reloads', () => {
+  const storage = rememberedDevice()
+  const phone = openPhone(storage, Date.now())
+  const node = phone.element
+  signIn(phone.sockets[0], { agents: true })
+  node('workspace-menu').click()
+  expect(node('workspace-sidebar-mode').value).toBe('both')
+  node('sidebar-agents-fold').click()
+  node('sidebar-sessions-scroll').scrollTop = 130
+
+  selectSidebarMode(phone, 'agents')
+  expect(node('view-sessions').hidden).toBe(true)
+  expect(node('view-agents').hidden).toBe(false)
+  expect(node('sidebar-agents-scroll').hidden).toBe(false)
+  expect(node('workspace-sidebar-list-divider').hidden).toBe(true)
+
+  const reloaded = openPhone(storage, Date.now())
+  signIn(reloaded.sockets[0], { agents: true })
+  reloaded.element('workspace-menu').click()
+  expect(reloaded.element('workspace-sidebar-mode').value).toBe('agents')
+  expect(reloaded.element('view-sessions').hidden).toBe(true)
+  expect(reloaded.element('view-agents').hidden).toBe(false)
+
+  selectSidebarMode(phone, 'sessions')
+  expect(node('view-agents').hidden).toBe(true)
+  expect(node('view-sessions').hidden).toBe(false)
+  expect(node('sidebar-sessions-scroll').scrollTop).toBe(130)
+  selectSidebarMode(phone, 'both')
+  expect(node('view-agents').hidden).toBe(false)
+  expect(node('sidebar-agents-scroll').hidden).toBe(true)
+})
+
+it('opens shared PC screens temporarily and returns to the saved choice after Escape or a feature change', () => {
+  const storage = rememberedDevice()
+  const phone = openPhone(storage, Date.now())
+  const node = phone.element
+  const [socket] = phone.sockets
+  signIn(socket, { agents: true, tabs: true })
+  socket.receive({ type: 'tabs', tabs: [{ id: 'pc-api', name: 'API' }] })
+  node('workspace-menu').click()
+  selectSidebarMode(phone, 'agents')
+  expect(node('workspace-sidebar-tabs-option').disabled).toBe(false)
+  expect(node('workspace-sidebar-tabs-option').hidden).toBe(false)
+  expect(node('view-tabs').hidden).toBe(true)
+  node('sidebar-agents-scroll').scrollTop = 100
+  selectSidebarMode(phone, 'tabs')
+  expect(node('view-tabs').hidden).toBe(false)
+  expect(node('view-sessions').hidden).toBe(true)
+  expect(node('view-agents').hidden).toBe(true)
+  node('sidebar-agents-scroll').scrollTop = 0
+
+  phone.document.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }))
+  expect(node('workspace-sidebar-mode').value).toBe('agents')
+  expect(node('view-tabs').hidden).toBe(true)
+  expect(node('view-agents').hidden).toBe(false)
+  expect(node('sidebar-agents-scroll').scrollTop).toBe(100)
+
+  selectSidebarMode(phone, 'tabs')
+  node('sidebar-tabs-back').click()
+  expect(node('workspace-sidebar-mode').value).toBe('agents')
+  expect(node('view-tabs').hidden).toBe(true)
+
+  selectSidebarMode(phone, 'tabs')
+  const reloaded = openPhone(storage, Date.now())
+  signIn(reloaded.sockets[0], { agents: true, tabs: true })
+  reloaded.element('workspace-menu').click()
+  expect(reloaded.element('workspace-sidebar-mode').value).toBe('agents')
+
+  socket.receive({ type: 'features', features: { agents: true, tabs: false } })
+  expect(node('workspace-sidebar-tabs-option').disabled).toBe(true)
+  expect(node('workspace-sidebar-tabs-option').hidden).toBe(true)
+  expect(node('workspace-sidebar-mode').value).toBe('agents')
+  expect(node('view-tabs').hidden).toBe(true)
+  expect(node('view-agents').hidden).toBe(false)
+  selectSidebarMode(phone, 'tabs')
+  expect(node('workspace-sidebar-mode').value).toBe('agents')
+  expect(node('view-tabs').hidden).toBe(true)
 })
 
 it('resumes on wake with the remembered ticket and restores the terminal transcript', () => {

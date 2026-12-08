@@ -135,9 +135,10 @@ function startRocketChatServer() {
     posted.set(saved._id, saved)
     return { message: saved }
   }
-  const addIncoming = (id, msg, { roomId = 'room1', username = 'hana', name = '하나', threadId } = {}) => {
+  const addIncoming = (id, msg, { roomId = 'room1', username = 'hana', name = '하나', threadId, mentions } = {}) => {
     const timestamp = new Date().toISOString()
-    const message = { _id: id, rid: roomId, msg, ts: timestamp, _updatedAt: timestamp, u: { username, name }, ...(threadId && { tmid: threadId }) }
+    const message = { _id: id, rid: roomId, msg, ts: timestamp, _updatedAt: timestamp, u: { username, name },
+      ...(threadId && { tmid: threadId }), ...(mentions && { mentions }) }
     if (roomId === 'room1') messages.push(message)
     else posted.set(id, message)
     emitMessage(message)

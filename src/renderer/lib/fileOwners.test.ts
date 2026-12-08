@@ -49,11 +49,11 @@ describe('the agents of uncommitted files', () => {
     expect(agentsInRepo(agents, 'C:/work/shop').map(agent => agent.id)).toEqual(['claude-1', 'codex-2'])
   })
 
-  it('tells the freeze in one line, and checks the reason as main does', () => {
+  it('describes who the stop request targets and checks the reason as main does', () => {
     const now = new Date(2026, 10, 28, 15, 0).getTime()
     const since = new Date(2026, 10, 28, 14, 20).getTime()
-    expect(freezeLine({ since, except: { id: 'claude-1', role: '개발B' }, reason: '병합' }, now)).toBe('동결 중 · 개발B만 작업 · 병합 · 14:20부터')
-    expect(freezeLine({ since }, now)).toBe('동결 중 · 모든 에이전트 멈춤 · 14:20부터')
+    expect(freezeLine({ since, except: { id: 'claude-1', role: '개발B' }, reason: '병합' }, now)).toBe('작업 중지 요청됨 · 개발B 제외 · 병합 · 14:20부터')
+    expect(freezeLine({ since }, now)).toBe('작업 중지 요청됨 · 모든 에이전트 대상 · 14:20부터')
     expect(freezeReason('  ')).toEqual({})
     expect(freezeReason(' 병합 중 ')).toEqual({ reason: '병합 중' })
     expect(freezeReason('a\nb')).toEqual({ error: '이유는 한 줄로 적어 주세요.' })

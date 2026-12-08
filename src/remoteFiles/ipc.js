@@ -443,7 +443,9 @@ function registerRemoteFileIpc({ ipcMain, docs, createWindow, openFolder, isLock
     openWindowFor(docs.registerLocal({ root: source.root, path: source.path, label: path.basename(source.relative), mode: 'edit' }))
   }
 
-  return { closeViewWindows, unsavedEditCount, openLocalFile, openLocalEditor, editorProjects: { allows: activeLocalFile, rootOf: localProjectOf } }
+  return { closeViewWindows, unsavedEditCount, openLocalFile, openLocalEditor,
+    owns: event => fileWindows.get(event.sender.id)?.win.webContents === event.sender,
+    editorProjects: { allows: activeLocalFile, rootOf: localProjectOf } }
 }
 
 function validDraft(draft) {

@@ -12,8 +12,7 @@ const { check, finish } = createChecks()
   await unlock(driver)
 
   const openSettings = async () => {
-    const comma = { key: ',', code: 'Comma', windowsVirtualKeyCode: 188, modifiers: 2 }
-    await js(`document.activeElement && document.activeElement.blur()`)
+    const comma = { key: ',', code: 'Comma', windowsVirtualKeyCode: 188, modifiers: process.platform === 'darwin' ? 4 : 2 }
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...comma })
     await send('Input.dispatchKeyEvent', { type: 'keyUp', ...comma })
     return until(`!!document.querySelector('.settings-tabs-list')`, 5000)
@@ -24,6 +23,8 @@ const { check, finish } = createChecks()
   const visible = selector => `(() => { const el = document.querySelector(${JSON.stringify(selector)}); return !!el && el.getClientRects().length > 0 })()`
 
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false })
+  const previousFocus = `document.querySelector('.title-bar-min')`
+  await js(`${previousFocus}.focus()`)
   if (!await openSettings()) throw new Error('settings did not open')
   await until(`!document.querySelector('.settings-modal')?.getAnimations().length`, 3000)
 
@@ -36,7 +37,7 @@ const { check, finish } = createChecks()
     const rects = tabs.map(tab => tab.getBoundingClientRect())
     const content = document.querySelector('.settings-tabs > .settings-tab-content:not([hidden])').getBoundingClientRect()
     return {
-      width: dialog.width, listWidth, viewport: innerWidth, count: tabs.length,
+      width: dialog.width, listWidth, viewport: innerWidth, labels: tabs.map(tab => tab.textContent.trim()),
       column: rects.every(rect => Math.abs(rect.left - rects[0].left) < 1) && rects.every((rect, i) => i === 0 || rect.top >= rects[i - 1].bottom - 1),
       labelsWhole: tabs.every(tab => tab.scrollWidth <= tab.clientWidth),
       contentRight: content.left >= list.right - 1,
@@ -44,11 +45,23 @@ const { check, finish } = createChecks()
     }
   })()`)
   // 진단 정보 shows once main offers it (docs/plan/2026-11-28-diagnostics.md)
-  const categories = await js(`typeof window.electronAPI.diagnosticsReport === 'function'`) ? 9 : 8
-  check(`the wide dialog is 980px with a 180px column of the ${categories} categories, each name whole`,
-    wide.width === 980 && wide.listWidth === 180 && wide.count === categories && wide.column && wide.labelsWhole && wide.contentRight, JSON.stringify(wide))
+  const categories = ['테마', '터미널', '브라우저', '키보드 단축키', '백업', 'MCP', '원격 접속', '로켓챗', '개발 도구', 'Claude 계정']
+  if (await js(`typeof window.electronAPI.diagnosticsReport === 'function'`)) categories.push('진단 정보')
+  check(`the wide dialog is 980px with a 180px column of the ${categories.length} categories, each name whole`,
+    wide.width === 980 && wide.listWidth === 180 && wide.labels.join('|') === categories.join('|') && wide.column && wide.labelsWhole && wide.contentRight,
+    JSON.stringify(wide))
   check('the column is a vertical tab list and the narrow list is hidden', wide.orientation === 'vertical' && !(await js(visible('.settings-category-picker'))))
   await shot('settings-layout-wide')
+
+  const filter = `document.querySelector('[role=group][aria-label="테마 필터"]')`
+  const selectedFilter = `${filter}?.querySelector('[aria-pressed=true]')`
+  check('the named theme filter group starts on 전체', await js(`${selectedFilter}?.textContent.trim() === '전체'`))
+  await js(`[...${filter}.querySelectorAll('button')].find(button => button.textContent.trim() === '다크').click()`)
+  check('choosing 다크 updates the reported filter and the cards', await until(`
+    ${selectedFilter}?.textContent.trim() === '다크' && ${filter}.querySelectorAll('[aria-pressed=true]').length === 1 &&
+    document.querySelectorAll('.theme-card').length > 0 &&
+    [...document.querySelectorAll('.theme-card .theme-category')].every(category => category.textContent.trim() === '다크')
+  `))
 
   // Only the content scrolls: the column stays where it is (a lower window, so a long category overflows)
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 620, deviceScaleFactor: 1, mobile: false })
@@ -87,6 +100,22 @@ const { check, finish } = createChecks()
   await shot('settings-layout-narrow')
 
   await send('Emulation.clearDeviceMetricsOverride')
+  const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
+  check('Escape after Ctrl+, returns focus to the previously focused button', await until(`
+    !document.querySelector('.settings-modal') && document.activeElement === ${previousFocus}
+  `, 3000))
+
+  const settingsTrigger = `document.querySelector('.title-bar button[aria-label="설정"]')`
+  const close = `document.querySelector('.settings-modal button[aria-label="설정 닫기"]')`
+  await driver.click(...await driver.center(settingsTrigger))
+  if (!await until(`!!${close} && !document.querySelector('.settings-modal').getAnimations().length`)) throw new Error('settings did not reopen')
+  await driver.click(...await driver.center(close))
+  check('clicking 설정 닫기 returns focus to the title bar settings button', await until(`
+    !document.querySelector('.settings-modal') && document.activeElement === ${settingsTrigger}
+  `, 3000))
+
   const problems = await pageProblems(driver)
   check('no console errors', problems.length === 0, problems.join(' | '))
   finish()

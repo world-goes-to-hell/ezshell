@@ -30,6 +30,7 @@ const typeDraft = (driver, selector, value) => driver.js(`(() => {
     const panel = '.rocketchat-thread-panel'
     const roomContent = '.rocketchat-room-content'
     const count = `${roomContent} [data-message-id="message56"] .rocketchat-thread-link`
+    const roomReply = `${roomContent} [data-message-id="message59"] .rocketchat-thread-link`
     const reply = `${panel} [data-message-id="message59"]`
     const chatDraft = `${picker} [aria-label="로켓챗 메시지"]`
     const threadDraft = `${panel} [aria-label="스레드 답글"]`
@@ -39,6 +40,11 @@ const typeDraft = (driver, selector, value) => driver.js(`(() => {
       return room?.width > 300 && thread?.width > 300 && Math.abs(room.right - thread.left) < 2 && room.top === thread.top
     })()`
     if (!await main.until(`${q(count)}?.textContent === '답글 1개' && !${q(chatDraft)}?.disabled`)) throw Error('no thread count')
+    check('a reply identifies its loaded original author and message without a lookup', await main.until(`
+      ${q(roomReply)}?.textContent.includes('원글 · 두리') &&
+      ${q(roomReply)}.textContent.includes('로그에는 응답을 기다리는 상태만 남습니다.')`) && server.calls.lookups === 0)
+    await main.js(`${q(roomReply)}.scrollIntoView({ block: 'center' })`)
+    await main.shot('rocketchat-thread-origin')
     await typeDraft(main, chatDraft, '채팅방 초안')
     await press(main, count)
     check('the count opens the root and only its replies using the thread endpoint', await main.until(`
@@ -113,10 +119,30 @@ const typeDraft = (driver, selector, value) => driver.js(`(() => {
       !!${q(panel + ' ' + newRoot)} && ${q(panel)}?.querySelectorAll('[data-message-id]').length === 1 && !!${q(threadDraft)}
     `))
     await press(main, `${panel} [aria-label="스레드 닫기"]`)
+
+    const oldRoot = '[data-message-id="message2"]'
+    const oldReply = `${roomContent} [data-message-id="oldThreadReply"] .rocketchat-thread-link`
+    const lookupsBeforeOldReply = server.calls.lookups
+    server.addIncoming('oldThreadReply', '예전 원글에 새 답글을 남깁니다.', { threadId: 'message2' })
+    check('a reply to an unloaded original offers to open it without a background lookup', await main.until(`
+      ${q(oldReply)}?.textContent.includes('원글 열기') && !${q(roomContent + ' ' + oldRoot)}`) &&
+      server.calls.lookups === lookupsBeforeOldReply)
+    await press(main, oldReply)
+    check('opening the older thread supplies its actual author and text next to the room reply', await main.until(`
+      ${q(panel + ' ' + oldRoot)} && ${q(oldReply)}?.textContent.includes('원글 · 두리') &&
+      ${q(oldReply)}.textContent.includes('테스트 메시지 2')`) && server.calls.lookups === lookupsBeforeOldReply + 1)
+    await press(main, `${panel} [aria-label="스레드 닫기"]`)
+    server.editIncoming('message2', '예전 스레드의 수정된 원글')
+    check('a previously opened original remains identified and reflects live edits after closing its thread', await main.until(`
+      !${q(panel)} && ${q(oldReply)}?.textContent.includes('예전 스레드의 수정된 원글') && !${q(roomContent + ' ' + oldRoot)}`))
+    server.deleteIncoming('message2')
+    check('a deleted original clears its preview from the reply', await main.until(`
+      ${q(oldReply)}?.textContent.includes('원글 열기') && !${q(oldReply)}.textContent.includes('예전 스레드의 수정된 원글')`))
+
     await press(main, `${picker} [aria-label="별도 창에서 열기"]`)
     chat = await connect(target => target.url.includes('rocketChatMode=true'))
-    const replyLink = '[data-message-id="message59"] [aria-label="이 답글의 스레드 열기"]'
-    if (!await chat.until(`!!${q(replyLink)}`)) throw Error('no reply in the detached room')
+    const replyLink = `[data-message-id="message59"] .rocketchat-thread-link`
+    if (!await chat.until(`${q(replyLink)}?.textContent.includes('원글 · 두리')`)) throw Error('no reply preview in the detached room')
     await chat.js(`localStorage.setItem('ezshell.rocketchat.theme', 'chat-kakao');
       window.dispatchEvent(new StorageEvent('storage', { key: 'ezshell.rocketchat.theme' }))`)
     await press(chat, replyLink)

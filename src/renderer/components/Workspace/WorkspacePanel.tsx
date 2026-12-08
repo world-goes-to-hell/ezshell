@@ -1,7 +1,8 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import { RiChat3Line, RiChatHistoryLine, RiCloseLine, RiFileEditLine, RiFolder3Line, RiGitBranchLine, RiPlayCircleLine } from 'react-icons/ri'
 import { useWorkspacePanelStore } from '../../stores/workspacePanelStore'
-import { WORKSPACE_DEFAULT_WIDTH, clampWorkspaceWidth, type WorkspaceSection } from '../../lib/workspacePanel'
+import { WORKSPACE_DEFAULT_WIDTH, WORKSPACE_MAX_WIDTH, WORKSPACE_MIN_WIDTH, clampWorkspaceWidth, type WorkspaceSection } from '../../lib/workspacePanel'
+import { moveTabFocus } from '../../lib/tabListKeys'
 import { AgentHistoryPanel } from '../AgentHistory/AgentHistoryPanel'
 import { RocketChatWorkspace, useRocketChatUnread } from '../RocketChat/RocketChatWorkspace'
 import { useWorkspaceDirectory } from '../../hooks/useWorkspaceDirectory'
@@ -10,6 +11,7 @@ import { WorkspaceChanges } from './WorkspaceChanges'
 import { WorkspaceRuns } from './WorkspaceRuns'
 import { relativeInside } from '../../lib/workspaceDetails'
 import { prefetchWorkspaceGit } from '../../lib/workspaceGitReads'
+import { useGitTarget } from './useGitTarget'
 import './Workspace.css'
 
 const SECTIONS: ReadonlyArray<{ id: WorkspaceSection; label: string; Icon: typeof RiChatHistoryLine }> = [
@@ -28,7 +30,7 @@ const PREFETCH_DELAY_MS = 250
  * "작업 공간": docked right of the main area for work in local shells. It sits beside the terminals
  * instead of over them, so it stays in view while typing.
  */
-export function WorkspacePanel() {
+export function WorkspacePanel({ windowWidth, sidebarWidth }: { windowWidth: number; sidebarWidth: number }) {
   const isOpen = useWorkspacePanelStore(state => state.isOpen)
   const width = useWorkspacePanelStore(state => state.width)
   const selectedSection = useWorkspacePanelStore(state => state.section)
@@ -39,6 +41,8 @@ export function WorkspacePanel() {
   const section = selectedSection === 'rocketchat' && !rocketChat.enabled ? 'history' : selectedSection
   // Read on every tab (also the history): the other tabs then open on a folder already known
   const { folder, shellId, isLoading, settled } = useWorkspaceDirectory(isOpen)
+  const target = useGitTarget(folder, isOpen && (section === 'files' || section === 'changes' || section === 'git') ? section : null)
+  const { clearSelection, filesFolder } = target
   // What the Git tabs show first is read ahead, a moment after the folder is known (not competing with
   // what the panel draws when it opens)
   useEffect(() => {
@@ -48,16 +52,21 @@ export function WorkspacePanel() {
   }, [isOpen, folder])
   const reveal = useWorkspacePanelStore(state => state.reveal)
   const finishReveal = useWorkspacePanelStore(state => state.finishReveal)
-  // A chat's folder link: shown in the tree once the panel's folder is that chat's shell's folder
+  // A chat link uses its shell's folder when the selected repository does not contain the link.
   const ready = Boolean(reveal && folder && settled && shellId === reveal.shellId)
-  const revealRelative = ready && reveal && folder ? relativeInside(folder, reveal.folder) : null
+  const shellRelative = ready && reveal && folder ? relativeInside(folder, reveal.folder) : null
+  const filesRelative = shellRelative !== null && reveal ? relativeInside(filesFolder, reveal.folder) : null
+  const showShellFolder = shellRelative !== null && filesRelative === null
+  const revealRelative = showShellFolder ? shellRelative : filesRelative
   useEffect(() => {
     if (!reveal) return
     if (ready) {
       // Outside the panel's folder: the file manager, as before
-      if (revealRelative === null) {
+      if (shellRelative === null) {
         finishReveal(reveal.seq)
         reveal.fallback()
+      } else if (showShellFolder) {
+        clearSelection()
       }
       return
     }
@@ -68,12 +77,13 @@ export function WorkspacePanel() {
       reveal.fallback()
     }, Math.max(0, REVEAL_WAIT_MS - (Date.now() - reveal.at)))
     return () => window.clearTimeout(timer)
-  }, [reveal, ready, revealRelative, finishReveal])
+  }, [reveal, ready, shellRelative, showShellFolder, clearSelection, finishReveal])
   // The latest dragged width: the pointer-up handler may still belong to the render before it
   const drag = useRef<{ startX: number; startWidth: number; width?: number } | null>(null)
 
   if (!isOpen) return null
-  const shown = clampWorkspaceWidth(width, window.innerWidth)
+  const clampWidth = (next: number) => clampWorkspaceWidth(next, windowWidth, sidebarWidth)
+  const shown = clampWidth(width)
 
   // The moves are heard on the window: the pointer soon leaves the thin edge (over a terminal, which
   // keeps its own pointer handling), and pointer capture did not hold for it
@@ -84,7 +94,7 @@ export function WorkspacePanel() {
     const onMove = (move: globalThis.PointerEvent) => {
       if (!drag.current) return
       // Dragging the left edge to the left makes the panel wider
-      const next = clampWorkspaceWidth(drag.current.startWidth - (move.clientX - drag.current.startX), window.innerWidth)
+      const next = clampWidth(drag.current.startWidth - (move.clientX - drag.current.startX))
       drag.current.width = next
       setWidth(next, false)
     }
@@ -103,7 +113,8 @@ export function WorkspacePanel() {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    setWidth(clampWorkspaceWidth(shown + (event.key === 'ArrowLeft' ? KEY_STEP : -KEY_STEP), window.innerWidth), true)
+    const next = clampWidth(shown + (event.key === 'ArrowLeft' ? KEY_STEP : -KEY_STEP))
+    if (next !== shown) setWidth(next, true)
   }
 
   return (
@@ -114,10 +125,12 @@ export function WorkspacePanel() {
         aria-orientation="vertical"
         aria-label="작업 공간 폭"
         aria-valuenow={shown}
+        aria-valuemin={WORKSPACE_MIN_WIDTH}
+        aria-valuemax={clampWidth(WORKSPACE_MAX_WIDTH)}
         tabIndex={0}
         title="끌어서 폭 조절 · 두 번 누르면 기본 폭"
         onPointerDown={onPointerDown}
-        onDoubleClick={() => setWidth(clampWorkspaceWidth(WORKSPACE_DEFAULT_WIDTH, window.innerWidth), true)}
+        onDoubleClick={() => setWidth(WORKSPACE_DEFAULT_WIDTH, true)}
         onKeyDown={onKeyDown}
       />
       <header className="workspace-header">
@@ -136,10 +149,13 @@ export function WorkspacePanel() {
                 title={description}
                 aria-selected={section === id}
                 aria-controls="workspace-content"
+                tabIndex={section === id ? 0 : -1}
                 className={`workspace-section${section === id ? ' is-active' : ''}`}
+                onKeyDown={event => moveTabFocus(event, true)}
                 onClick={() => setSection(id)}
               >
-                <Icon size={17} aria-hidden="true" />
+                <Icon size={15} aria-hidden="true" />
+                <span className="workspace-section-label" aria-hidden="true">{id === 'history' ? '대화' : label}</span>
                 {unread > 0 && <span className="rocketchat-count rocketchat-tab-count" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
               </button>
             )
@@ -153,9 +169,10 @@ export function WorkspacePanel() {
         {section === 'history' ? <AgentHistoryPanel />
           : section === 'run' ? <WorkspaceRuns folder={folder} />
           : section === 'rocketchat' ? <RocketChatWorkspace snapshot={rocketChat} />
-          : folder ? (section === 'files' ? <WorkspaceFiles key={folder} folder={folder} onRevealed={finishReveal}
+          : folder ? (section === 'files' ? <WorkspaceFiles folder={showShellFolder ? folder : filesFolder}
+              picker={showShellFolder ? undefined : target.picker} onRefreshRepositories={target.refresh} onRevealed={finishReveal}
               reveal={reveal && revealRelative !== null ? { relative: revealRelative, seq: reveal.seq } : null} />
-            : section === 'changes' ? <WorkspaceChanges folder={folder} /> : <WorkspaceGit folder={folder} />)
+            : section === 'changes' ? <WorkspaceChanges target={target} /> : <WorkspaceGit target={target} />)
           : <WorkspaceNote>{isLoading ? '작업 폴더를 확인하는 중…' : shellId
             ? '현재 작업 폴더를 읽지 못했습니다.'
             : '로컬 터미널을 선택하면 작업 폴더를 볼 수 있습니다.'}</WorkspaceNote>}

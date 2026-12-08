@@ -27,6 +27,8 @@ const TOGGLE_SHORTCUT_ID = 'toggle-sidebar'
 
 interface SidebarProps {
   tabGroupView: Pick<TabGroupView, 'groups' | 'projects'>
+  localTabLabels: ReadonlyMap<string, string>
+  expandAlongsideTerminal?: () => void
   onNewConnection: () => void
   onQuickConnect: (session: Session, source?: HTMLElement) => void
   onConnectProjectSession: (session: Session, workGroup: string) => void
@@ -45,7 +47,7 @@ interface SidebarProps {
   onCloseTerminal?: (terminalId: string) => void
 }
 
-export function Sidebar({ tabGroupView, onNewConnection, onQuickConnect, onConnectProjectSession, onEditSession, onDuplicateSession, onOpenQuickConnect, onAddSession, onImportSession, onLocalTerminal, onLocalFolder, onStartDevelopmentTask, onCloseTerminal }: SidebarProps) {
+export function Sidebar({ tabGroupView, localTabLabels, expandAlongsideTerminal, onNewConnection, onQuickConnect, onConnectProjectSession, onEditSession, onDuplicateSession, onOpenQuickConnect, onAddSession, onImportSession, onLocalTerminal, onLocalFolder, onStartDevelopmentTask, onCloseTerminal }: SidebarProps) {
   const { sidebarMode, toggleSidebarMode, setSidebarMode } = useUIStore()
   const zenMode = useUIStore(state => state.zenMode)
   const { addFolder, saveToBackend } = useSessionStore()
@@ -68,7 +70,7 @@ export function Sidebar({ tabGroupView, onNewConnection, onQuickConnect, onConne
     onQuickConnect(session, row ?? undefined)
   }
   // The folded rail previews its two lists independently over the terminal.
-  const isFolded = sidebarMode === 'compact'
+  const isFolded = sidebarMode === 'compact' || Boolean(expandAlongsideTerminal)
   const { sidebarRef, focusTargetRef, peekSection, isPeekOpen, previewTrigger, switchPreview, peekHandlers } = useSidebarPeek(isFolded && !zenMode)
   const isLocalPeek = peekSection === 'local'
   const PreviewDestinationIcon = isLocalPeek ? RiListUnordered : RiComputerLine
@@ -107,15 +109,17 @@ export function Sidebar({ tabGroupView, onNewConnection, onQuickConnect, onConne
   // Session dots stay in the rail during a local preview and fly out when sessions become visible.
   useSidebarConnectionMotion(sidebarRef, isFolded && (!isPeekOpen || peekSection !== 'sessions'), !reducedMotion && !zenMode)
   const toggleShortcut = useShortcutsStore(state => state.formatKeys(state.getEffectiveKeys(TOGGLE_SHORTCUT_ID)))
-  const toggleTitle = `${isFolded ? '사이드바 펼쳐 두기' : '사이드바 접기'} (${toggleShortcut})`
+  const toggleTitle = `${expandAlongsideTerminal ? '작업 공간을 접고 사이드바 펼치기' : isFolded ? '사이드바 펼쳐 두기' : '사이드바 접기'} (${toggleShortcut})`
   const ToggleIcon = isFolded ? RiPushpinLine : RiArrowLeftDoubleLine
 
   // Stable handlers so the keydown listener is not re-attached on every render
-  const shortcutHandlers = useMemo(() => ({ toggleSidebar: toggleSidebarMode }), [toggleSidebarMode])
+  const toggleSidebar = expandAlongsideTerminal ?? toggleSidebarMode
+  const shortcutHandlers = useMemo(() => ({ toggleSidebar }), [toggleSidebar])
   useKeyboardShortcuts(shortcutHandlers)
 
   const handleAddFolder = () => {
     // The folder name input only exists in the expanded sidebar
+    expandAlongsideTerminal?.()
     setSidebarMode('expanded')
     setIsAddingFolder(true)
     setNewFolderName('')
@@ -160,7 +164,7 @@ export function Sidebar({ tabGroupView, onNewConnection, onQuickConnect, onConne
               <motion.button
                 ref={focusTargetRef}
                 className="sidebar-toggle"
-                onClick={toggleSidebarMode}
+                onClick={toggleSidebar}
                 title={toggleTitle}
                 aria-label={toggleTitle}
                 whileHover={reducedMotion ? undefined : { scale: 1.05 }}
@@ -232,6 +236,7 @@ export function Sidebar({ tabGroupView, onNewConnection, onQuickConnect, onConne
             />
             {onCloseTerminal && (
               <LocalTerminalList
+                tabLabels={localTabLabels}
                 fillAvailableSpace={isLocalPeek}
                 workingTabs={workingTabs}
                 serverTabs={serverTabs}

@@ -1,6 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import type { RocketChatMentionMember } from '../../types'
-import { rocketChatMentionRanges } from '../../lib/rocketChatMentionText'
 
 type Scope = { roomId: string; viewId: string }
 type Mention = { start: number; end: number; query: string }
@@ -136,16 +135,4 @@ export function RocketChatMentionList({ id, members, highlighted, status, pick }
     </ul>
     {members.length === 0 && <p role="status">{status}</p>}
   </div>
-}
-
-export function RocketChatMentionText({ text, usernames }: { text: string; usernames?: string[] }) {
-  if (!usernames?.length) return text
-  const confirmed = new Set(usernames.map(username => username.toLowerCase()))
-  const parts = []
-  let cursor = 0
-  for (const { start, end } of rocketChatMentionRanges(text, confirmed)) {
-    parts.push(text.slice(cursor, start), <span key={start} className="rocketchat-message-mention">{text.slice(start, end)}</span>)
-    cursor = end
-  }
-  return [...parts, text.slice(cursor)]
 }

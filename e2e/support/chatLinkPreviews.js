@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { connect, findPage, sleep } = require('./driver')
+const { workbook } = require('./documentFixture')
 
 const panel = `document.querySelector('.chat-link-preview')`
 const backdrop = `document.querySelector('.chat-link-preview-overlay')`
@@ -41,6 +42,7 @@ async function checkChatLinkPreviews({ driver, cover, shellId, profile, addAnswe
   fs.writeFileSync(path.join(folder, 'script.js'), Array.from({ length: 100 }, (_, index) => `const step${index + 1} = ${index + 1};`).join('\n'))
   fs.writeFileSync(path.join(folder, 'large.log'), '')
   fs.truncateSync(path.join(folder, 'large.log'), 3 * 1024 * 1024)
+  fs.writeFileSync(path.join(folder, 'issues.xlsx'), workbook())
   fs.writeFileSync(path.join(folder, 'release.pdf'), [
     '%PDF-1.4',
     '1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj',
@@ -56,7 +58,8 @@ async function checkChatLinkPreviews({ driver, cover, shellId, profile, addAnswe
 
   addAnswer('파일을 확인해 주세요.\n\n' +
     '[이미지](preview/workspace.png) · [코드 72행](preview/script.js:72) · [마크다운](preview/release/steps.md) · ' +
-    '[폴더](preview/release/) · [큰 로그](preview/large.log) · [PDF](preview/release.pdf) · ' + `\`${webPath}\``)
+    '[폴더](preview/release/) · [큰 로그](preview/large.log) · [PDF](preview/release.pdf) · ' +
+    '[통합 문서](preview/issues.xlsx) · ' + `\`${webPath}\``)
   const open = (href, name) => openPreview({ driver, cover, href, name })
   const close = async () => {
     await click(...await center(closeButton))
@@ -167,6 +170,15 @@ async function checkChatLinkPreviews({ driver, cover, shellId, profile, addAnswe
   check('a Markdown file offers 문서 보기 and 소스 보기, rendered first', await js(`
     [...${panel}.querySelectorAll('.chat-link-preview-views button')].map(b => b.textContent.trim() + ':' + b.getAttribute('aria-pressed')).join('|') === '문서 보기:true|소스 보기:false'
   `))
+  await close()
+
+  await open('preview/issues.xlsx', 'issues.xlsx')
+  check('an XLSX link renders sheets and cell values inside the agent chat drawer', await until(`
+    ${inPanel('.office-sheet-tab[aria-selected="true"]')}?.textContent.trim() === '검증 시트' &&
+    ${inPanel('.office-sheets .csv-grid')}?.textContent.includes('받은 통합 문서') &&
+    ${inPanel('.office-sheets .csv-grid')}?.textContent.includes('42')
+  `))
+  await shot('local-agent-chat-preview-xlsx')
   await close()
 
   await open('preview/release/', 'release')

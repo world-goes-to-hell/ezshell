@@ -7,7 +7,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { connect, createChecks, unlock, findPage, pages, pageProblems, sleep, SET } = require('../support/driver')
-const { wordDocument, workbook, presentation } = require('../support/documentFixture')
+const { wordDocument, workbook, workbookCellText, presentation, previewWebAddress } = require('../support/documentFixture')
 
 const { check, finish } = createChecks()
 
@@ -25,14 +25,15 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'page.css'), 'h1 { color: rgb(8, 92, 147); }')
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'page.js'), 'document.body.dataset.preview = "ready"')
   fs.writeFileSync(path.join(repo, 'mockups', 'assets', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#085c93"/></svg>')
-  fs.writeFileSync(path.join(repo, 'README.md'), '# Hello\n\n- **item** <script>alert(1)</script>\n')
+  fs.writeFileSync(path.join(repo, 'README.md'), `# Hello\n\n- **item** <script>alert(1)</script>\n\n[웹 문서](${previewWebAddress})\n`)
   fs.writeFileSync(path.join(repo, 'proposal.docx'), wordDocument())
   fs.writeFileSync(path.join(repo, 'pictures.xlsx'), workbook({ extraRows: 180 }))
   fs.writeFileSync(path.join(repo, 'pictures.pptx'), presentation())
-  fs.writeFileSync(path.join(repo, 'report.tsv'), '서버\t코드\r\n서울, 본사\t007\r\n')
+  fs.writeFileSync(path.join(repo, 'report.tsv'), `서버\t코드\r\n서울, 본사\t007\r\n링크\t${previewWebAddress}\r\n`)
   const csvName = 'metrics.CSV'
+  const lateCsvValue = '가상 데이터가 들어 있는 가장 긴 셀입니다. '.repeat(3).trim()
   fs.writeFileSync(path.join(repo, csvName), '이름,시각,코드,값\r\n"서울, 서버",1796184936308511600,007,=1+1\r\n' +
-    Array.from({ length: 240 }, (_, index) => `서버 ${index + 1},${index},000,값\r\n`).join(''))
+    Array.from({ length: 240 }, (_, index) => `서버 ${index + 1},${index},000,${index === 239 ? lateCsvValue : '값'}\r\n`).join(''))
   fs.writeFileSync(path.join(repo, 'application.properties'), '# comment\nserver.port=8080\n')
   fs.writeFileSync(path.join(repo, 'src', 'app.txt'), 'one\n')
   const git = (...args) => execFileSync('git', ['-c', 'user.name=Files Test', '-c', 'user.email=files@example.invalid', ...args], { cwd: repo, stdio: 'pipe', windowsHide: true, encoding: 'utf8' })
@@ -65,14 +66,21 @@ const { check, finish } = createChecks()
       (row.querySelector('.workspace-tree-result-path')?.textContent ?? '') === ${JSON.stringify(parent === '.' ? '' : parent)})`
   }
   const openTreeRow = selector => js(`(${selector}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))`)
-  const doubleClick = async selector => {
-    const [x, y] = await driver.center(selector)
-    await driver.move(x, y)
+  const doubleClick = async (selector, page = driver) => {
+    const [x, y] = await page.center(selector)
+    await page.move(x, y)
     for (const clickCount of [1, 2]) {
       for (const type of ['mousePressed', 'mouseReleased']) {
-        await driver.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })
+        await page.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount })
       }
     }
+  }
+  const dragSheetEdge = async (page, handle, dx, dy) => {
+    const [x, y] = await page.center(handle)
+    await page.move(x, y)
+    await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx, y: y + dy, button: 'none', buttons: 1 })
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: 'left', buttons: 0, clickCount: 1 })
   }
   const copyPathItem = `[...document.querySelectorAll('.terminal-menu-item')].find(item => item.querySelector(':scope > span')?.textContent === '경로 복사')`
   const copyPathFromMenu = async () => driver.click(...await driver.center(copyPathItem))
@@ -301,6 +309,12 @@ const { check, finish } = createChecks()
     if (readme) {
       await readme.page.js(`[...document.querySelectorAll('.remote-view-option')].find(b => b.textContent.includes('마크다운')).click()`)
       check('the Markdown view shows the document, raw HTML as text', await readme.page.until(`document.querySelector('.markdown-body h1')?.textContent === 'Hello' && !!document.querySelector('.markdown-body strong') && !document.querySelector('.markdown-body script') && document.querySelector('.markdown-body').textContent.includes('<script>')`, 5000))
+      await readme.page.js(`document.querySelector('.markdown-body a').click()`)
+      const webDialog = `document.querySelector('.preview-web-dialog')`
+      check('selecting a Markdown link offers its destination and a browser action', await readme.page.until(`
+        ${webDialog}?.querySelector('.preview-web-address')?.textContent === ${JSON.stringify(previewWebAddress)}`))
+      await readme.page.js(`${webDialog}.querySelector('.preview-web-link button').click()`)
+      check('opening the link keeps the Markdown file preview in place', await readme.page.until(`!${webDialog} && !!document.querySelector('.markdown-body')`))
       // Side by side: both shown, the document follows the typing, the divider sets and keeps the width
       await readme.page.js(`document.querySelector('.remote-view-option[data-mode="split"]').click()`)
       check('side by side shows the editor and the document', await readme.page.until(`!document.querySelector('.remote-edit-pane').hidden && !!document.querySelector('.markdown-preview .markdown-body h1') && !!document.querySelector('.markdown-split-divider')`, 5000))
@@ -367,10 +381,28 @@ const { check, finish } = createChecks()
       check('the table keeps long numbers, leading zeros, formulas and quoted commas verbatim', await csv.page.until(`
         document.querySelector('.remote-edit-pane').hidden && document.querySelector('.csv-grid thead').textContent === '#ABCD' &&
         [...document.querySelectorAll('.csv-grid tbody [data-list-row]')][1]?.textContent === '2서울, 서버1796184936308511600007=1+1'`))
+      const column = label => `document.querySelector('[aria-label="${label} 열 너비 조절"]')`
+      const row = `document.querySelector('[aria-label="2행 높이 조절"]')`
+      const columnWidth = label => `${column(label)}.closest('th').getBoundingClientRect().width`
+      await dragSheetEdge(csv.page, column('A'), 50, 0)
+      await dragSheetEdge(csv.page, row, 0, 38)
+      check('dragging the CSV headers changes just the selected column width and row height', await csv.page.until(`
+        Math.abs(${columnWidth('A')} - 280) < 2 && Math.abs(${columnWidth('B')} - 230) < 2 &&
+        Math.abs(${row}.closest('tr').getBoundingClientRect().height - 64) < 2 &&
+        Math.abs(${row}.closest('tr').previousElementSibling.getBoundingClientRect().height - 26) < 2`))
+      await doubleClick(column('C'), csv.page)
+      check('double-click fits a narrow CSV column to its contents', await csv.page.until(`${columnWidth('C')} < 100`))
+      const lateCell = cellButton('D242')
+      check('the longest CSV value is outside the rendered rows before auto-fit', await csv.page.js(`!${lateCell}`))
+      await csv.page.js(`${column('D')}.scrollIntoView({ block: 'nearest', inline: 'nearest' })`)
+      await doubleClick(column('D'), csv.page)
+      check('double-click fits a CSV column to a value outside the visible rows', await csv.page.until(`${columnWidth('D')} > 230`))
       await csv.page.js(`const grid = document.querySelector('.csv-grid-scroll'); grid.scrollTop = grid.scrollHeight`)
       check('the table scrolls to the end without rendering every row', await csv.page.until(`
         document.querySelector('.csv-grid tbody').textContent.includes('서버 240') &&
         document.querySelectorAll('.csv-grid tbody [data-list-row]').length < 100`))
+      check('the fitted CSV cell shows its complete text after scrolling to it', await csv.page.until(`
+        ${lateCell}?.textContent === ${JSON.stringify(lateCsvValue)} && ${lateCell}.scrollWidth <= ${lateCell}.clientWidth`))
       await csv.page.js(`${mode('split')}.click(); document.querySelector('.csv-grid-scroll').scrollTop = 0`)
       check('CSV split mode shows the editor and an adjustable table', await csv.page.until(`
         !document.querySelector('.remote-edit-pane').hidden && !!document.querySelector('.csv-grid') &&
@@ -429,6 +461,11 @@ const { check, finish } = createChecks()
       const beforeCell = await report.page.js(sourcePosition)
       const tsvFile = path.join(repo, 'report.tsv')
       const original = fs.readFileSync(tsvFile, 'utf8')
+      await report.page.js(`${cellButton('B3')}.click()`)
+      check('an editable TSV link offers browser navigation without editing the cell', await report.page.until(`
+        ${cellDialog}?.querySelector('.preview-web-address')?.textContent === ${JSON.stringify(previewWebAddress)} &&
+        ${cellDialog}?.querySelector('.preview-web-link button')?.textContent === '링크 열기'`))
+      await report.page.js(`${cellDialog}.querySelector('.modal-actions button').click()`)
       await fillCell(report.page, 'B2', '새 "코드"\t008')
       await report.page.js(`${cellDialog}.querySelector('.btn-primary').click()`)
       check('editing a TSV cell in split mode updates its quoted raw text and keeps the editor cursor and scroll', await report.page.until(`
@@ -472,15 +509,42 @@ const { check, finish } = createChecks()
       check('floating and in-cell pictures decode at their worksheet cells', await sheet.until(`
         ${floating}?.querySelector('img')?.naturalWidth > 0 && ${inside}?.querySelector('img')?.naturalWidth > 0 &&
         !${inside}.closest('td').textContent.includes('#VALUE!')`))
-      const drag = async (handle, dx, dy) => {
-        const [x, y] = await sheet.center(handle)
-        await sheet.move(x, y)
-        await sheet.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 })
-        await sheet.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx, y: y + dy, button: 'none', buttons: 1 })
-        await sheet.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: 'left', buttons: 0, clickCount: 1 })
+      const longCell = sq('[aria-label="D2 셀 내용 보기"]')
+      const valueBody = sq('.office-sheet-value-body')
+      const valueDialog = sq('.office-sheet-value-dialog')
+      await sheet.click(...await sheet.center(longCell))
+      check('a clipped worksheet cell opens its entire multiline value as readable text', await sheet.until(`
+        ${valueDialog}?.querySelector('.modal-title')?.textContent === 'D2 셀 내용' &&
+        ${valueBody}?.textContent === ${JSON.stringify(workbookCellText)} && !${valueBody}.children.length &&
+        getComputedStyle(${valueBody}).whiteSpace === 'pre-wrap' &&
+        ${valueBody}.scrollWidth <= ${valueBody}.clientWidth && ${valueBody}.scrollHeight > ${valueBody}.clientHeight`))
+      await sheet.shot('office-sheet-full-cell')
+      await sheet.js(`navigator.clipboard.writeText = async text => { window.copiedSheetValue = text }`)
+      await sheet.click(...await sheet.center(`${valueDialog}.querySelector('.office-sheet-value-actions button')`))
+      check('the copy action sends the complete unchanged cell value to the clipboard', await sheet.until(`
+        window.copiedSheetValue === ${JSON.stringify(workbookCellText)} &&
+        ${valueDialog}.querySelector('[role="status"]').textContent === '복사했습니다.'`))
+      await sheet.js('delete navigator.clipboard.writeText')
+      const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }
+      await sheet.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...escape })
+      await sheet.send('Input.dispatchKeyEvent', { type: 'keyUp', ...escape })
+      check('Escape returns focus to the same cell without closing the workbook', await sheet.until(`
+        !${valueDialog} && document.activeElement === ${longCell} && !!${panel}`))
+      for (const address of ['A2', 'C2']) {
+        const linkedCell = sq(`[aria-label="${address} 셀 내용 보기"]`)
+        await sheet.click(...await sheet.center(linkedCell))
+        check(`${address} shows the actual workbook web destination`, await sheet.until(`
+          ${valueDialog}?.querySelector('.preview-web-address')?.textContent === ${JSON.stringify(previewWebAddress)}`))
+        if (address === 'C2') await sheet.shot('office-sheet-web-link')
+        await sheet.click(...await sheet.center(sq('.office-sheet-value-dialog .preview-web-link button')))
+        check(`${address} opens the browser action and restores focus to the same workbook cell`, await sheet.until(`
+          !${valueDialog} && document.activeElement === ${linkedCell}`))
       }
-      await drag(columnHandle, 64, 0)
-      await drag(rowHandle, 0, 36)
+      await sheet.js(`${sq('[aria-label="A3 셀 내용 보기"]')}.click()`)
+      check('a filesystem path has no browser action', await sheet.until(`!!${valueDialog} && !${valueDialog}.querySelector('.preview-web-link')`))
+      await sheet.js(`${valueDialog}.querySelector('.modal-close-btn').click()`)
+      await dragSheetEdge(sheet, columnHandle, 64, 0)
+      await dragSheetEdge(sheet, rowHandle, 0, 36)
       const resized = `Math.abs(${columnHandle}.closest('th').getBoundingClientRect().width - 212) < 2 &&
         Math.abs(${rowHandle}.closest('tr').getBoundingClientRect().height - 92) < 2`
       check('dragging header edges resizes the sheet column and only the selected row', await sheet.until(`${resized} &&
@@ -497,6 +561,11 @@ const { check, finish } = createChecks()
       await sheet.click(...await sheet.center(sheetTab('검증 시트')))
       check('returning to the resized sheet preserves its preview sizes', await sheet.until(resized))
       await sheet.shot('office-sheet-images-and-resize')
+      const longColumn = sq('[aria-label="D 열 너비 조절"]')
+      await doubleClick(longColumn, sheet)
+      check('double-click fits a workbook column with multiline text up to the width limit', await sheet.until(`
+        ${longColumn}.getAttribute('aria-valuenow') === '900' &&
+        Math.abs(${longColumn}.closest('th').getBoundingClientRect().width - 900) < 2 && ${resized}`))
       await sheet.js(`(() => { const grid = ${panel}.querySelector('.csv-grid-scroll'); grid.scrollTop = grid.scrollHeight })()`)
       check('the resized sheet still virtualizes and can scroll to its last row', await sheet.until(`
         [...${panel}.querySelectorAll('[data-list-row] .csv-row-number')].at(-1)?.textContent === '183' &&
@@ -588,18 +657,28 @@ const { check, finish } = createChecks()
       !!${box('src/new.txt')} && !!${box('README.md')} && !!${box('src/app.txt')} &&
       [...document.querySelectorAll('.workspace-uncommitted .workspace-git-check')].every(b => !b.checked) && ${commitButton}?.disabled === true
     `, 10000), await js(`document.querySelector('.workspace-changes')?.textContent ?? null`))
+    check('a new file uses the untracked mark', await js(`
+      document.querySelector('.workspace-git-file[data-path="src/new.txt"] .workspace-git-mark')?.textContent === '?'
+    `))
     await js(`${box('src/app.txt')}.click(); ${box('src/new.txt')}.click()`)
     check('ticking every file of a folder ticks the folder, and the whole list is partly ticked', await until(`
       document.querySelector('.workspace-git-folder[data-path="src"] .workspace-git-check')?.checked === true && ${headBox}?.indeterminate === true
     `, 5000))
-    check('without a message the button stays off', await until(`${commitButton}?.disabled === true && ${commitButton}.textContent.includes('선택한 2개 파일 커밋')`, 5000))
+    check('without a message the button stays off and the field tells the user what to do', await until(`(() => {
+      const message = document.querySelector('.workspace-commit-message')
+      const hint = document.getElementById(message?.getAttribute('aria-describedby'))
+      return ${commitButton}?.disabled === true && ${commitButton}.textContent.includes('선택한 2개 파일 커밋') &&
+        hint?.textContent === '커밋 메시지를 입력하세요' && hint.getBoundingClientRect().height > 0
+    })()`, 5000))
 
     // A pre-commit hook that refuses: no commit, Git's words under the button, the files still listed
     const hookFile = path.join(repo, '.git', 'hooks', 'pre-commit')
     fs.writeFileSync(hookFile, '#!/bin/sh\necho "lint failed: panel hook" >&2\nexit 1\n')
     fs.chmodSync(hookFile, 0o755)
     await setMessage('Commit from the panel\n\nPicked in the changes tab')
-    await until(`${commitButton}?.disabled === false`, 5000)
+    check('typing a message enables commit and removes the hint', await until(`
+      ${commitButton}?.disabled === false && !document.querySelector('.workspace-commit-hint')
+    `, 5000))
     await js(`${commitButton}.click()`)
     check('a refusing hook shows its output and commits nothing', await until(`
       (document.querySelector('.workspace-commit-error')?.textContent || '').includes('lint failed: panel hook')

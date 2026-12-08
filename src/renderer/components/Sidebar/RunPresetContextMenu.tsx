@@ -5,20 +5,22 @@ import { RUN_ACTION_SECTIONS, type RunActionItem, type RunActionSection } from '
 import type { RunPreset } from '../../types'
 import '../Terminal/TerminalContextMenu.css'
 
-function ActionItems({ actions }: { actions: readonly RunActionItem[] }) {
+function ActionItems({ actions, shortcuts }: { actions: readonly RunActionItem[]; shortcuts?: Readonly<Record<string, string>> }) {
   return actions.map(({ id, label, Icon, enabled, danger, run }) => (
     <DropdownMenu.Item key={id} className={`terminal-menu-item${danger ? ' run-presets-danger' : ''}`}
       disabled={!enabled} onSelect={() => void run()}>
       <Icon size={15} className="terminal-menu-icon" aria-hidden="true" />
       <span>{label}</span>
+      {shortcuts?.[id] && <kbd className="terminal-menu-shortcut">{shortcuts[id]}</kbd>}
     </DropdownMenu.Item>
   ))
 }
 
 const MOVE_ACTIONS = new Set(['open', 'panel', 'folder'])
 
-export function RunMenuActions({ actions, extras, allowSubmenus = true, onEscape }: {
+export function RunMenuActions({ actions, shortcuts, extras, allowSubmenus = true, onEscape }: {
   actions: readonly RunActionItem[]
+  shortcuts?: Readonly<Record<string, string>>
   extras?: Partial<Record<RunActionSection, ReactNode>>
   allowSubmenus?: boolean
   onEscape?: () => void
@@ -30,9 +32,9 @@ export function RunMenuActions({ actions, extras, allowSubmenus = true, onEscape
     const grouped = moves.length > 1
     return <Fragment key={section}>
       {index > 0 && <DropdownMenu.Separator className="terminal-menu-separator" />}
-      <ActionItems actions={grouped ? items.filter(item => !MOVE_ACTIONS.has(item.id)) : items} />
+      <ActionItems actions={grouped ? items.filter(item => !MOVE_ACTIONS.has(item.id)) : items} shortcuts={shortcuts} />
       {grouped && <RunMenuSub label="이동" onEscape={onEscape} icon={<RiFolderOpenLine size={15} className="terminal-menu-icon" aria-hidden="true" />}>
-        <ActionItems actions={moves} />
+        <ActionItems actions={moves} shortcuts={shortcuts} />
       </RunMenuSub>}
       {extra}
     </Fragment>

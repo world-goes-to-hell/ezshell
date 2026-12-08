@@ -97,7 +97,7 @@ async function readInbox(id) {
     check('the settings file holds a seal while IPC exposes only its presence', Boolean(file.tokenSealed) &&
       !JSON.stringify(file).includes(server.token) &&
       await js('window.electronAPI.rocketChatSettingsGet().then(value => value.hasToken && !Object.hasOwn(value,"token"))'))
-    await press('.settings-modal [aria-label="Close"]')
+    await press('.settings-modal [aria-label="설정 닫기"]')
     check('the right workspace tab shows unread even before a terminal opens', await until(
       q(badge) + '?.textContent === "2" && !!' + q('.btn-quick-connect') +
       ' && Math.abs(' + q('.workspace-panel') + '.getBoundingClientRect().right - document.documentElement.clientWidth) < 2'))
@@ -676,7 +676,7 @@ async function readInbox(id) {
     await press(chatSend)
     check('replying to a reply posts to the parent thread and clears the composer', await until(
       lastRow + '?.hasAttribute("data-mine") && ' +
-      lastRow + '.querySelector(".rocketchat-thread")?.textContent === "스레드 답글" && ' +
+      lastRow + '.querySelector(".rocketchat-thread")?.textContent.includes("원글 · 두리") && ' +
       lastRow + '.textContent.includes(' + JSON.stringify(replyText) + ') && !' + reply) &&
       [...server.posted.values()].some(message => message.msg === replyText && message.rid === 'room1' && message.tmid === 'message56'))
 
@@ -966,7 +966,7 @@ async function readInbox(id) {
     await press(settings + ' input[role=switch]')
     check('switching off removes the tab and returns to the history panel', await until(
       '!' + q(tab) + ' && ' + q('#workspace-tab-history') + '?.getAttribute("aria-selected") === "true"'))
-    await press('.settings-modal [aria-label="Close"]')
+    await press('.settings-modal [aria-label="설정 닫기"]')
     const redirected = await js('window.electronAPI.rocketChatSettingsSave(' + JSON.stringify({ ...config, baseUrl: server.baseUrl + '/redirect' }) + ')')
     check('Electron rejects redirects before reaching the destination', !redirected.success && server.calls.redirected === 0)
     await js('void window.electronAPI.rocketChatSettingsSave(' + JSON.stringify({ ...config, baseUrl: server.baseUrl + '/timeout' }) +

@@ -31,9 +31,9 @@ export const FILE_KIND_LABELS: Record<WorkspaceGitFileKind, string> = {
   modified: '수정', added: '추가', deleted: '삭제', renamed: '이름 바꿈', copied: '복사', conflict: '충돌', untracked: '새 파일'
 }
 
-/** The one-letter mark of a change, as Git shows it */
+/** The compact mark of a change, based on Git's short status codes. */
 export const FILE_KIND_MARKS: Record<WorkspaceGitFileKind, string> = {
-  modified: 'M', added: 'A', deleted: 'D', renamed: 'R', copied: 'C', conflict: 'U', untracked: 'U'
+  modified: 'M', added: 'A', deleted: 'D', renamed: 'R', copied: 'C', conflict: 'U', untracked: '?'
 }
 
 /** The last part of a path and the folder before it, for a short row */

@@ -132,7 +132,7 @@ const GOTO = [
   ['#workspace-tab-run', 'panel-run'],
   ['.workspace-close', 'main'],
   ['.workspace-indicator', 'panel-changes'],
-  ['.settings-modal [aria-label="Close"]', 'main'],
+  ['.settings-modal [aria-label="설정 닫기"]', 'main'],
   ['.modal-content .modal-close-btn', 'main'],
 ]
 const MARK_GOTO = `((map) => {
@@ -155,18 +155,21 @@ async function main() {
     const driver = await connect()
     const { js, send, until } = driver
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+    await unlock(driver)
     if (THEME) {
       // The theme store's own saved form (stores/themeStore.ts, persist name 'theme-store'), then a reload
-      await js(`localStorage.setItem('theme-store', ${JSON.stringify(JSON.stringify({ state: { currentThemeId: THEME }, version: 0 }))}); location.reload()`)
-      await sleep(3000)
+      await js(`localStorage.setItem('theme-store', ${JSON.stringify(JSON.stringify({ state: { currentThemeId: THEME }, version: 0 }))})`)
+      await send('Page.reload')
+      if (!(await until(`document.documentElement?.dataset.theme === ${JSON.stringify(THEME)}`, 15000))) {
+        throw new Error(`the app did not take the theme ${THEME}`)
+      }
+      await unlock(driver)
     }
-    await unlock(driver)
-    if (THEME && await js(`document.documentElement.dataset.theme`) !== THEME) throw new Error(`the app did not take the theme ${THEME}`)
 
     // Saved sessions: through main like the app saves them, then a reload so the list reads them
     await js(`Promise.all([window.electronAPI.saveSessions(${JSON.stringify(FAKE_SESSIONS.sessions)}),
       window.electronAPI.saveFolders(${JSON.stringify({ folders: FAKE_SESSIONS.folders, expandedFolders: ['f-prod'] })})])`)
-    await js(`location.reload()`)
+    await send('Page.reload')
     await sleep(2500)
     // The page counts as focused again after the reload (the run question arms only in a focused window)
     await send('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -278,7 +281,7 @@ async function main() {
     }
     await js(`document.querySelector('.workspace-close')?.click()`)
     await screen('settings', '설정', clickAndWait('.title-bar-btn[title="설정"]', `!!document.querySelector('.settings-modal')`),
-      async () => { await js(`document.querySelector('.settings-modal [aria-label="Close"]')?.click()`); await until(`!document.querySelector('.settings-modal')`, 3000) })
+      async () => { await js(`document.querySelector('.settings-modal [aria-label="설정 닫기"]')?.click()`); await until(`!document.querySelector('.settings-modal')`, 3000) })
     await screen('new-session', '새 연결', clickAndWait('.btn-new-connection', `!!document.querySelector('.modal-content')`),
       async () => { await js(`document.querySelector('.modal-content .modal-close-btn')?.click()`); await until(`!document.querySelector('.modal-content')`, 3000) })
     await screen('palette', '명령 팔레트', async () => {

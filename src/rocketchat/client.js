@@ -159,12 +159,25 @@ function socketSendError(error) {
   return new RocketChatError('메시지 전송 응답을 확인하지 못했습니다.', { code: 'bad-response' })
 }
 
+function normalizeMentions(raw) {
+  if (!Array.isArray(raw)) return []
+  const mentions = new Map()
+  for (const member of raw.slice(0, 100)) {
+    const username = member?.username
+    if (!username || !isMentionQuery(username)) continue
+    const key = username.toLowerCase()
+    if (mentions.get(key)?.name) continue
+    const name = key === 'all' || key === 'here' ? '' : label(member.name).trim()
+    mentions.set(key, { username, name })
+  }
+  return [...mentions.values()]
+}
+
 // Attachment links stay in main. The renderer sees only a display name and kind.
 function normalizeMessage(raw, username, userId) {
   const sender = raw.u
   const updatedAt = rocketChatTime(raw._updatedAt)
-  const mentions = Array.isArray(raw.mentions) ? [...new Set(raw.mentions.slice(0, 100)
-    .map(member => member?.username).filter(user => user && isMentionQuery(user)))] : []
+  const mentions = normalizeMentions(raw.mentions)
   const items = Array.isArray(raw.attachments) ? raw.attachments.slice(0, 20).filter(item => item && typeof item === 'object') : []
   const quotes = []
   let body = typeof raw.msg === 'string' ? raw.msg.slice(0, MAX_TEXT) : ''

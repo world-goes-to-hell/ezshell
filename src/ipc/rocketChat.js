@@ -469,9 +469,10 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const removed = []
     const added = []
     for (const id of changes.deleted) {
-      if (view.byId.get(id) || view.draftReply?.id === id || view.searchResults.has(id)) removed.push(id)
+      if (view.byId.get(id) || view.draftReply?.id === id || view.searchResults.has(id) || view.threadRoots.has(id)) removed.push(id)
       view.deleted.add(id)
       view.byId.delete(id)
+      view.threadRoots.delete(id)
       view.deferredUpdates.delete(id)
       view.searchResults.delete(id)
       if (view.draftReply?.id === id) view.draftReply = null
@@ -480,10 +481,18 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       const { id } = message
       if (view.deleted.has(id)) continue
       const previous = view.byId.get(id)
-      if (olderThan(message, previous ?? view.deferredUpdates.get(id))) continue
+      const cachedRoot = view.threadRoots.get(id)
+      if (olderThan(message, previous ?? view.deferredUpdates.get(id)) || olderThan(message, cachedRoot)) continue
+      if (cachedRoot && message.system) {
+        view.threadRoots.delete(id)
+        if (!previous) removed.push(id)
+      } else if (cachedRoot) {
+        view.threadRoots.set(id, message)
+      }
       if (previous === undefined && view.newestTs && message.ts < view.newestTs) {
         // A changed older message belongs on its original page when the backfill reaches it.
         if (!view.done) view.deferredUpdates.set(id, message)
+        if (cachedRoot && !message.system && !isDeepStrictEqual(cachedRoot, message)) updated.push(panelMessage(view, message))
         continue
       }
       if (message.system) {
@@ -745,7 +754,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
         id: viewId, roomId, owner: event.sender, baseUrl: credentials.baseUrl, abort: new AbortController(), byId: new Map(),
         draftKey: createHash('sha256').update(JSON.stringify([credentials.baseUrl, credentials.userId, roomId])).digest('hex'),
         searchResults: new Map(),
-        historyIds: new Set(), deleted: new Set(), deferredUpdates: new Map(),
+        historyIds: new Set(), deleted: new Set(), deferredUpdates: new Map(), threadRoots: new Map(),
         latest: undefined, offset: 0, pending: false, done: false, ready: false, sending: false, reacting: false,
         syncDelay: ROOM_SYNC_MS, writeRevision: 0, reconnectDelay: RECONNECT_MS, streamGeneration: 0, streamSince: '', typing: new Map(), fileSends: new Map()
       }
@@ -847,6 +856,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       for (const message of page.messages) rememberThreadMessage(view, thread, message)
       thread.offset = page.nextOffset
       const root = thread.messages.get(thread.rootId)
+      if (!view.byId.has(root.id)) view.threadRoots.set(root.id, root)
       return { success: true, root: panelMessage(view, root), hasMore: thread.offset !== null,
         messages: [...thread.messages.values()].filter(message => message.id !== thread.rootId).map(message => panelMessage(view, message)) }
     } catch (error) {

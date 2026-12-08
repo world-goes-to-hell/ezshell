@@ -1,17 +1,17 @@
-// The list over the chat composer while the draft is a slash command being typed ("/co"): the CLI's own
-// commands and the user's (lib/slashCommands.ts). ↑↓ move, Enter / Tab pick, Esc closes; the composer
+// The command or skill list over the chat composer. ↑↓ move, Enter / Tab pick, Esc closes; the composer
 // handles the keys (AgentChatCover.tsx) and keeps the focus.
 import { useEffect, useRef } from 'react'
 import type { SlashCommand } from '../../lib/slashCommands'
 
 const SOURCE_LABELS = { builtin: null, user: '내 명령', project: '프로젝트' } as const
 
-export function SlashCommandMenu({ id, commands, active, onPick, onHover }: {
+export function SlashCommandMenu({ id, commands, active, onPick, onHover, skills }: {
   id: string
   commands: SlashCommand[]
   active: number
   onPick: (command: SlashCommand) => void
   onHover: (index: number) => void
+  skills: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -20,9 +20,9 @@ export function SlashCommandMenu({ id, commands, active, onPick, onHover }: {
   }, [active])
 
   return (
-    <div ref={listRef} className="agent-chat-slash" id={id} role="listbox" aria-label="슬래시 명령">
+    <div ref={listRef} className="agent-chat-slash" id={id} role="listbox" aria-label={skills ? 'Codex 스킬' : '슬래시 명령'}>
       {commands.map((command, index) => {
-        const source = SOURCE_LABELS[command.source]
+        const source = skills && command.source === 'user' ? '내 스킬' : SOURCE_LABELS[command.source]
         return (
           <div
             key={command.name}

@@ -20,8 +20,12 @@ export function TitleBar({ onSettingsClick, title = 'ezShell' }: TitleBarProps) 
       </div>
       <div className="title-bar-controls">
         {onSettingsClick && (
-          <button className="title-bar-btn" onClick={onSettingsClick} title="설정">
-            <RiSettings3Fill size={18} />
+          <button type="button" className="title-bar-btn" title="설정" aria-label="설정" aria-haspopup="dialog"
+            onClick={event => {
+              event.currentTarget.focus({ preventScroll: true })
+              onSettingsClick()
+            }}>
+            <RiSettings3Fill size={18} aria-hidden />
           </button>
         )}
         <button className="title-bar-btn title-bar-min" onClick={handleMinimize} title="최소화" aria-label="최소화">

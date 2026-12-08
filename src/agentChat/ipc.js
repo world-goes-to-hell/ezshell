@@ -338,7 +338,7 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     const screen = shells()?.chatScreen?.(id)
     return screen ? { composer: screen.composer, approval: screen.approval, ...(screen.loginStage && { loginStage: screen.loginStage }) } : null
   })
-  // The slash commands of the agent's own folders (names and descriptions), for the composer's list
+  // The agent's commands and skills (names and descriptions), for the composer's list
   ipcMain.handle('agent-chat-slash-commands', async (event, shellId) => {
     const id = shellIdOf(shellId)
     const agent = allowed(event) && id ? shells()?.agentOf(id) : null

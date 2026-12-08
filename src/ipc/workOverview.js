@@ -1,23 +1,3 @@
-const CAPTURE_TIMEOUT_MS = 700;
-const BACKDROP_WIDTH = 480;
-
-async function monitorBackdrop(desktopCapturer, display) {
-  const height = Math.max(1, Math.round(BACKDROP_WIDTH * display.bounds.height / display.bounds.width));
-  let timer;
-  try {
-    const sources = await Promise.race([
-      desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: BACKDROP_WIDTH, height } }),
-      new Promise(resolve => { timer = setTimeout(resolve, CAPTURE_TIMEOUT_MS, []); })
-    ]);
-    const image = sources.find(source => source.display_id === String(display.id))?.thumbnail;
-    return image && !image.isEmpty() ? Uint8Array.from(image.toJPEG(76)) : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 // The overview shortcut from another program aims at the monitor of that program for a moment (the window asks for
 // the overview right after): the window moves there for the overview and goes back when it closes.
 const AIM_MS = 3000;
@@ -34,8 +14,8 @@ function placeOn(display, bounds) {
   };
 }
 
-/** Temporarily make the main renderer fill its monitor so the same terminal views stay interactive. */
-function registerWorkOverviewIpc({ ipcMain, desktopCapturer, getDisplay, getWindow, isLocked }) {
+/** Place the window for the external shortcut so the same terminal views stay interactive. */
+function registerWorkOverviewIpc({ ipcMain, getDisplay, getWindow, isLocked }) {
   let overview = null;
   let aim = null;
   let requestSequence = 0;
@@ -76,11 +56,11 @@ function registerWorkOverviewIpc({ ipcMain, desktopCapturer, getDisplay, getWind
     if (overview) close(overview);
   }
 
-  ipcMain.handle('work-overview-show', async (event, requestId) => {
+  ipcMain.handle('work-overview-show', (event, requestId) => {
     const win = getWindow();
-    if (!belongsToWindow(event, win) || isLocked() || overview) return null;
-    const external = requestId === undefined ? null : takeAim(requestId, win);
-    if (requestId !== undefined && !external) return null;
+    if (!belongsToWindow(event, win) || isLocked() || overview) return false;
+    const external = takeAim(requestId, win);
+    if (!external) return false;
     const current = { win, changedFullscreen: false, unsubscribe: () => {} };
     const onClose = () => close(current);
     const onNavigation = details => { if (details.isMainFrame && !details.isSameDocument) onClose(); };
@@ -96,20 +76,10 @@ function registerWorkOverviewIpc({ ipcMain, desktopCapturer, getDisplay, getWind
       }
     };
 
-    const own = getDisplay(win.getBounds());
-    const aimed = external?.display;
-    const display = aimed && aimed.id !== own.id && !win.isFullScreen() ? aimed : own;
-    // On Windows with several displays getSources can block main before returning its promise.
-    // The global shortcut opens with the overview's blur, without capturing the other desktop.
-    const backdrop = external ? null : await monitorBackdrop(desktopCapturer, display);
-    if (overview !== current) return null;
-    if (isLocked() || win.isDestroyed()) {
-      close(current);
-      return null;
-    }
     if (!win.isFullScreen()) {
       try {
-        if (display !== own) {
+        const display = external.display;
+        if (display && display.id !== getDisplay(win.getBounds()).id) {
           const maximized = win.isMaximized();
           current.restore = { bounds: maximized ? win.getNormalBounds() : win.getBounds(), maximized, done: false };
           if (maximized) win.unmaximize();
@@ -122,7 +92,7 @@ function registerWorkOverviewIpc({ ipcMain, desktopCapturer, getDisplay, getWind
         if (!current.changedFullscreen) putBack(current);
       }
     }
-    return { backdrop };
+    return true;
   });
 
   ipcMain.on('work-overview-hide', event => {

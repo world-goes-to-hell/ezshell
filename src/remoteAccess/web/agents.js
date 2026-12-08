@@ -194,7 +194,7 @@
     return details
   }
 
-  ns.createAgents = function createAgents({ list, chat, send, onOpen, openReview, openServer }) {
+  ns.createAgents = function createAgents({ list: cards, chat, send, onOpen, openReview, openServer }) {
     let watching = false
     let agents = null
     let reviewTabs = []
@@ -208,11 +208,6 @@
     const foldedProjects = new Set()
 
     chat.classList.add('remote-chat-view')
-    const listBar = el('header', 'bar')
-    const listHeading = el('strong', '', '로컬 작업')
-    listBar.append(listHeading)
-    const cards = el('div', 'list remote-agent-cards')
-    list.replaceChildren(listBar, cards)
 
     const stop = button('중지', 'remote-chat-stop', interrupt)
     const meta = el('header', 'remote-chat-meta')
@@ -295,39 +290,31 @@
         const name = el('strong', 'remote-agent-project-name', group.name)
         name.title = group.name
         const children = el('div', 'remote-agent-project-children')
-        let toggle = null
-        if (group.tabs.length || group.servers.length) {
-          const updateFold = () => {
-            children.hidden = foldedProjects.has(group.id)
-            toggle.setAttribute('aria-expanded', String(!children.hidden))
-          }
-          toggle = button('', 'remote-agent-project-title remote-agent-project-toggle', () => {
-            if (foldedProjects.has(group.id)) foldedProjects.delete(group.id)
-            else foldedProjects.add(group.id)
-            updateFold()
-          })
-          toggle.dataset.projectId = group.id
-          if (group.id === focus.projectId) focusedButton = toggle
-          toggle.append(name)
-          heading.append(toggle)
-          updateFold()
-        } else {
-          const title = el('span', 'remote-agent-project-title')
-          title.append(name)
-          heading.append(title)
+        const updateFold = () => {
+          children.hidden = foldedProjects.has(group.id)
+          toggle.setAttribute('aria-expanded', String(!children.hidden))
         }
+        const toggle = button('', 'remote-agent-project-title', () => {
+          if (foldedProjects.has(group.id)) foldedProjects.delete(group.id)
+          else foldedProjects.add(group.id)
+          updateFold()
+        })
+        toggle.dataset.projectId = group.id
+        if (group.id === focus.projectId) focusedButton = toggle
+        toggle.append(name)
+        heading.append(toggle)
+        updateFold()
         if (group.agents.length) {
           const chips = el('div', 'remote-agent-chips')
           chips.setAttribute('role', 'group')
           chips.setAttribute('aria-label', `${group.name} 에이전트`)
           for (const agent of group.agents) {
             const chip = agentChip(agent)
-            if (agent.shellId === focus.agentShellId) focusedButton = chip
+            if (agent.shellId === focus.agentShellId) focusedButton = children.hidden ? toggle : chip
             chips.append(chip)
           }
-          heading.append(chips)
+          children.append(chips)
         }
-        section.append(heading)
         if (group.servers.length) {
           const servers = el('div', 'remote-project-servers')
           servers.setAttribute('role', 'group')
@@ -357,7 +344,7 @@
           if (tab.id === focus.reviewTabId) focusedButton = children.hidden ? toggle : row
           children.append(row)
         }
-        if (group.tabs.length || group.servers.length) section.append(children)
+        section.append(heading, children)
         fragment.append(section)
       }
       cards.append(fragment)

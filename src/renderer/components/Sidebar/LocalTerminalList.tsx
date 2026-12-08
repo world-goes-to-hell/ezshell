@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiComputerLine, RiDatabase2Line, RiFolderAddLine, RiGlobalLine, RiRefreshLine, RiServerLine } from 'react-icons/ri'
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckboxCircleLine, RiCloseLine, RiComputerLine, RiDatabase2Line, RiErrorWarningLine, RiFolderAddLine, RiGlobalLine, RiRefreshLine, RiServerLine, RiSubtractLine } from 'react-icons/ri'
 import { useTerminalStore, type TerminalInfo } from '../../stores/terminalStore'
 import { useSessionStore, type Session } from '../../stores/sessionStore'
 import type { SessionTabGroup } from '../../lib/sessionTabs'
@@ -27,6 +27,7 @@ import './LocalTerminalList.css'
 const KEY_STEP = 30
 
 interface LocalTerminalListProps {
+  tabLabels: ReadonlyMap<string, string>
   fillAvailableSpace?: boolean
   workingTabs: ReadonlySet<string>
   serverTabs: ReadonlyMap<string, ReadonlyMap<string, SessionTabGroup>>
@@ -62,10 +63,10 @@ function otherTabName({ title, host, username, browser, db }: TerminalInfo) {
   return title || (username && host ? `${username}@${host}` : host) || '세션'
 }
 
-function localTabName({ title, local }: TerminalInfo) {
-  const workspace = local?.workspaceLabel
-  if (workspace && (title === `${workspace} · Codex` || title === `${workspace} · Claude Code`)) return workspace
-  return title || '로컬 터미널'
+const SERVER_STATES = {
+  connected: { label: '연결됨', Icon: RiCheckboxCircleLine },
+  disconnected: { label: '연결 끊김', Icon: RiErrorWarningLine },
+  idle: { label: '연결 안 됨', Icon: RiSubtractLine }
 }
 
 /**
@@ -73,10 +74,11 @@ function localTabName({ title, local }: TerminalInfo) {
  * terminals open in each (with their agents), then the other local terminals. When empty, the docked
  * sidebar shows the actions in its header. The list grows to its rows or a manually set height.
  */
-export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, serverTabs, onOpen, onClose, onOpenFolder, onStartDevelopmentTask, onConnectSession }: LocalTerminalListProps) {
+export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, workingTabs, serverTabs, onOpen, onClose, onOpenFolder, onStartDevelopmentTask, onConnectSession }: LocalTerminalListProps) {
   const terminals = useTerminalStore(state => state.terminals)
   const visibleId = useTerminalStore(state => visibleTerminalId(state.layout, state.activeTerminalId))
   const focusTerminal = useTerminalStore(state => state.focusTerminal)
+  const localTabName = (terminal: TerminalInfo) => tabLabels.get(terminal.id) ?? (terminal.title || '로컬 터미널')
   const [prefs, setPrefs] = useState<LocalPanePrefs>(readPrefs)
   const paneRef = useRef<HTMLDivElement>(null)
   // `height` is the latest dragged value: the pointer-up handler may still belong to the render before it
@@ -173,7 +175,8 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
             const group = serverTabs.get(workGroup)?.get(session.id)
             const connected = group?.connected.length ?? 0
             const disconnected = group?.disconnected.length ?? 0
-            const state = connected > 0 ? 'is-on' : disconnected > 0 ? 'is-off' : ''
+            const state = connected > 0 ? 'connected' : disconnected > 0 ? 'disconnected' : 'idle'
+            const { label: connectionLabel, Icon: StatusIcon } = SERVER_STATES[state]
             const name = session.name || session.host
             const current = group?.connected.some(tab => tab.id === visibleId)
               || group?.disconnected.some(tab => tab.id === visibleId)
@@ -182,10 +185,11 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
                 style={colorStyle(effectiveSessionColor(session, folders))}>
                 <button type="button" className="local-server-open" onClick={() => openServer(session, workGroup, group)}
                   aria-current={current || undefined}
-                  title={connected + disconnected > 0 ? `${name} 탭으로 이동` : `${name} 에 접속`}>
+                  aria-description={connectionLabel}
+                  title={`${connected + disconnected > 0 ? `${name} 탭으로 이동` : `${name} 에 접속`} · ${connectionLabel}`}>
                   <RiServerLine size={14} className="local-server-icon" aria-hidden="true" />
                   <span className="local-server-name">{name}</span>
-                  <span className={`local-server-dot ${state}`} aria-hidden="true" />
+                  <StatusIcon size={13} className="local-server-status" data-link-state={state} aria-hidden="true" />
                   {connected + disconnected > 1 && <span className="local-server-count">{connected + disconnected}</span>}
                 </button>
                 <button type="button" className="local-server-unlink" onClick={() => unlink(project, session.id)}
@@ -344,13 +348,15 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
     )
   }
 
-  const renderTab = (id: string, label?: string) => {
+  const renderTab = (id: string) => {
     const terminal = terminals.get(id)
     if (!terminal) return null
     if (!terminal.local) {
       // A browser, SSH or DB tab of the work: goes to the tab, closes as its tab does
       const name = otherTabName(terminal)
       const Icon = terminal.browser ? RiGlobalLine : terminal.db ? RiDatabase2Line : RiServerLine
+      const state = terminal.connected ? 'connected' : 'disconnected'
+      const { label: connectionLabel, Icon: StatusIcon } = SERVER_STATES[state]
       // An SSH or DB tab keeps its session's color (the saved session now, else the color it opened with)
       const savedId = terminal.connectConfig?.savedSessionId
       const color = terminal.browser ? undefined
@@ -358,10 +364,12 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
       return (
         <li key={id} className="local-terms-item" data-work-tab-id={id} style={colorStyle(color)}>
           <div className={`local-terms-row ${id === visibleId ? 'is-current' : ''}`}>
-            <button type="button" className="local-terms-open" onClick={() => focusTerminal(id)} title={`${name} 탭으로 이동`}>
+            <button type="button" className="local-terms-open" onClick={() => focusTerminal(id)}
+              aria-description={terminal.browser ? undefined : connectionLabel}
+              title={terminal.browser ? `${name} 탭으로 이동` : `${name} 탭으로 이동 · ${connectionLabel}`}>
               <Icon size={15} className="local-terms-icon" />
               <span className="local-terms-name">{name}</span>
-              {!terminal.browser && <span className={`local-terms-dot ${terminal.connected ? 'is-on' : 'is-off'}`} aria-hidden="true" />}
+              {!terminal.browser && <StatusIcon size={13} className="local-server-status" data-link-state={state} aria-hidden="true" />}
             </button>
             <button type="button" className="local-terms-close" onClick={() => onClose(id)} title="탭 닫기" aria-label={`${name} 닫기`}>
               <RiCloseLine size={15} />
@@ -379,12 +387,12 @@ export function LocalTerminalList({ fillAvailableSpace = false, workingTabs, ser
           <button type="button" className="local-terms-open" onClick={() => focusTerminal(id)}
             title={ended ? `${name} · 셸이 끝났습니다. 탭을 닫거나 다시 여세요.` : `${name} 탭으로 이동`}>
             <RiComputerLine size={15} className="local-terms-icon" />
-            <span className="local-terms-name">{label ?? name}</span>
+            <span className="local-terms-name">{name}</span>
             {ended && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
           </button>
-          {renderTabActions(id, label ?? name)}
+          {renderTabActions(id, name)}
         </div>
-        {renderTabStrip(id, label ?? name)}
+        {renderTabStrip(id, name)}
       </li>
     )
   }

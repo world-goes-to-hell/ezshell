@@ -32,10 +32,11 @@ describe('Rocket.Chat Markdown', () => {
     expect(renderRocketChatMarkdown(text, false)).not.toContain('<button')
   })
 
-  it('keeps server-confirmed mentions inside formatted text and skips code', () => {
-    const html = renderRocketChatMarkdown('*@hana* 연락 부탁드립니다. 일반 @duri `@hana`', true, ['hana'])
-    expect(html).toContain('<strong><span class="rocketchat-message-mention">@hana</span></strong>')
-    expect(html).toContain('일반 @duri <code>@hana</code>')
-    expect(html?.match(/rocketchat-message-mention/g)).toHaveLength(1)
+  it('displays escaped mention names in formatted text and preserves code and unconfirmed handles', () => {
+    const mentions = new Map([['7024', '테스트 <사용자> & 팀'], ['duri', '']])
+    const html = renderRocketChatMarkdown('*@7024* @Duri. 일반 @7000 `@7024`', true, mentions)
+    expect(html).toContain('<strong><span class="rocketchat-message-mention">@테스트 &lt;사용자&gt; &amp; 팀</span></strong>')
+    expect(html).toContain('<span class="rocketchat-message-mention">@Duri</span>. 일반 @7000 <code>@7024</code>')
+    expect(html?.match(/rocketchat-message-mention/g)).toHaveLength(2)
   })
 })

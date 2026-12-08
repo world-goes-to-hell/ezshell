@@ -113,28 +113,14 @@ export function ThemeSelector() {
 
   return (
     <div className="theme-selector">
-      {/* Actions and filters stay pinned while the settings tab scrolls the grid */}
       <div className="theme-toolbar">
-        {/* Action Buttons */}
-        <div className="theme-actions">
-          <button className="theme-action-btn theme-action-btn-primary" onClick={handleCreateTheme}>
-            <RiAddLine size={18} />
-            커스텀 테마 만들기
-          </button>
-          <div className="theme-actions-right">
-            <button className="theme-action-btn" onClick={handleImportTheme}>
-              <RiUploadLine size={18} />
-              가져오기
-            </button>
-          </div>
-        </div>
-
-        {/* Filter Tabs */}
-        <div className="theme-filter-tabs">
+        <div className="theme-filter-tabs" role="group" aria-label="테마 필터">
           {tabs.map(tab => (
             <button
               key={tab.id}
-              className={`theme-filter-tab ${filter === tab.id ? 'active' : ''}`}
+              type="button"
+              className="theme-filter-tab"
+              aria-pressed={filter === tab.id}
               onClick={() => setFilter(tab.id)}
             >
               {tab.label}
@@ -143,6 +129,16 @@ export function ThemeSelector() {
               )}
             </button>
           ))}
+        </div>
+        <div className="theme-actions">
+          <button type="button" className="theme-action-btn" onClick={handleCreateTheme}>
+            <RiAddLine size={16} aria-hidden />
+            커스텀 테마 만들기
+          </button>
+          <button type="button" className="theme-action-btn" onClick={handleImportTheme}>
+            <RiUploadLine size={16} aria-hidden />
+            가져오기
+          </button>
         </div>
       </div>
 

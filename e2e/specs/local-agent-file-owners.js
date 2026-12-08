@@ -144,8 +144,14 @@ async function run() {
 
     // Freezing (2026-11-28 user decision): nothing is blocked, the other agents of the repository are told to stop
     await mcp('claude-2', 'read_inbox')
+    check('the button says it requests a stop', await js(`${freezeButton}?.textContent.trim() === '작업 중지 요청'`))
     await click(...await center(freezeButton))
     await until(`!!document.querySelector('.workspace-freeze-form select')`)
+    check('the form names who receives the request and says editing remains available', await js(`(() => {
+      const form = document.querySelector('.workspace-freeze-form')
+      const scope = document.getElementById(form.getAttribute('aria-describedby'))?.textContent
+      return scope?.includes('이 저장소에서 일하는 Claude·Codex 에이전트') && scope.includes('파일은 계속 편집할 수 있습니다.')
+    })()`))
     await js(`(() => {
       const select = document.querySelector('.workspace-freeze-form select')
       const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set
@@ -157,9 +163,9 @@ async function run() {
     })()`)
     check('the freeze form offers both agents of the repository to keep working', await js(`
       [...document.querySelectorAll('.workspace-freeze-form option')].map(option => option.value).join(',') === ',claude-1,claude-2'`))
-    await js(`[...document.querySelectorAll('.workspace-freeze-form button')].find(b => b.textContent === '동결하고 알리기').click()`)
-    check('frozen, a band names the agent that keeps working and the reason', await until(`
-      document.querySelector('.workspace-freeze-band .workspace-freeze-line')?.textContent.startsWith('동결 중 · claude-1만 작업 · 병합 중')`, 5000),
+    await js(`document.querySelector('.workspace-freeze-form button[type="submit"]').click()`)
+    check('the active request shows the excluded agent and the reason', await until(`
+      document.querySelector('.workspace-freeze-band .workspace-freeze-line')?.textContent.startsWith('작업 중지 요청됨 · claude-1 제외 · 병합 중')`, 5000),
       await js(`document.querySelector('.workspace-changes')?.innerText.slice(0, 300)`))
     await shot('local-agent-file-owners-frozen')
     const frozenInbox = await waitFor(async () => {
@@ -170,8 +176,24 @@ async function run() {
       message.text.includes('동결했습니다') && message.text.includes('병합 중') && message.urgent === true), JSON.stringify(frozenInbox))
     const keeperInbox = await mcp('claude-1', 'read_inbox')
     check('the agent that keeps working is not told to stop', !keeperInbox.messages?.some(message => message.text.includes('병합 중')), JSON.stringify(keeperInbox))
-    await click(...await center(`document.querySelector('.workspace-freeze-thaw')`))
-    check('해제 takes the band away at once', await until(`!document.querySelector('.workspace-freeze-band') && !!document.querySelector('.workspace-freeze-open')`, 5000))
+    const releaseButton = `document.querySelector('.workspace-freeze-thaw')`
+    // An unavailable Git repository makes the real IPC refuse to lift the request.
+    const gitMarker = path.join(repo, '.git')
+    const offlineMarker = path.join(profile, 'owners-git-offline')
+    fs.renameSync(gitMarker, offlineMarker)
+    try {
+      await click(...await center(releaseButton))
+      check('a failed release keeps the request visible and gives an actionable retry', await until(`(() => {
+        const button = ${releaseButton}
+        const error = document.getElementById(button?.getAttribute('aria-describedby'))
+        return button?.textContent === '해제 다시 시도' && !button.disabled &&
+          error?.getAttribute('role') === 'alert' && error.textContent.startsWith('작업 중지 요청을 해제하지 못했습니다. ')
+      })()`, 8000))
+    } finally {
+      fs.renameSync(offlineMarker, gitMarker)
+    }
+    await click(...await center(releaseButton))
+    check('retry lifts the request once the repository is available', await until(`!document.querySelector('.workspace-freeze-band') && !!document.querySelector('.workspace-freeze-open')`, 5000))
     const thawInbox = await waitFor(async () => {
       const inbox = await mcp('claude-2', 'read_inbox')
       return inbox.messages?.some(message => message.text.includes('동결이 풀렸습니다')) ? inbox : null

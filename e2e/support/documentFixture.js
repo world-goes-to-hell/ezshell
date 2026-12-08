@@ -11,8 +11,8 @@ const drawingNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const sheetDrawingNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing'
 const presentationNamespace = 'http://schemas.openxmlformats.org/presentationml/2006/main'
 const picture = () => fs.readFileSync(path.join(__dirname, '../../assets/icon.png'))
-const relationships = (...items) => `<Relationships xmlns="${packageRelNamespace}">${items.map(([id, type, target]) =>
-  `<Relationship Id="${id}" Type="${type.includes('/') ? type : `${relNamespace}/${type}`}" Target="${target}"/>`).join('')}</Relationships>`
+const relationships = (...items) => `<Relationships xmlns="${packageRelNamespace}">${items.map(([id, type, target, mode]) =>
+  `<Relationship Id="${id}" Type="${type.includes('/') ? type : `${relNamespace}/${type}`}" Target="${target}"${mode ? ` TargetMode="${mode}"` : ''}/>`).join('')}</Relationships>`
 
 const wordDocument = () => zipOf({
   '[Content_Types].xml': `<Types xmlns="${contentTypesNamespace}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
@@ -25,6 +25,10 @@ const wordDocument = () => zipOf({
   </w:body></w:document>`
 })
 
+const workbookCellText = '검토 순서와 판단 기준입니다.\n  첫 줄의 공백도 그대로 유지합니다.\n\n' +
+  '세부 항목을 원본 시트와 대조해 검토합니다. '.repeat(180) + '마지막 값 <확인>'
+const previewWebAddress = 'https://example.invalid/preview-guide'
+
 const workbook = ({ extraRows = 0 } = {}) => zipOf({
   '[Content_Types].xml': `<Types xmlns="${contentTypesNamespace}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
   '_rels/.rels': relationships(['book', 'officeDocument', 'xl/workbook.xml']),
@@ -36,11 +40,13 @@ const workbook = ({ extraRows = 0 } = {}) => zipOf({
     ['pictures', 'http://schemas.microsoft.com/office/2022/10/relationships/richValueRel', 'rich/images.xml']),
   'xl/worksheets/sheet1.xml': `<worksheet xmlns="${sheetNamespace}" xmlns:r="${relNamespace}"><sheetData>
     <row r="1"><c r="A1" t="inlineStr"><is><t>받은 통합 문서</t></is></c><c r="B1"><v>42</v></c></row>
-    <row r="3"><c r="C3" t="e" vm="1"><v>#VALUE!</v></c></row>
+    <row r="2"><c r="A2" t="inlineStr"><is><t>${previewWebAddress}</t></is></c><c r="C2" t="inlineStr"><is><t>이용 안내</t></is></c>
+      <c r="D2" t="inlineStr"><is><t xml:space="preserve">${workbookCellText.replaceAll('<', '&lt;').replaceAll('>', '&gt;')}</t></is></c></row>
+    <row r="3"><c r="A3" t="inlineStr"><is><t>file:///sample.exe</t></is></c><c r="C3" t="e" vm="1"><v>#VALUE!</v></c></row>
     ${Array.from({ length: extraRows }, (_, index) => `<row r="${index + 4}"><c r="A${index + 4}"><v>${index + 4}</v></c></row>`).join('')}
-    </sheetData><drawing r:id="drawing"/></worksheet>`,
+    </sheetData><hyperlinks><hyperlink ref="C2" r:id="web"/></hyperlinks><drawing r:id="drawing"/></worksheet>`,
   'xl/worksheets/sheet2.xml': `<worksheet xmlns="${sheetNamespace}" xmlns:r="${relNamespace}"><sheetData/><drawing r:id="drawing"/></worksheet>`,
-  'xl/worksheets/_rels/sheet1.xml.rels': relationships(['drawing', 'drawing', '../drawings/pictures.xml']),
+  'xl/worksheets/_rels/sheet1.xml.rels': relationships(['drawing', 'drawing', '../drawings/pictures.xml'], ['web', 'hyperlink', previewWebAddress, 'External']),
   'xl/worksheets/_rels/sheet2.xml.rels': relationships(['drawing', 'drawing', '../drawings/pictures.xml']),
   'xl/drawings/pictures.xml': `<xdr:wsDr xmlns:xdr="${sheetDrawingNamespace}" xmlns:a="${drawingNamespace}" xmlns:r="${relNamespace}">
     <xdr:oneCellAnchor><xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="952500" cy="952500"/>
@@ -65,4 +71,4 @@ const presentation = () => zipOf({
   'ppt/media/picture.png': picture()
 })
 
-module.exports = { wordDocument, workbook, presentation }
+module.exports = { wordDocument, workbook, workbookCellText, presentation, previewWebAddress }

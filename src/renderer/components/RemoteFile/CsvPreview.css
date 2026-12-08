@@ -29,7 +29,6 @@
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  min-width: 230px;
   text-align: start;
   white-space: nowrap;
 }
@@ -46,10 +45,10 @@
 
 .csv-grid thead .csv-row-number { z-index: 3; }
 .csv-grid [aria-hidden="true"] td { padding: 0; border: 0; }
+.csv-column-heading { display: block; overflow: hidden; text-overflow: ellipsis; }
 .csv-column-label { margin-inline-start: 10px; color: var(--text-primary); }
-.csv-cell-value { display: block; width: 210px; max-height: 25px; line-height: 25px; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+.csv-cell-value { display: block; width: 100%; max-height: calc(var(--csv-row-height, 26px) - 1px); line-height: 25px; overflow: hidden; white-space: pre; text-overflow: ellipsis; }
 .csv-cell-edit {
-  height: 25px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -58,6 +57,18 @@
   text-align: start;
   cursor: text;
 }
+.sheet-resize-handle {
+  position: absolute;
+  z-index: 1;
+  display: block;
+  touch-action: none;
+  user-select: none;
+}
+.sheet-resize-handle[data-axis="column"] { inset-block: 0; inset-inline-end: 0; width: 8px; cursor: col-resize; }
+.sheet-resize-handle[data-axis="row"] { inset-inline: 0; inset-block-end: 0; height: 6px; cursor: row-resize; }
+.sheet-resize-handle:is(:hover, :focus-visible) { outline: none; background: var(--accent-alpha); }
+.sheet-resize-handle[data-axis="column"]:is(:hover, :focus-visible) { border-inline-end: 2px solid var(--accent); }
+.sheet-resize-handle[data-axis="row"]:is(:hover, :focus-visible) { border-block-end: 2px solid var(--accent); }
 .csv-cell-edit:hover, .csv-cell-edit:focus-visible { background: var(--bg-hover); }
 .csv-edit-dialog > p { margin: 8px 0 12px; color: var(--text-secondary); }
 .csv-edit-dialog textarea {

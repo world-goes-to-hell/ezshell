@@ -1133,7 +1133,7 @@ export interface RocketChatMessage {
   quotes?: { name: string; text: string }[]
   body?: string
   attachments: RocketChatAttachment[]
-  mentions?: string[]
+  mentions?: RocketChatMentionMember[]
   reactions: { emoji: string; count: number; mine: boolean }[]
 }
 
@@ -1621,8 +1621,13 @@ declare global {
       maximizeWindow: () => void
       closeWindow: () => void
       toggleFullscreen: () => Promise<void>
-      showWorkOverview: (requestId?: number) => Promise<{ backdrop: Uint8Array<ArrayBuffer> | null } | null>
+      showWorkOverview: (requestId: number) => Promise<boolean>
       hideWorkOverview: () => void
+      projectHudIsOpen: () => Promise<boolean>
+      projectHudToggle: () => Promise<boolean>
+      publishProjectHud: (state: import('./projectHud').ProjectHudPublication) => void
+      onProjectHudOpenChanged: (callback: (open: boolean) => void) => () => void
+      onProjectHudNavigated: (callback: (target: import('./projectHud').ProjectHudNavigation) => void) => () => void
       setWorkOverviewKey?: (keys: string[]) => void
       setQuickCaptureKeys?: (keys: [string[], string[]]) => void
       startQuickCapture?: () => void
@@ -1787,7 +1792,7 @@ declare global {
       localFileChoose?: () => Promise<{ ok: true } | { ok: false; error: string }>
       localFileReveal?: (root: WorkspaceSearchScope, relative: string) => Promise<{ success: true } | { success: false; error: string }>
       localFileOpenDefault?: (root: WorkspaceSearchScope, relative: string) => Promise<{ success: true } | { success: false; error: string }>
-      workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo' } | { success: false; error: string }>
+      workspaceGitLog: (folder: string, allBranches?: boolean) => Promise<{ success: true; repo: WorkspaceGitRepository } | { success: true; repo: null; reason: 'git-missing' | 'not-repo'; nestedRepositories?: string[] } | { success: false; error: string }>
       workspaceGitFetchUpstream: (root: string) => Promise<{ success: true } | { success: false; error: string }>
       workspaceGitSearch?: (root: string, query: string, worktreeOnly?: boolean) => Promise<({ success: true } & WorkspaceGitSearchResult) | { success: false; error: string }>
       agentHistorySearch?: (shellId: string, query: string) => Promise<{ success: true; matches: { key: string; snippet: string }[] } | { success: false; cancelled?: boolean; error: string }>

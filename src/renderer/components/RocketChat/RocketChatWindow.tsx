@@ -64,15 +64,15 @@ function UnopenedRoomAlerts({ rooms, onOpen }: { rooms: RocketChatRoom[]; onOpen
   </DropdownMenu.Root>
 }
 
-function ChatTabPanel({ room, active, onCompose, theme, themeOptions, appearance, selectTheme }: {
+function ChatTabPanel({ room, active, onCompose, theme, themeOptions, selectTheme }: {
   room: RocketChatRoom
   active: boolean
   onCompose: (draft: RocketChatAgentDraft) => void
-} & ReturnType<typeof useRocketChatTheme>) {
+} & Omit<ReturnType<typeof useRocketChatTheme>, 'appearance'>) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
   return <div ref={setContainer} id={`rocketchat-panel-${room.id}`} role="tabpanel"
     aria-labelledby={`rocketchat-tab-${room.id}`} data-active={active} inert={!active}
-    className="rocketchat-picker rocketchat-window-room" data-chat-theme={theme} style={appearance?.style}>
+    className="rocketchat-picker rocketchat-window-room" data-chat-theme={theme}>
     <RoomMessages room={room} active={active} detached onCompose={onCompose}
       menuContainer={container} theme={theme} themeOptions={themeOptions} onTheme={selectTheme} />
   </div>
@@ -80,7 +80,7 @@ function ChatTabPanel({ room, active, onCompose, theme, themeOptions, appearance
 
 export function RocketChatWindow() {
   usePopoutTheme()
-  const chatTheme = useRocketChatTheme()
+  const { appearance, ...chatTheme } = useRocketChatTheme()
   const [tabs, setTabs] = useState(EMPTY_TABS)
   const [snapshot, setSnapshot] = useState<RocketChatUnread | null>(null)
   const rooms = snapshot?.rooms ?? EMPTY_ROOMS
@@ -91,6 +91,26 @@ export function RocketChatWindow() {
   const draggedRoom = useRef<string | null>(null)
   const restoreTabFocus = useRef<string | null>(null)
   const [dropTarget, setDropTarget] = useState<{ roomId: string; after: boolean } | null>(null)
+
+  useLayoutEffect(() => {
+    if (!appearance) return
+    // Dialogs and menus portal to body, while the app theme is maintained on the document root.
+    const body = document.body
+    const restore: (() => void)[] = []
+    for (const [key, value] of Object.entries(appearance.style)) {
+      if (typeof value !== 'string' || key === '--glass-float') continue
+      const property = key === 'colorScheme' ? 'color-scheme' : key
+      const previous = body.style.getPropertyValue(property)
+      const priority = body.style.getPropertyPriority(property)
+      body.style.setProperty(property, value)
+      restore.push(() => body.style.setProperty(property, previous, priority))
+    }
+    body.dataset.rocketchatPalette = appearance.id
+    return () => {
+      delete body.dataset.rocketchatPalette
+      restore.forEach(restoreProperty => restoreProperty())
+    }
+  }, [appearance])
 
   useEffect(() => {
     const api = window.electronAPI
@@ -173,7 +193,7 @@ export function RocketChatWindow() {
     if (requestedRoom.current === roomId) requestedRoom.current = null
   }
 
-  return <div className="rocketchat-window">
+  return <div className="rocketchat-window" data-chat-theme={chatTheme.theme}>
     <TitleBar title="로켓챗 · ezShell" />
     <aside className="rocketchat-window-sidebar" aria-label="로켓챗 대화 목록">
       <h2 className="rocketchat-window-sidebar-heading"><RiChat3Line size={14} aria-hidden="true" />대화 목록</h2>

@@ -91,7 +91,7 @@ if (process.argv[2] === 'fail') {
       .dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))`)
     await requireState(`!!${threshold}`)
     await js(`(() => { const field = ${threshold}; field.focus(); (${SET})(field, '${value}'); field.blur() })()`)
-    await js(`document.querySelector('.settings-modal [aria-label="Close"]').click()`)
+    await js(`document.querySelector('.settings-modal [aria-label="설정 닫기"]').click()`)
     await requireState(`!document.querySelector('.settings-modal')`)
   }
 

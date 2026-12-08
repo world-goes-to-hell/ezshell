@@ -23,7 +23,7 @@ type AgentEntry = { agent: AgentMessageSession; tabId: string }
 type PreviewRequest = { id: string; focus: boolean; anchor: HTMLButtonElement }
 
 export function WorkOverview({ groupView }: { groupView: WorkView }) {
-  const [overview, setOverview] = useState<{ backdropUrl: string | null } | null>(null)
+  const [overview, setOverview] = useState<'local' | 'external' | null>(null)
   const pending = useRef<symbol | null>(null)
   // Ctrl+Alt+Space unless changed in settings > 키보드 단축키 (Tab Tab until 2026-11-24)
   const overviewKeys = useShortcutsStore(state => state.getEffectiveKeys(WORK_OVERVIEW_SHORTCUT))
@@ -31,7 +31,7 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
   const secondaryCapture = useShortcutsStore(state => state.getEffectiveKeys(QUICK_CAPTURE_SHORTCUTS[1]))
   const returnFocus = useRef<HTMLElement | null>(null)
   const close = () => {
-    window.electronAPI.hideWorkOverview()
+    if (overview === 'external') window.electronAPI.hideWorkOverview()
     setOverview(null)
   }
 
@@ -39,10 +39,6 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
     pending.current = null
     window.electronAPI.hideWorkOverview()
   }, [])
-
-  useEffect(() => () => {
-    if (overview?.backdropUrl) URL.revokeObjectURL(overview.backdropUrl)
-  }, [overview])
 
   // The helper that hears the shortcut while another program is in front gets the same binding
   useEffect(() => {
@@ -73,10 +69,13 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
       if (document.querySelector(OPEN_DIALOG)) return
       event.preventDefault()
       event.stopPropagation()
-      open(event.target instanceof HTMLElement ? event.target : null)
+      returnFocus.current = event.target instanceof HTMLElement ? event.target : null
+      setOverview('local')
     }
-    const open = (from: HTMLElement | null, requestId?: number) => {
-      returnFocus.current = from
+    // The shortcut pressed in another program: main brought this window forward (src/globalDoubleTab.js)
+    const stopRequests = window.electronAPI.onWorkOverviewRequest?.(requestId => {
+      if (pending.current || document.querySelector(OPEN_DIALOG)) return
+      returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       const request = Symbol()
       pending.current = request
       void window.electronAPI.showWorkOverview(requestId).then(result => {
@@ -87,22 +86,19 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
             window.electronAPI.hideWorkOverview()
             return
           }
-          const backdropUrl = result.backdrop ? URL.createObjectURL(new Blob([result.backdrop], { type: 'image/jpeg' })) : null
-          setOverview({ backdropUrl })
+          setOverview('external')
         }
       }).catch(() => {
         if (pending.current !== request) return
         pending.current = null
         window.electronAPI.hideWorkOverview()
       })
-    }
-    // The shortcut pressed in another program: main brought this window forward (src/globalDoubleTab.js)
-    const stopRequests = window.electronAPI.onWorkOverviewRequest?.(requestId => {
-      if (pending.current || document.querySelector(OPEN_DIALOG)) return
-      open(document.activeElement instanceof HTMLElement ? document.activeElement : null, requestId)
     })
     const stopApprovals = window.electronAPI.onMcpApprovalRequest?.(() => {
-      if (pending.current) window.electronAPI.hideWorkOverview()
+      if (pending.current) {
+        pending.current = null
+        window.electronAPI.hideWorkOverview()
+      }
     })
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
@@ -114,7 +110,7 @@ export function WorkOverview({ groupView }: { groupView: WorkView }) {
 
   return (
     <Dialog.Root open={Boolean(overview)} onOpenChange={open => { if (!open) close() }}>
-      {overview && <WorkOverviewDialog groupView={groupView} backdropUrl={overview.backdropUrl} returnFocus={returnFocus} close={close} />}
+      {overview && <WorkOverviewDialog groupView={groupView} returnFocus={returnFocus} close={close} />}
     </Dialog.Root>
   )
 }
@@ -150,9 +146,8 @@ function positionPreview(anchor: HTMLElement): CSSProperties {
   }
 }
 
-function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
+function WorkOverviewDialog({ groupView, returnFocus, close }: {
   groupView: WorkView
-  backdropUrl: string | null
   returnFocus: RefObject<HTMLElement | null>
   close: () => void
 }) {
@@ -289,9 +284,7 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
 
   return (
     <Dialog.Portal>
-      <Dialog.Overlay className="work-overview-backdrop">
-        {backdropUrl && <img src={backdropUrl} alt="" className="work-overview-monitor" />}
-      </Dialog.Overlay>
+      <Dialog.Overlay className="work-overview-backdrop" />
       <Dialog.Content ref={content} className="work-overview" aria-describedby={undefined}
         onPointerDownCapture={event => { pressedTarget.current = event.target }}
         onClick={event => {
@@ -319,8 +312,8 @@ function WorkOverviewDialog({ groupView, backdropUrl, returnFocus, close }: {
           </header>
           <div className="work-overview-grid">
             {sections.length === 0 && <p className="work-overview-empty">표시할 로컬 작업이 없습니다.</p>}
-            {sections.map((section, index) => (
-              <section key={section.key} className="work-overview-card work-overview-project" style={{ animationDelay: `${Math.min(index, 7) * 35}ms` }}>
+            {sections.map(section => (
+              <section key={section.key} className="work-overview-card work-overview-project">
                 <h3 title={section.path || undefined}><RiFolder3Line aria-hidden />{section.name}</h3>
                 {section.worktrees.map(tree => (
                   <div key={tree.path} className="work-overview-worktree">

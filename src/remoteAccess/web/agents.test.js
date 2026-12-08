@@ -42,7 +42,7 @@ class Node extends EventTarget {
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
 }
 
-function openChat(status = 'idle') {
+function openChat(status = 'idle', onOpen) {
   const window = {}
   const document = Object.assign(new EventTarget(), {
     createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag),
@@ -52,7 +52,7 @@ function openChat(status = 'idle') {
   const chat = new Node('main')
   const send = vi.fn()
   const list = new Node('aside')
-  const phone = window.ezRemote.createAgents({ chat, list, send })
+  const phone = window.ezRemote.createAgents({ chat, list, send, onOpen })
   const message = (type, frame) => phone.onMessage({ ...frame, type, shellId: 'local:1' })
   phone.enter()
   phone.reopen({ shellId: 'local:1', agentId: 'claude-1', kind: 'claude', status })
@@ -90,6 +90,31 @@ it('shows a provider logo and a status SVG on each compact agent chip', () => {
     return icons.map(icon => icon.querySelector('path').attributes.d)
   })
   expect(new Set(paths.flat()).size).toBe(6)
+})
+
+it('shows agent chips below the project title and keeps the project folded across status updates', () => {
+  const onOpen = vi.fn()
+  const { list, message } = openChat('idle', onOpen)
+  const agent = { shellId: 'local:1', agentId: 'claude-1', kind: 'claude', status: 'idle', project: { id: 'demo', name: 'Demo' } }
+  const group = () => list.querySelector('.remote-agent-project')
+  const toggle = () => group().querySelector('.remote-agent-project-title')
+  const content = () => group().querySelector('.remote-agent-project-children')
+
+  message('agents', { agents: [agent] })
+  expect(group().children.map(child => child.className)).toEqual(['remote-agent-project-heading', 'remote-agent-project-children'])
+  expect(content().firstElementChild.attributes['aria-label']).toBe('Demo 에이전트')
+  content().querySelector('.remote-agent-chip').dispatchEvent(new Event('click'))
+  expect(onOpen).toHaveBeenCalledWith(agent)
+
+  toggle().dispatchEvent(new Event('click'))
+  message('agents', { agents: [{ ...agent, status: 'working' }] })
+  expect(toggle().attributes['aria-expanded']).toBe('false')
+  expect(content().hidden).toBe(true)
+
+  toggle().dispatchEvent(new Event('click'))
+  expect(toggle().attributes['aria-expanded']).toBe('true')
+  expect(content().hidden).toBe(false)
+  expect(content().querySelector('.remote-agent-chip').dataset.status).toBe('working')
 })
 
 it('shows the send time and keeps per-question usage on the final row across frame updates', () => {

@@ -8,6 +8,8 @@
   // A ticket from a code sign-in that lets this device resume without a code for a day
   const TRUST_KEY = 'ezshell-device-trust'
   const SIDEBAR_KEY = 'ezshell-workspace-sidebar'
+  const sidebarModes = ['both', 'agents', 'sessions']
+  const sidebarHeightPercent = value => Math.round(Math.max(10, Math.min(90, value)))
   const GENERAL = { id: 'general', name: '일반' }
   const $ = (id) => document.getElementById(id)
   const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
@@ -25,6 +27,7 @@
   let keyboardBaseline = 0
   let viewportWidth = 0
   let drawerOpen = false
+  let sidebarPcOpen = false
   let openTabs = []
   let activeGroup = GENERAL.id
   let groupPanes = new Map()
@@ -37,6 +40,14 @@
   let secondaryViewer = null
   let agentList = null
   const sidebar = readSidebar()
+  const sidebarLists = ['sessions', 'agents', 'tabs'].map(id => ({
+    section: $(`view-${id}`),
+    scroll: $(`sidebar-${id}-scroll`),
+    fold: $(`sidebar-${id}-fold`),
+    body: $(id === 'sessions' ? 'sidebar-sessions-body' : `sidebar-${id}-scroll`),
+    shown: false,
+    scrollTop: 0
+  }))
   const approvalIds = new Set()
   const pcSessionTabs = { connected: 0, lost: 0 }
   let pcTabCount = 0
@@ -52,6 +63,53 @@
   const primaryTab = () => tabletLayout ? frontTab : focusedTab()
   const activeShell = () => currentView === 'terminal' ? primaryTab() : null
 
+  function layoutSidebar(visible, collapsed) {
+    const expanded = visible && !collapsed
+    const showWork = expanded && !sidebarPcOpen
+    const showLocal = agentsEnabled || agents.hasReviewTabs || hasProjectServers
+    const showSessions = showWork && sidebar.mode !== 'agents'
+    const showAgents = showWork && (sidebar.mode === 'agents' || (sidebar.mode === 'both' && showLocal))
+    const showBoth = showSessions && showAgents
+    const states = [
+      [showSessions, showBoth && sidebar.sessionsFolded],
+      [showAgents, showBoth && sidebar.agentsFolded],
+      [expanded && sidebarPcOpen, false]
+    ]
+    // Hiding or resizing a region can clamp its scroll position. Save it before changing the layout.
+    sidebarLists.forEach((list, index) => {
+      const [show, folded] = states[index]
+      if (list.shown && (!show || folded)) list.scrollTop = list.scroll.scrollTop
+    })
+    $('workspace-sidebar').hidden = !visible
+    $('workspace-sidebar-mode-bar').hidden = !expanded
+    const tabsOption = $('workspace-sidebar-tabs-option')
+    tabsOption.disabled = !tabsEnabled
+    tabsOption.hidden = !tabsEnabled
+    const modeSelect = $('workspace-sidebar-mode')
+    const mode = sidebarPcOpen ? 'tabs' : sidebar.mode
+    if (modeSelect.value !== mode) modeSelect.value = mode
+    $('sidebar-agents-empty').hidden = showLocal
+    $('sidebar-agent-list').hidden = !showLocal
+    $('workspace-sidebar-list-divider').hidden = !showBoth || sidebar.sessionsFolded || sidebar.agentsFolded
+    sidebarLists.forEach((list, index) => {
+      const [show, folded] = states[index]
+      list.section.hidden = !show
+      list.section.toggleAttribute('data-folded', folded)
+      list.body.hidden = folded
+      list.fold?.setAttribute('aria-expanded', String(!folded))
+    })
+    for (const id of ['sessions', 'agents']) {
+      $(`sidebar-${id}-fold`).hidden = !showBoth
+      $(`sidebar-${id}-title`).hidden = showBoth
+    }
+    sidebarLists.forEach((list, index) => {
+      const [show, folded] = states[index]
+      const shown = show && !folded
+      if (shown && !list.shown) list.scroll.scrollTop = list.scrollTop
+      list.shown = shown
+    })
+  }
+
   function layout() {
     const signedIn = isWorkspace()
     const wide = signedIn && tabletLayout
@@ -62,7 +120,6 @@
     document.body.toggleAttribute('data-sidebar-collapsed', collapsed)
     document.body.toggleAttribute('data-keyboard', keyboardOpen)
     views.forEach(view => { $(`view-${view}`).hidden = view !== currentView })
-    $('workspace-sidebar').hidden = !wide && !showDrawer
     $('workspace-sidebar-toggle').hidden = !wide
     $('workspace-sidebar-summary').hidden = !collapsed
     $('workspace-sidebar-divider').hidden = !wide || collapsed
@@ -75,9 +132,7 @@
     $('workspace-scrim').hidden = !showDrawer
     $('workspace-menu').hidden = !signedIn || wide
     $('workspace-menu').setAttribute('aria-expanded', String(showDrawer))
-    $('view-sessions').hidden = !signedIn || collapsed
-    $('view-agents').hidden = !signedIn || collapsed || (!agentsEnabled && !agents?.hasReviewTabs && !hasProjectServers)
-    $('view-tabs').hidden = !signedIn || collapsed || !tabsEnabled
+    layoutSidebar(wide || showDrawer, collapsed)
     $('workspace-header').hidden = !signedIn
     $('workspace-tabs').hidden = !signedIn || workTabs().length === 0
     $('workspace-content').hidden = !signedIn
@@ -132,14 +187,17 @@
     }
   }
   function readSidebar() {
+    let saved
     try {
-      const saved = JSON.parse(localStorage.getItem(SIDEBAR_KEY))
-      return {
-        collapsed: saved?.collapsed === true,
-        width: Number.isFinite(saved?.width) ? Math.max(172, Math.min(420, saved.width)) : null
-      }
-    } catch {
-      return { collapsed: false, width: null }
+      saved = JSON.parse(localStorage.getItem(SIDEBAR_KEY))
+    } catch { /* Use the defaults when storage is unavailable. */ }
+    return {
+      collapsed: saved?.collapsed === true,
+      width: Number.isFinite(saved?.width) ? Math.max(172, Math.min(420, saved.width)) : null,
+      mode: sidebarModes.includes(saved?.mode) ? saved.mode : 'both',
+      localHeight: Number.isFinite(saved?.localHeight) ? sidebarHeightPercent(saved.localHeight) : null,
+      sessionsFolded: saved?.sessionsFolded === true,
+      agentsFolded: saved?.agentsFolded === true
     }
   }
 
@@ -268,7 +326,7 @@
   })
   const secondaryViews = ['workspace-empty', 'view-terminal', 'view-tab-terminal', 'view-chat'].map(id => $(id).cloneNode(true))
   const agents = ez.createAgents({
-    list: $('view-agents'), chat: $('view-chat'), send, onOpen: openChat, openReview: openPcTab, openServer: openTerminal
+    list: $('sidebar-agent-list'), chat: $('view-chat'), send, onOpen: openChat, openReview: openPcTab, openServer: openTerminal
   })
 
   function createSecondary() {
@@ -377,6 +435,7 @@
       if (changed) pcTabs.enter()
       return
     }
+    sidebarPcOpen = false
     if (changed) {
       $('pc-tabs-status').textContent = reason
       $('pc-tabs-status').hidden = false
@@ -481,6 +540,7 @@
       agentList = null
       hasProjectServers = false
       drawerOpen = false
+      sidebarPcOpen = false
       approvalIds.clear()
       pcTabCount = 0
       workingAgents = 0
@@ -675,12 +735,38 @@
   // ---- Screens ----
   function setDrawer(open, focusMenu = false) {
     drawerOpen = open && isWorkspace() && !tabletLayout
+    if (!drawerOpen && !tabletLayout) sidebarPcOpen = false
     layout()
     if (drawerOpen) $('workspace-sidebar').focus({ preventScroll: true })
     else if (focusMenu) $('workspace-menu').focus()
   }
 
   $('workspace-menu').addEventListener('click', () => setDrawer(!drawerOpen))
+  for (const id of ['sessions', 'agents']) {
+    $(`sidebar-${id}-fold`).addEventListener('click', () => {
+      const key = `${id}Folded`
+      sidebar[key] = !sidebar[key]
+      saveSidebar()
+      layout()
+    })
+  }
+  const sidebarMode = $('workspace-sidebar-mode')
+  sidebarMode.addEventListener('change', () => {
+    const mode = sidebarMode.value
+    sidebarPcOpen = mode === 'tabs' && tabsEnabled
+    if (sidebarModes.includes(mode)) {
+      sidebar.mode = mode
+      saveSidebar()
+    }
+    layout()
+    if (sidebarPcOpen) $('view-tabs').focus({ preventScroll: true })
+  })
+  function backFromPcTabs() {
+    sidebarPcOpen = false
+    layout()
+    sidebarMode.focus({ preventScroll: true })
+  }
+  $('sidebar-tabs-back').addEventListener('click', backFromPcTabs)
   $('workspace-sidebar-toggle').addEventListener('click', () => {
     sidebar.collapsed = !sidebar.collapsed
     saveSidebar()
@@ -689,6 +775,14 @@
   })
   for (const id of ['session', 'agent', 'pc', 'approval']) {
     $(`sidebar-${id}-status`).addEventListener('click', () => {
+      sidebarPcOpen = id === 'pc' && tabsEnabled
+      if (id === 'session') {
+        if (sidebar.mode === 'agents') sidebar.mode = 'sessions'
+        sidebar.sessionsFolded = false
+      } else if (id === 'agent') {
+        if (sidebar.mode === 'sessions') sidebar.mode = 'agents'
+        sidebar.agentsFolded = false
+      }
       $('workspace-sidebar-toggle').click()
       $('workspace-sidebar-toggle').focus({ preventScroll: true })
     })
@@ -696,7 +790,10 @@
   $('workspace-scrim').addEventListener('click', () => setDrawer(false, true))
   $('workspace-empty-open').addEventListener('click', () => setDrawer(true))
   document.addEventListener('keydown', event => {
-    if (drawerOpen && event.key === 'Escape') setDrawer(false, true)
+    if (event.key !== 'Escape') return
+    if (sidebarPcOpen && (drawerOpen || $('workspace-sidebar').contains(event.target))) {
+      backFromPcTabs()
+    } else if (drawerOpen) setDrawer(false, true)
   })
   document.addEventListener('keydown', event => {
     const tabs = workTabs()
@@ -795,6 +892,25 @@
     sidebar.width = null
     applySidebarWidth()
   }, saveSidebar)
+  const sidebarListRoot = $('workspace-sidebar-lists')
+  const sidebarListDivider = $('workspace-sidebar-list-divider')
+  function applySidebarListHeight() {
+    if (sidebar.localHeight === null) sidebarListRoot.style.removeProperty('--sidebar-local-height')
+    else sidebarListRoot.style.setProperty('--sidebar-local-height', `${sidebar.localHeight}%`)
+    sidebarListDivider.setAttribute('aria-valuenow', String(100 - (sidebar.localHeight ?? 50)))
+    sidebarListDivider.setAttribute('aria-valuetext', sidebar.localHeight === null ? '자동' : `로컬 작업 ${sidebar.localHeight}%`)
+  }
+  bindDivider(sidebarListDivider, () => $('view-sessions').getBoundingClientRect().height, height => {
+    const total = sidebarListRoot.getBoundingClientRect().height
+    if (sidebarListDivider.hidden || !total) return
+    const divider = sidebarListDivider.getBoundingClientRect().height
+    sidebar.localHeight = sidebarHeightPercent(100 * (total - height - divider) / total)
+    applySidebarListHeight()
+  }, () => {
+    sidebar.localHeight = null
+    applySidebarListHeight()
+  }, saveSidebar, () => true)
+  applySidebarListHeight()
   const splitRoot = $('workspace-content')
   const splitDivider = $('workspace-split-divider')
   const axisSize = (element) => element.getBoundingClientRect()[stackedPanes ? 'height' : 'width']
@@ -1035,6 +1151,7 @@
     secondFocused = tab.pane === 1
     const wasDrawerOpen = drawerOpen
     drawerOpen = false
+    if (wasDrawerOpen) sidebarPcOpen = false
     renderWorkspace()
     if (wasDrawerOpen) tab.button.focus({ preventScroll: true })
   }

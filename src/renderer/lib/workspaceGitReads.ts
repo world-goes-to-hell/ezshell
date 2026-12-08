@@ -6,7 +6,7 @@ import { gitLogKey, gitReads, gitStatusKey, succeeded, type ReadCache } from './
 
 export type GitLogAnswer =
   | { success: true; repo: WorkspaceGitRepository }
-  | { success: true; repo: null; reason: 'git-missing' | 'not-repo' }
+  | { success: true; repo: null; reason: 'git-missing' | 'not-repo'; nestedRepositories?: string[] }
   | { success: false; error: string }
 export type GitStatusAnswer = { success: true; repo: WorkspaceGitStatus | null } | { success: false; error: string }
 

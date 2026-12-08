@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workbook } from '../../e2e/support/documentFixture.js'
+import { MAX_OFFICE_BYTES } from '../documentPreview/format.js'
 import { isPreviewLocalPath, readLinkPreview, TEXT_HEAD_BYTES, TEXT_MAX_BYTES, MEDIA_MAX_BYTES, DIRECTORY_LIMIT } from './localPreview.js'
 import { registerAgentChatIpc } from './ipc.js'
 
@@ -36,7 +38,7 @@ describe('previewing an approved local link', () => {
     })
   })
 
-  it('keeps complete UTF-8 at the head limit and leaves large text and media unopened', async () => {
+  it('keeps complete UTF-8 at the head limit and leaves oversized files unopened', async () => {
     put('medium.txt', 'a'.repeat(TEXT_HEAD_BYTES - 1) + '한\n뒤')
     const head = await readLinkPreview(target('medium.txt'))
     expect(head).toMatchObject({ kind: 'text', truncated: true })
@@ -45,11 +47,26 @@ describe('previewing an approved local link', () => {
     fs.truncateSync(file('large.txt'), TEXT_MAX_BYTES + 1)
     put('large.png', '')
     fs.truncateSync(file('large.png'), MEDIA_MAX_BYTES + 1)
+    put('large.xlsx', '')
+    fs.truncateSync(file('large.xlsx'), MAX_OFFICE_BYTES + 1)
     const open = vi.spyOn(fs.promises, 'open')
-    for (const name of ['large.txt', 'large.png']) {
+    for (const name of ['large.txt', 'large.png', 'large.xlsx']) {
       expect(await readLinkPreview(target(name))).toMatchObject({ kind: 'unavailable', reason: 'too-large' })
     }
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it('returns sheet data for an XLSX link and a document error for an unreadable XLSX', async () => {
+    put('issues.XLSX', workbook())
+    put('broken.xlsx', 'not a workbook')
+    expect(await readLinkPreview(target('issues.XLSX'))).toMatchObject({
+      kind: 'office', name: 'issues.XLSX', document: {
+        kind: 'spreadsheet', sheets: [{ name: '검증 시트' }, { name: '사진 시트' }]
+      }
+    })
+    expect(await readLinkPreview(target('broken.xlsx'))).toMatchObject({
+      kind: 'unavailable', name: 'broken.xlsx', reason: 'document-error', message: expect.stringContaining('문서 내용을 읽을 수 없습니다')
+    })
   })
 
   it('recognizes image and PDF bytes and uses the unsupported view for binary or a disguised document', async () => {

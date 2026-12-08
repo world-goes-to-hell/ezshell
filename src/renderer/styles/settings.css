@@ -392,12 +392,17 @@
   top: 0;
   z-index: 1;
   display: flex;
-  flex-direction: column;
-  gap: 16px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
   /* Opaque so cards scrolling under it don't show through; the extra bottom room is given back */
   padding-bottom: 8px;
   margin-bottom: -8px;
   background: var(--bg-secondary);
+}
+
+.theme-toolbar > .theme-filter-tabs {
+  flex: 1 1 auto;
 }
 
 .theme-filter-tabs {
@@ -426,7 +431,8 @@
   color: var(--text-primary);
 }
 
-.theme-filter-tab.active {
+.theme-filter-tab.active,
+.theme-filter-tab[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -555,45 +561,36 @@
 /* Theme Actions */
 .theme-actions {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  gap: 12px;
-}
-
-.theme-actions-right {
-  display: flex;
-  gap: 8px;
+  gap: 4px;
+  margin-inline-start: auto;
 }
 
 .theme-action-btn {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border: 1px solid var(--border);
+  gap: 6px;
+  padding: 8px;
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: 14px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: all var(--transition-fast);
 }
 
 .theme-action-btn:hover {
   background: var(--bg-hover);
-  border-color: var(--text-muted);
+  color: var(--text-primary);
 }
 
-.theme-action-btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-
-.theme-action-btn-primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+.theme-action-btn:focus-visible,
+.theme-toolbar .theme-filter-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Tab Badge */
@@ -611,7 +608,7 @@
   font-weight: 600;
 }
 
-.theme-filter-tab.active .theme-tab-badge {
+.theme-filter-tab[aria-pressed="true"] .theme-tab-badge {
   background: rgba(255, 255, 255, 0.3);
 }
 
@@ -812,19 +809,6 @@
 @media (max-width: 500px) {
   .theme-grid {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .theme-actions {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .theme-actions-right {
-    justify-content: stretch;
-  }
-
-  .theme-action-btn {
-    flex: 1;
   }
 }
 

@@ -17,7 +17,6 @@ const SPEC_TIMEOUT_MS = 5 * 60 * 1000
 // A window covered by another stops repainting and throttles timers: the specs read the screen
 const APP_FLAGS = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling']
 const VISIBLE_SPECS = {
-  'local-work-overview': 'checks the native fullscreen size and window restoration',
   'window-place': 'moves and restores native windows on a real display'
 }
 

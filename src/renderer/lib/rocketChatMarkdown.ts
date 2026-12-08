@@ -66,8 +66,8 @@ function createRocketChatMarkdown() {
     const text = tokens[index].content
     let cursor = 0
     let html = ''
-    for (const { start, end } of rocketChatMentionRanges(text, env.mentions)) {
-      html += escape(text.slice(cursor, start)) + `<span class="rocketchat-message-mention">${escape(text.slice(start, end))}</span>`
+    for (const { start, end, label } of rocketChatMentionRanges(text, env.mentions)) {
+      html += escape(text.slice(cursor, start)) + `<span class="rocketchat-message-mention">${escape(label)}</span>`
       cursor = end
     }
     return html + escape(text.slice(cursor))
@@ -78,9 +78,9 @@ function createRocketChatMarkdown() {
 let instance: ReturnType<typeof createRocketChatMarkdown> | undefined
 
 /** Null keeps plain messages in their original text layout, including blank lines and spacing. */
-export function renderRocketChatMarkdown(text: string, links: boolean, usernames: readonly string[] = []): string | null {
+export function renderRocketChatMarkdown(text: string, links: boolean, mentions: ReadonlyMap<string, string> = new Map()): string | null {
   const md = instance ??= createRocketChatMarkdown()
-  const env = { links, mentions: new Set(usernames.map(username => username.toLowerCase())) }
+  const env = { links, mentions }
   const tokens = md.parse(text, env)
   const plain = tokens.every(token => token.type === 'paragraph_open' || token.type === 'paragraph_close' ||
     (token.type === 'inline' && token.children?.every(child => child.type === 'text' || child.type === 'softbreak')))

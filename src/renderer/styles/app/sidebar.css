@@ -1,7 +1,5 @@
 /* Sidebar */
 .sidebar {
-  --sidebar-width: 280px;
-  --rail-width: 46px;
   --sidebar-motion-duration: 220ms;
   --sidebar-motion-ease: cubic-bezier(.22, .67, .24, 1);
   position: relative;

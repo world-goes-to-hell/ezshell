@@ -178,7 +178,7 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     check('stopping from the agent pane cancels the browser call and interrupts the CLI turn',
       (await work).error?.includes('사용자가 작업을 중지했습니다') && !!await waitFor(() => read('claude-1-chat-interrupt').includes('esc')))
     fs.writeFileSync(file('claude-1-chat-interrupt'), '')
-    await js(`${tab(tabId)}.querySelector('button[aria-label="탭 닫기"]').click()`)
+    await js(`${tab(tabId)}.querySelector('button.tab-close, button.split-pane-tab-close').click()`)
     await js(`${pane(0)}.querySelector('.xterm-helper-textarea').focus()`)
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
@@ -1459,6 +1459,50 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10 })
   await until(`!!${cover(0)}?.querySelector('.agent-chat-input')`)
+  const skillFile = (name, description) => {
+    const dir = path.join(profile, 'codex-home', 'skills', name)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nFixture`)
+  }
+  const skillMenu = `${cover(0)}?.querySelector('[aria-label="Codex 스킬"]')`
+  const skillOption = name => `[...(${skillMenu}?.querySelectorAll('[role=option]') ?? [])].find(option => option.textContent.startsWith(${JSON.stringify(name)}))`
+  const pressSkillKey = async (key, windowsVirtualKeyCode) => {
+    const fields = { key, code: key, windowsVirtualKeyCode }
+    await send('Input.dispatchKeyEvent', { ...fields, type: 'rawKeyDown' })
+    await send('Input.dispatchKeyEvent', { ...fields, type: 'keyUp' })
+  }
+  const firstSkill = '$ezshell-fixture-review'
+  skillFile(firstSkill.slice(1), '화면 사용성 검토')
+  await js(`${composer(0)}.focus()`)
+  await setChatDraft('$ezshell-fixture-rev')
+  check('typing a Codex skill prefix lists its name and description', await until(`
+    ${skillMenu}?.textContent.includes(${JSON.stringify(firstSkill + '화면 사용성 검토')}) &&
+    ${composer(0)}.getAttribute('aria-controls') === ${skillMenu}.id`))
+  await pressSkillKey('Escape', 27)
+  check('Escape preserves a partially typed skill', await until(`!${skillMenu} && ${composer(0)}.value === '$ezshell-fixture-rev'`))
+  await setChatDraft('$ezshell-fixture-review')
+  await until(`!!${skillMenu}`)
+  const sentBeforeSkill = read(codexId + '-chat-sent')
+  await pressSkillKey('Enter', 13)
+  check('Enter inserts the selected skill without sending', await until(`
+    !${skillMenu} && ${composer(0)}.value === ${JSON.stringify(firstSkill + ' ')} && document.activeElement === ${composer(0)}`) &&
+    read(codexId + '-chat-sent') === sentBeforeSkill)
+  const freshSkill = '$ezshell-fixture-audit'
+  skillFile(freshSkill.slice(1), '접근성 점검')
+  const inlinePrefix = '이 화면 $ezshell-fixture-au'
+  const inlineSuffix = ' 기존 내용'
+  await setChatDraft(inlinePrefix + inlineSuffix)
+  await pressSkillKey('End', 35)
+  for (const _ of inlineSuffix) await pressSkillKey('ArrowLeft', 37)
+  const foundFreshSkill = await until(`!!(${skillOption(freshSkill)})`)
+  check('newly installed skills appear in the same chat at the caret', foundFreshSkill,
+    await js(`JSON.stringify([${composer(0)}.value, ${composer(0)}.selectionStart, ${skillMenu}?.textContent])`))
+  if (foundFreshSkill) {
+    await click(...await center(`(${skillOption(freshSkill)})`))
+    check('clicking a skill replaces just the current token', await until(`
+      !${skillMenu} && ${composer(0)}.value === ${JSON.stringify('이 화면 ' + freshSkill + inlineSuffix)}`))
+  }
+  await setChatDraft('')
   check('Fast is in the usage row before the first usage report and the chat header has no idle label', await until(`
     !!${fastButton} && !${codexUsage}.querySelector('.agent-usage-readout') &&
     !${cover(0)}.querySelector('.agent-chat-head').textContent.includes('입력 대기') &&
@@ -1711,6 +1755,26 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   check('at the end, the top bar offers the question the replies belong to and no way down', await until(`
     ${jumpQuestion}?.textContent.includes('로그 기록을 검토해 줘') && !${jumpBottom}
   `), await js(`${jumpQuestion}?.textContent ?? 'no bar'`))
+
+  await chooseChatTheme(0, '카톡 모드')
+  fs.writeFileSync(file(codexId + '-chat-target'), 'Other [worker]')
+  await openChild(0)
+  check('the Codex child shows its own conversation and the terminal selection notice', await until(`
+    ${childChat(0)}?.textContent.includes('채팅 저장을 검토했습니다') &&
+    ${childChat(0)}?.textContent.includes('터미널에서 부모 대화 또는 이 서브에이전트의 대화를 선택해 주세요.')
+  `))
+  check('the parent question bar is hidden while its measured chat stays in place', await until(`
+    ${jumpQuestion}?.textContent.includes('로그 기록을 검토해 줘') &&
+    getComputedStyle(${jumpQuestion}).visibility === 'hidden' && ${longLog}.clientHeight > 0
+  `, 3000))
+  await shot('local-agent-chat-subagent-layout')
+  await js(`${childChat(0)}.querySelector('.agent-chat-head-btn').click()`)
+  fs.writeFileSync(file(codexId + '-chat-target'), '')
+  check('returning to the parent restores its question bar and scroll position', await until(`
+    !${childChat(0)} && !!${jumpQuestion} && getComputedStyle(${jumpQuestion}).visibility === 'visible' && ${atEnd}
+  `))
+  await chooseChatTheme(0, '앱 테마 따르기')
+
   await js(`${jumpQuestion}.click()`)
   check('the top bar goes to that question, which shows below the bar', await until(`(() => {
     const row = [...${longLog}.querySelectorAll('.agent-chat-row')].find(row => row.textContent.includes('로그 기록을 검토해 줘'))

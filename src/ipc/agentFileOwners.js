@@ -3,8 +3,8 @@
 // The hooks never send a tool's arguments (file paths included) to main (docs/architecture/agent-hooks.md),
 // so the path comes from watching the repository and the agent from the time: a file that changed while
 // one agent had a tool open belongs to that agent.
-// Also (user decisions of 2026-11-28): the agent that changes a file another agent changed before is told
-// once, and a frozen repository is announced to its agents (nothing is blocked).
+// An overlap notice needs a direct edit from each agent during their overlapping turns. A frozen
+// repository is announced to its agents (nothing is blocked).
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS and free of Electron imports.
 const fs = require('fs')
 const path = require('path')
@@ -48,6 +48,8 @@ const sameOrInside = (parent, child) => key(parent) === key(child) || inside(par
 const related = (a, b) => sameOrInside(a, b) || sameOrInside(b, a)
 const slashed = (top, file) => path.relative(top, file).split(path.sep).join('/')
 const defaultWatch = (root, listener) => fs.watch(root, { recursive: true, persistent: false }, listener)
+const activeAt = (interval, at) => interval.start <= at && at <= (interval.end ?? Infinity)
+const overlappingEdits = (earlier, later) => earlier.at < later.at && activeAt(earlier.turn, later.at) && activeAt(later.turn, earlier.at)
 
 /**
  * `repoTopOf(folder)` is the repository top of a folder (null outside Git), `changedPaths(top)` the paths
@@ -59,7 +61,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
   notify = () => {}, watch = defaultWatch, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const agents = new Map() // id → { kind, cwd, top, tools: Map(toolUseId → { start, end, edit }), turns: [{ start, end }] }
   const repos = new Map() // key(top) → { top, watcher, pending: [{ file, at }], timer, gitTimer }
-  const files = new Map() // key(absolute path) → { file, owners: Map(id → lastAt), uncertain, told: Set('a>b') }
+  const files = new Map() // key(absolute path) → ownership, confirmed edits and pairs already notified
   const freezes = new Map() // key(top) → { top, since, except, reason, warned: Set(id) }
   const notices = new Map() // key(top) → timer
   let generation = 0
@@ -161,6 +163,14 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
 
   const covers = (start, end, at) => start - LEAD_MS <= at && at <= (end ?? Infinity) + TAIL_MS
 
+  // Timing margins and open shell tools help label files in the change list, but cannot justify a message.
+  function confirmedEdit([id, agent], file, at) {
+    if (!inside(agent.top, file)) return null
+    const turn = agent.turns.findLast(turn => activeAt(turn, at))
+    if (!turn || ![...agent.tools.values()].some(tool => tool.edit && tool.succeeded && activeAt(tool, at))) return null
+    return { id, at, turn }
+  }
+
   /** The agents that may have written a file at `at` in this repository */
   function candidates(repo, file, at) {
     const here = [...agents].filter(([, agent]) => agent.top && (key(agent.top) === key(repo.top) || inside(agent.top, file) || inside(repo.top, agent.top)))
@@ -168,7 +178,9 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     const editing = byTool.filter(([, agent]) => [...agent.tools.values()].some(tool => tool.edit && covers(tool.start, tool.end, at)))
     const found = editing.length ? editing : byTool.length ? byTool
       : here.filter(([, agent]) => agent.turns.some(turn => covers(turn.start, turn.end, at)))
-    return { ids: found.map(([id]) => id), directEdit: editing.length === 1 }
+    const directEdit = editing.length === 1
+    const confirmed = directEdit && byTool.length === 1 ? confirmedEdit(editing[0], file, at) : null
+    return { ids: found.map(([id]) => id), directEdit, confirmed }
   }
 
   function settle(repo) {
@@ -178,7 +190,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     let touched = false
     for (const change of repo.pending) {
       if (change.at > due) { keep.push(change); continue }
-      const { ids, directEdit } = candidates(repo, change.file, change.at)
+      const { ids, directEdit, confirmed } = candidates(repo, change.file, change.at)
       const fileKey = key(change.file)
       let record = files.get(fileKey)
       if (!ids.length) {
@@ -187,16 +199,16 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
       }
       if (!record) {
         if (files.size >= FILE_LIMIT) files.delete(files.keys().next().value)
-        record = { file: change.file, owners: new Map(), uncertain: false, told: new Set() }
+        record = { file: change.file, owners: new Map(), confirmed: new Map(), uncertain: false, told: new Set() }
         files.set(fileKey, record)
       }
-      // Only a sure answer tells an agent anything: a guess could name the wrong one
-      if (ids.length === 1) {
-        const [id] = ids
-        const before = [...record.owners.keys()].filter(other => other !== id && !record.told.has(`${other}>${id}`))
-        if (before.length) overlaps.push({ record, id, before })
-        warnFrozen(change.file, id)
+      if (confirmed) {
+        const before = [...record.confirmed.values()].filter(previous => previous.id !== confirmed.id &&
+          overlappingEdits(previous, confirmed) && !record.told.has(`${previous.id}>${confirmed.id}`))
+        if (before.length) overlaps.push({ record, edit: confirmed, before })
+        if ((record.confirmed.get(confirmed.id)?.at ?? 0) <= confirmed.at) record.confirmed.set(confirmed.id, confirmed)
       }
+      if (ids.length === 1) warnFrozen(change.file, ids[0])
       for (const id of ids) record.owners.set(id, Math.max(record.owners.get(id) ?? 0, change.at))
       record.uncertain = ids.length > 1
       record.lastDirectEditAt = directEdit ? change.at : undefined
@@ -207,7 +219,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     if (overlaps.length) void tellOverlaps(repo.top, overlaps)
   }
 
-  // The agent that just changed a file another agent changed before (still uncommitted): once per pair and file
+  // Notify the later editor once per pair and file, while the file is still uncommitted.
   async function tellOverlaps(top, overlaps) {
     const started = generation
     const paths = await Promise.resolve(changedPaths(top)).catch(() => null)
@@ -215,9 +227,11 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
     forgetCommitted(top, paths)
     const listed = new Set(paths.map(key))
     const byAgent = new Map()
-    for (const { record, id, before } of overlaps) {
+    for (const { record, edit, before } of overlaps) {
       if (files.get(key(record.file)) !== record || !listed.has(key(slashed(top, record.file)))) continue
-      const others = before.filter(other => record.owners.has(other) && !record.told.has(`${other}>${id}`))
+      const { id } = edit
+      // A delayed Stop report can close one of the turns while Git is running.
+      const others = before.filter(previous => overlappingEdits(previous, edit) && !record.told.has(`${previous.id}>${id}`)).map(previous => previous.id)
       if (!others.length) continue
       for (const other of others) record.told.add(`${other}>${id}`)
       const lines = byAgent.get(id) ?? []
@@ -225,7 +239,7 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
       byAgent.set(id, lines)
     }
     for (const [id, lines] of byAgent) {
-      deliver(id, `${NOTICE} 방금 고친 파일을 커밋 전에 다른 에이전트도 고쳤습니다 (저장소 \`${top}\`).\n${lines.slice(0, 20).join('\n')}\n` +
+      deliver(id, `${NOTICE} 작업 시간이 겹친 에이전트가 같은 파일을 수정했습니다 (저장소 \`${top}\`).\n${lines.slice(0, 20).join('\n')}\n` +
         '그쪽 변경을 덮어쓰지 않았는지 확인하고, 필요하면 그 에이전트와 조율해 주세요.')
     }
   }
@@ -285,8 +299,12 @@ function createAgentFileOwners({ repoTopOf, changedPaths, agentOf = () => null, 
         if (!agent.tools.has(toolUseId)) agent.tools.set(toolUseId, { start: at, end: null, edit: EDIT_TOOLS.has(tool) })
       } else if (CLOSE_TOOL.has(event) && toolUseId) {
         const open = agent.tools.get(toolUseId)
-        if (open && at >= open.start) open.end = at
+        if (open && at >= open.start) {
+          open.end = at
+          open.succeeded = event === 'PostToolUse'
+        }
       } else if (event === 'UserPromptSubmit') {
+        for (const turn of agent.turns) if (turn.end === null && at >= turn.start) turn.end = at
         agent.turns.push({ start: at, end: null })
       } else if (CLOSE_TURN.has(event)) {
         for (const turn of agent.turns) if (turn.end === null && at >= turn.start) turn.end = at

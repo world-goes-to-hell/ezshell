@@ -95,6 +95,18 @@ const { check, finish } = createChecks()
     const browser = `document.querySelector('.terminal-tab[data-tab-id^="browser:"]')`
     check('a browser tab opens alongside the local terminal in the same project', await until(`!!${browser} && ${tabs}.length === 2`))
     const browserId = await js(`${browser}.dataset.tabId`)
+    const tabButton = id => `document.querySelector(${JSON.stringify(`[data-tab-id="${id}"] button[role="tab"]`)})`
+    await js(`${tabButton(browserId)}.focus()`)
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37 })
+    check('the arrow moves focus within the tab strip before activation', await js(`
+      document.activeElement === ${tabButton(alphaId)} && ${tabButton(browserId)}.getAttribute('aria-selected') === 'true'
+    `))
+    await driver.enter()
+    check('Enter activates the focused terminal tab and its close button names the tab', await until(`
+      ${tabButton(alphaId)}.getAttribute('aria-selected') === 'true' &&
+      ${tabButton(alphaId)}.parentElement.querySelector('.tab-close').getAttribute('aria-label') === ${tabButton(alphaId)}.textContent + ' 탭 닫기'
+    `))
     // 2026-11-20 user request: the work's browser (and SSH) tabs show in its worktree in the sidebar too
     check('the browser tab is listed under the worktree in the sidebar', await until(`!!document.querySelector('.local-worktree [data-work-tab-id="${browserId}"]')`, 5000))
     await js(`${tabs}[0].click()`)

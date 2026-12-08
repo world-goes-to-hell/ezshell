@@ -710,7 +710,6 @@ const fromMainWindow = (event) => Boolean(mainWindow && !mainWindow.isDestroyed(
 const desktopCapturer = hiddenTestWindows ? { getSources: async () => [] } : electron.desktopCapturer;
 const workOverview = require('./src/ipc/workOverview.js').registerWorkOverviewIpc({
   ipcMain,
-  desktopCapturer,
   getDisplay: bounds => require('electron').screen.getDisplayMatching(bounds),
   getWindow: () => mainWindow,
   isLocked: () => isAppLocked
@@ -1064,6 +1063,7 @@ const browserReview = require('./src/ipc/browserReview.js').registerBrowserRevie
   fromMainWindow: event => !isAppLocked && fromMainWindow(event),
   resolveWorkspaceRoot: root => localRoots.resolveRoot(root),
   fromTerminalWindow: event => !isAppLocked && Array.from(terminalWindows.values()).some(win => !win.isDestroyed() && win.webContents === event.sender),
+  fromDocumentPreviewWindow: event => remoteFileIpc.owns(event) || rocketChatWindow.owns(event),
   getWindow: () => mainWindow,
   userDataPath,
   getMasterPassword: () => isAppLocked ? null : currentMasterPassword,
@@ -1636,6 +1636,7 @@ const runPresets = createRunPresets({
   },
   enhancedJvmArgs: id => runtimes.enhancedJvmArgs?.(id) ?? null,
   sendState: state => sendToLocalWindow('run-preset-state', state),
+  onHudRunsChanged: () => projectHud.runsChanged(),
   sendAsUser: agentMessages.sendAsUser,
   notifyCrash: (project, preset) => {
     if (hiddenTestWindows || !mainWindow || mainWindow.isDestroyed() || mainWindow.isFocused() || !flashMainWindow()) return;
@@ -1643,6 +1644,16 @@ const runPresets = createRunPresets({
       new Notification({ title: 'ezShell', body: `${project} · ${withSubject(preset)} 멈췄습니다` }).show();
     }
   }
+});
+const projectHud = require('./src/ipc/projectHud.js').registerProjectHudIpc({
+  ipcMain, BrowserWindow, getScreen: () => electron.screen, icon: WINDOW_ICON,
+  getOwner: () => mainWindow, isLocked: () => isAppLocked,
+  preferencesFile: path.join(userDataPath, 'project-hud.json'),
+  rendererFile: path.join(__dirname, '../renderer/project-hud.html'),
+  preload: path.join(__dirname, '../preload/project-hud.js'),
+  rendererUrl: () => process.env.ELECTRON_RENDERER_URL ||
+    ((process.env.NODE_ENV === 'development' || process.argv.includes('--dev')) ? DEV_RENDERER_URL : null),
+  getRuns: () => runPresets.listHudRuns()
 });
 const runPresetIpc = registerRunPresetIpc({
   ipcMain, controller: runPresets, fromMainWindow, isLocked: () => isAppLocked,
@@ -2067,6 +2078,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   agentMessageStore.lock();
   currentMasterPassword = null;
   isAppLocked = true;
+  projectHud.close();
   rocketChat.clear();
   runtimes.cancel();
   runPresetIpc.clearConfirmations();
@@ -2170,6 +2182,7 @@ ipcMain.handle('reset-master-password', async () => {
 
   currentMasterPassword = null;
   isAppLocked = true;
+  projectHud.close();
   rocketChat.clear();
   runtimes.cancel();
   runPresetIpc.clearConfirmations();

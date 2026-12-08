@@ -7,6 +7,7 @@ import { isWorkspaceWebDocument } from '../../lib/workspaceDetails'
 import { copyToClipboard } from '../../lib/terminalClipboard'
 import { toast } from '../../stores/toastStore'
 import type { ChatLinkPreviewData, ChatLinkPreviewResult } from '../../types/chatLinkPreview'
+import { OfficePreview } from '../DocumentPreview/OfficePreview'
 import { CodeEditor, type CodeEditorHandle } from '../RemoteFile/CodeEditor'
 import { MarkdownPreview } from '../RemoteFile/MarkdownPreview'
 import { revealedLine, revealEditorLine } from '../RemoteFile/placeholderLinks'
@@ -101,6 +102,7 @@ function PreviewBody({ file }: { file: ChatLinkPreviewData }) {
   switch (file.kind) {
     case 'image':
     case 'pdf': return <MediaPreview file={file} />
+    case 'office': return <OfficePreview document={file.document} />
     case 'text': return <TextPreview key={`${file.path}:${file.line ?? ''}`} file={file} />
     case 'directory': return <>
       {file.entries.length ? <ul className="chat-link-preview-directory">
@@ -113,7 +115,8 @@ function PreviewBody({ file }: { file: ChatLinkPreviewData }) {
     </>
     case 'unavailable': return <div className="chat-link-preview-empty" role="status">
       <strong>미리보기 없음</strong>
-      <p>{file.reason === 'too-large' ? '파일이 미리보기 용량을 초과했습니다.' : '이 파일 형식은 미리 볼 수 없습니다.'}</p>
+      <p>{file.reason === 'document-error' ? file.message : file.reason === 'too-large'
+        ? '파일이 미리보기 용량을 초과했습니다.' : '이 파일 형식은 미리 볼 수 없습니다.'}</p>
     </div>
   }
 }

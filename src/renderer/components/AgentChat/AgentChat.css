@@ -29,6 +29,9 @@
 
 .agent-chat-parent { display: contents; }
 
+/* Keep the parent's virtualized log measured while its sticky controls are covered by the child chat. */
+.agent-chat-parent[inert] { visibility: hidden; }
+
 .agent-chat-subagent-conversation {
   position: absolute;
   inset: 0;

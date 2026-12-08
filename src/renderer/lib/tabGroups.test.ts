@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalInfo } from '../stores/terminalStore'
-import { GENERAL_GROUP, groupOfTab, groupTabs, localFolderForGroup, localTerminalChoices, stepTab, workTabsByWorktree, type GroupProject } from './tabGroups'
+import { GENERAL_GROUP, groupOfTab, groupTabs, localFolderForGroup, localTerminalChoices, repeatedLocalTabLabels, stepTab, workTabsByWorktree, type GroupProject } from './tabGroups'
 
 const local = (id: string, cwd: string): TerminalInfo => ({ id, host: '이 PC', username: '', connected: true, local: { shell: 'PowerShell', cwd } })
 const ssh = (id: string, saved: string | null): TerminalInfo => ({ id, host: 'h', username: 'u', connected: true, connectConfig: { host: 'h', port: 22, username: 'u', savedSessionId: saved } as TerminalInfo['connectConfig'] })
@@ -95,6 +95,22 @@ describe('tab groups', () => {
     expect(stepTab(['a', 'b', 'c'], 'a', -1)).toBe('c')
     expect(stepTab(['a', 'b'], 'x', 1)).toBe('a')
     expect(stepTab([], 'a', 1)).toBeNull()
+  })
+
+  it('numbers repeated terminal names by opening order and preserves explicitly named terminals', () => {
+    const named = (id: string, title: string) => ({ ...local(id, 'D:\\work\\gsd'), title })
+    const tabs = new Map([
+      ['local:1', named('local:1', '터미널 1')],
+      ['local:2', named('local:2', 'gsd')],
+      ['local:10', named('local:10', 'gsd')],
+      ['local:11', named('local:11', '빌드 로그')],
+      ['ssh:1', { ...ssh('ssh:1', null), title: 'gsd' }]
+    ])
+    const order = ['local:10', 'local:2', 'local:11', 'local:1', 'ssh:1']
+    const expected = new Map([['local:2', '터미널 2'], ['local:10', '터미널 3']])
+    expect(repeatedLocalTabLabels(groupTabs(order, tabs, projects), tabs)).toEqual(expected)
+    expect(repeatedLocalTabLabels(groupTabs([...order].reverse(), tabs, projects), tabs)).toEqual(expected)
+    expect(repeatedLocalTabLabels(groupTabs(order.filter(id => id !== 'local:10'), tabs, projects), tabs).size).toBe(0)
   })
 })
 

@@ -22,17 +22,21 @@ function relationshipId(node, name) {
     node?.getAttributeNS('http://purl.oclc.org/ooxml/officeDocument/relationships', name) || ''
 }
 
-async function relationships(archive, part) {
+async function relationships(archive, part, includeHyperlinks = false) {
   const name = part ? path.join(path.dirname(part), '_rels', path.basename(part) + '.rels') : '_rels/.rels'
   const file = (await archive.xml(name))?.documentElement
   const targets = new Map()
   for (const relation of elements(file, 'Relationship')) {
-    if (attr(relation, 'TargetMode').toLowerCase() === 'external') continue
-    const target = resolvePart(part, attr(relation, 'Target'))
     const id = attr(relation, 'Id')
-    if (!target || !id) continue
+    if (!id) continue
     const type = attr(relation, 'Type').split('/').pop()
-    targets.set(id, { target, type })
+    const address = attr(relation, 'Target')
+    if (attr(relation, 'TargetMode').toLowerCase() === 'external') {
+      if (includeHyperlinks && type === 'hyperlink') targets.set(id, { type, url: address })
+      continue
+    }
+    const target = resolvePart(part, address)
+    if (target) targets.set(id, { target, type })
   }
   return targets
 }

@@ -2,6 +2,8 @@
 
 [공통 작업 규칙과 기능별 목록](../../CLAUDE.md)
 
+설정 창을 닫으면 제목 표시줄의 설정 버튼이나 단축키를 누르기 전에 선택한 요소로 포커스가 돌아간다. 테마 카드 위의 필터는 현재 선택을 보조 기술에 알리고, 커스텀 테마 만들기와 가져오기는 필터 옆에 있다. 화면 시험 `settings-layout`.
+
 ## macOS Themes (모양까지 바꾸는 테마)
 
 `macOS Light` / `macOS Dark`(`themes/macosPresets.ts`, `styles/themes-macos.css`)는 색과 함께 모양을 바꾼다. 테마 정의의 `chrome: 'mac'` 이 루트에 `data-chrome="mac"` 을 붙이고(`themeStore` 의 `applyThemeToDocument`), CSS 가 그 속성으로 타이틀바(왼쪽 신호등 `.title-bar-close/-min/-max`, 가운데 제목), 입력칸(밝은 바탕·가는 테두리·부드러운 포커스 고리), 스크롤 막대를 바꾼다. 둥근 모서리는 테마 블록이 `--radius-*` 를 덮어쓴 것이다 (다른 테마는 모두 0). 컴포넌트에 테마 id 를 적지 않는다. 설계: `docs/plan/2026-11-17-macos-theme.md`.

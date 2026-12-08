@@ -100,6 +100,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: path.resolve(__dirname, 'src/preload.js'),
+          'project-hud': path.resolve(__dirname, 'src/preloadProjectHud.js'),
           'pointer-effects': path.resolve(__dirname, 'src/preloadPointerEffects.js')
         }
       }
@@ -123,6 +124,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: path.resolve(__dirname, 'src/renderer/index.html'),
+          'project-hud': path.resolve(__dirname, 'src/renderer/project-hud.html'),
           startup: path.resolve(__dirname, 'src/renderer/startup.html'),
           'pointer-effects': path.resolve(__dirname, 'src/renderer/pointer-effects.html')
         }

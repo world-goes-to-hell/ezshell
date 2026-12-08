@@ -197,6 +197,26 @@
 }
 .modal-content.rocketchat-picker:has(> .rocketchat-conversation[data-thread-open]) { width: min(1280px, calc(100vw - 32px)); }
 
+/* Resolve inherited aliases against the detached window's colors, including in body-level portals. */
+body[data-rocketchat-palette] {
+  --accent-alpha: color-mix(in srgb, var(--accent) 30%, transparent);
+  --primary: var(--accent);
+  --danger: var(--error-text);
+  --border-color: var(--border);
+  --text-tertiary: var(--text-muted);
+  --bg-active: var(--accent);
+  --bg-modifier-hover: var(--bg-hover);
+  --bg-modifier-selected: var(--accent-muted);
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--text-primary));
+  --accent-active: color-mix(in srgb, var(--accent) 80%, var(--text-primary));
+  --info: var(--text-link);
+}
+
+[data-surface="glass"] body[data-rocketchat-palette] {
+  --glass-panel: color-mix(in srgb, var(--bg-tertiary) 50%, transparent);
+  --glass-float: color-mix(in srgb, var(--bg-secondary) 66%, transparent);
+}
+
 .rocketchat-window {
   display: grid;
   grid-template:
@@ -372,9 +392,10 @@
 .rocketchat-jump-latest {
   position: absolute;
   z-index: 1;
-  inset-inline-start: 50%;
+  inset-inline: 0;
   inset-block-end: 8px;
-  transform: translateX(-50%);
+  inline-size: max-content;
+  margin-inline: auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -384,6 +405,8 @@
   white-space: nowrap;
   font-size: 12px;
 }
+/* Keep the shared primary hover's lift from moving the transcript overlay. */
+.rocketchat-jump-latest.btn-primary:hover { transform: none; }
 .rocketchat-jump-latest.btn-secondary { border: 1px solid var(--border-strong); background: var(--bg-secondary); }
 .rocketchat-jump-latest.btn-secondary:hover { background: var(--bg-hover); }
 
@@ -618,9 +641,21 @@ button.rocketchat-avatar:hover { background: var(--bg-hover); }
 }
 
 .rocketchat-thread {
-  padding-inline-start: 6px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 5px;
+  max-width: min(100%, 24rem);
+  padding: 3px 6px;
   border-inline-start: 2px solid var(--border-strong);
+  text-align: start;
 }
+
+.rocketchat-thread > svg { color: var(--accent); }
+.rocketchat-thread-excerpt { display: grid; min-width: 0; line-height: 1.35; }
+.rocketchat-thread-excerpt > :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rocketchat-thread-excerpt > strong { color: var(--text-primary); }
+.rocketchat-thread-excerpt > span { color: var(--text-secondary); }
 
 .rocketchat-thread-header {
   display: flex;
@@ -647,7 +682,11 @@ button.rocketchat-avatar:hover { background: var(--bg-hover); }
   font-size: 12px;
   cursor: pointer;
 }
-.rocketchat-thread-link.rocketchat-thread { border-inline-start: 2px solid var(--border-strong); }
+.rocketchat-thread-link.rocketchat-thread {
+  display: grid;
+  align-items: start;
+  border-inline-start: 2px solid var(--border-strong);
+}
 .rocketchat-thread-link[aria-expanded="true"] { background: var(--bg-modifier-hover); }
 .rocketchat-thread-quote { flex: none; color: var(--text-secondary); }
 .rocketchat-thread-link:is(:hover, :focus-visible), .rocketchat-thread-quote:is(:hover, :focus-visible) {

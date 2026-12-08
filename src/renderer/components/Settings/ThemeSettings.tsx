@@ -1,7 +1,6 @@
 import * as Tabs from '@radix-ui/react-tabs'
-import { RiCursorLine, RiLayoutTopLine, RiMagicLine, RiMailLine, RiPaletteFill, RiSparklingLine } from 'react-icons/ri'
+import { RiCursorLine, RiMagicLine, RiMailLine, RiPaletteFill, RiSparklingLine } from 'react-icons/ri'
 import { AgentChatThemePicker } from '../AgentChat/AgentChatThemePicker'
-import { BrowserTabWidthControl } from './BrowserTabWidthControl'
 import { PointerShapeSettings, PointerEffectSettings } from './PointerSettings'
 import { ThemeSelector } from './ThemeSelector'
 import { WindowAppearanceSettings } from './WindowAppearanceSettings'
@@ -11,8 +10,7 @@ const themeTabs = [
   { value: 'chat', label: '채팅 테마', icon: RiMailLine },
   { value: 'window', label: '창 효과', icon: RiMagicLine },
   { value: 'pointer-shape', label: '포인터 모양', icon: RiCursorLine },
-  { value: 'pointer-effects', label: '포인터 효과', icon: RiSparklingLine },
-  { value: 'browser', label: '브라우저 탭', icon: RiLayoutTopLine }
+  { value: 'pointer-effects', label: '포인터 효과', icon: RiSparklingLine }
 ]
 
 export function ThemeSettings({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) {
@@ -51,10 +49,6 @@ export function ThemeSettings({ value, onValueChange }: { value: string; onValue
 
       <Tabs.Content value="pointer-effects" className="settings-tab-content settings-theme-panel">
         <PointerEffectSettings />
-      </Tabs.Content>
-
-      <Tabs.Content value="browser" className="settings-tab-content settings-theme-panel">
-        <BrowserTabWidthControl />
       </Tabs.Content>
     </Tabs.Root>
   )

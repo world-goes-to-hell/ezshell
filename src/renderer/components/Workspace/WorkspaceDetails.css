@@ -301,6 +301,13 @@
 .workspace-commit-message::placeholder { color: var(--text-muted); }
 .workspace-commit-box[data-busy] .workspace-commit-message { opacity: 0.7; }
 
+.workspace-commit-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .workspace-commit-button {
   display: flex;
   align-items: center;
@@ -773,11 +780,18 @@
   color: var(--text-primary);
   font: inherit;
 }
-.workspace-freeze-error { margin: 0; color: var(--error-text, var(--error)); font-size: 11px; }
+.workspace-freeze-error {
+  margin: 0;
+  color: var(--error-text, var(--error));
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .workspace-freeze-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .workspace-freeze-actions button { padding: 3px 10px; font-size: 12px; }
 .workspace-freeze-band {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px;
   margin: 8px 8px 0;
@@ -788,9 +802,15 @@
   color: var(--text-primary);
   font-size: 12px;
 }
-.workspace-freeze-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-freeze-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.workspace-freeze-band .workspace-freeze-error { grid-column: 2 / -1; }
 .workspace-freeze-thaw {
-  flex: none;
   padding: 1px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);

@@ -21,7 +21,7 @@ const mergeMessages = (rootId: string, messages: RocketChatMessage[], changes: M
   return root ? [root, ...replies] : replies
 }
 
-export function RocketChatThread({ id, request, rootId, active, postBlocked, drafts, onClose, onPosted, onPostingChange, onAttachmentPreview }: {
+export function RocketChatThread({ id, request, rootId, active, postBlocked, drafts, onClose, onPosted, onPostingChange, onAttachmentPreview, onRoot }: {
   id: string
   request: RocketChatThreadRequest
   rootId: string
@@ -32,6 +32,7 @@ export function RocketChatThread({ id, request, rootId, active, postBlocked, dra
   onPosted: (message: RocketChatMessage) => void
   onPostingChange: (posting: boolean) => void
   onAttachmentPreview: (preview: AttachmentPreview) => void
+  onRoot: (message: RocketChatMessage) => void
 }) {
   const [content, setContent] = useState<ThreadContent>({ messages: [], hasMore: false })
   const [loading, setLoading] = useState(true)
@@ -70,7 +71,9 @@ export function RocketChatThread({ id, request, rootId, active, postBlocked, dra
         return
       }
       scroll.current = more && list.current ? list.current.scrollTop - list.current.scrollHeight : 'bottom'
-      setContent({ messages: mergeMessages(rootId, [result.root, ...result.messages], changes), hasMore: result.hasMore })
+      const messages = mergeMessages(rootId, [result.root, ...result.messages], changes)
+      setContent({ messages, hasMore: result.hasMore })
+      if (!more && messages[0]?.id === rootId) onRoot(messages[0])
       if (!more && !postBlocked && active) window.requestAnimationFrame(() => input.current?.focus({ preventScroll: true }))
     } catch {
       if (requestInFlight.current === changes) setLoadError('스레드 답글을 불러오지 못했습니다.')

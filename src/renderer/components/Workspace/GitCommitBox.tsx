@@ -1,6 +1,6 @@
 // The commit box of the workspace panel's "변경" tab: a message, a button that commits the ticked
 // files (docs/plan/2026-11-24-workspace-git-commit.md), and Git's words when it refused.
-import type { KeyboardEvent } from 'react'
+import { useId, type KeyboardEvent } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { RiArrowDownSLine, RiGitCommitLine, RiRobot2Line } from 'react-icons/ri'
 import { agentName, type AgentFiles } from '../../lib/fileOwners'
@@ -73,9 +73,12 @@ export function GitCommitBox({ top, paths, waiting = false, onCommitted }: {
 }) {
   const draft = useGitCommitStore(state => draftOf(state.repos, top))
   const setMessage = useGitCommitStore(state => state.setMessage)
+  const messageHintId = useId()
   const count = paths.length
   const hasMessage = draft.message.trim().length > 0
-  const canCommit = !draft.busy && !waiting && count > 0 && hasMessage
+  const hasReadySelection = !draft.busy && !waiting && count > 0
+  const needsMessage = hasReadySelection && !hasMessage
+  const canCommit = hasReadySelection && hasMessage
   const commit = () => { if (canCommit) void commitDraft(top, paths, onCommitted) }
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
@@ -95,12 +98,14 @@ export function GitCommitBox({ top, paths, waiting = false, onCommitted }: {
         value={draft.message}
         readOnly={draft.busy}
         aria-label="커밋 메시지"
+        aria-describedby={needsMessage ? messageHintId : undefined}
         placeholder="커밋 메시지 (Ctrl+Enter 로 커밋)"
         onChange={event => setMessage(top, event.target.value)}
         onKeyDown={onKeyDown}
       />
+      {needsMessage && <p id={messageHintId} className="workspace-commit-hint">커밋 메시지를 입력하세요</p>}
       <button type="button" className="workspace-commit-button" disabled={!canCommit} onClick={commit}
-        title={waiting ? '변경 사항을 다시 읽는 중입니다' : count > 0 && !hasMessage ? '커밋 메시지를 입력하세요' : undefined}>
+        title={waiting ? '변경 사항을 다시 읽는 중입니다' : undefined}>
         <RiGitCommitLine size={15} aria-hidden="true" />
         <span>{label}</span>
       </button>

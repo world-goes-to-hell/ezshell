@@ -19,12 +19,13 @@ export interface CsvCell {
 }
 
 /** Read one CSV record. Indexing can count fields without allocating their strings. */
-function scanRecord(text: string, start: number, separator: Separator, cell?: (field: CsvCell) => void) {
+function scanRecord(text: string, start: number, separator: Separator, cell?: (field: CsvCell) => void, onlyColumn?: number) {
   const delimiter = delimiters[separator]
   let columns = 0
   let boundary: string | undefined
   let position = start
   do {
+    const readCell = cell && columns < CSV_PREVIEW_COLUMNS && (onlyColumn === undefined || onlyColumn === columns)
     const opening = position
     let closing = -1
     if (text[position] === '"') {
@@ -32,7 +33,7 @@ function scanRecord(text: string, start: number, separator: Separator, cell?: (f
       while (closing !== -1 && text[closing + 1] === '"') closing = text.indexOf('"', closing + 2)
       if (closing === -1) {
         // Useful while editing a quote or when the exporter has only written part of its last row.
-        if (cell && columns < CSV_PREVIEW_COLUMNS) cell({
+        if (readCell) cell({
           value: text.slice(opening + 1).replace(/""/g, '"'), from: opening, to: text.length, quoted: true, editable: false
         })
         return { next: text.length, columns: columns + 1, unfinished: true }
@@ -42,7 +43,7 @@ function scanRecord(text: string, start: number, separator: Separator, cell?: (f
     delimiter.lastIndex = position
     const match = delimiter.exec(text)
     const end = match?.index ?? text.length
-    if (cell && columns < CSV_PREVIEW_COLUMNS) {
+    if (readCell) {
       const quoted = closing !== -1 && (position === end || /^[ \t]*$/.test(text.slice(position, end)))
       cell({ value: quoted ? text.slice(opening + 1, closing).replace(/""/g, '"') : text.slice(opening, end),
         from: opening, to: quoted ? closing + 1 : end, quoted, editable: closing === -1 || quoted,
@@ -87,7 +88,16 @@ export function indexCsv(text: string, separator: Separator = ',') {
     if (offset !== undefined) scanRecord(text, offset, separator, cell => cells.push(cell))
     return cells
   }
-  return { headers: headers.map(header => header.trim()), columns, rowCount: positions.length, unfinished, fields,
+  function* columnValues(column: number) {
+    let value = ''
+    const capture = (cell: CsvCell) => { value = cell.value }
+    for (const offset of positions) {
+      value = ''
+      scanRecord(text, offset, separator, capture, column)
+      if (value) yield value
+    }
+  }
+  return { headers: headers.map(header => header.trim()), columns, rowCount: positions.length, unfinished, fields, columnValues,
     row: (index: number) => fields(index).map(cell => cell.value) }
 }
 

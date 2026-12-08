@@ -193,6 +193,46 @@ function fixture() {
     check('different filter hides clean matching repositories and includes dirty ones', await until(
       `!!${row('services/catalog')} && ${row('orders')}?.textContent.includes('수정 1') && !${row('payments')}`))
     await shot('local-nested-repos-before')
+    const workspaceTab = id => js(`document.querySelector('#workspace-tab-${id}').click()`)
+    const picker = 'document.querySelector(".workspace-git-picker button")'
+    const pickRepository = async label => {
+      await driver.click(...await driver.center(picker))
+      const option = `[...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent.trim() === ${JSON.stringify(label)})`
+      if (!await until(`!!${option}`)) throw new Error(`Missing workspace repository: ${label}`)
+      await driver.click(...await driver.center(`(${option})`))
+    }
+    const workspacePath = 'document.querySelector(".workspace-git-picker")?.title'
+    const workspaceFile = name => `[...document.querySelectorAll('.workspace-tree-row')].some(row => row.textContent.trim() === ${JSON.stringify(name)})`
+    const ordersFolder = path.join(project, 'orders')
+    const localTabCount = `document.querySelectorAll('.terminal-tab[data-tab-id^="local:"]').length`
+    const originalTabCount = await js(localTabCount)
+    await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
+    if (!await until(`!!${menuItem('작업 공간에서 보기')}`)) throw new Error('Missing workspace navigation action')
+    await js(`${menuItem('작업 공간에서 보기')}.click()`)
+    check('a nested repository opens in Changes without opening another terminal', await until(
+      `${workspacePath} === ${JSON.stringify(catalog)} && document.querySelector('.workspace-branch')?.title === 'feature/catalog'
+        && !!document.querySelector('.workspace-uncommitted') && ${localTabCount} === ${originalTabCount}`))
+    await workspaceTab('files')
+    check('Files uses the selected nested repository as its root', await until(
+      `${workspacePath} === ${JSON.stringify(catalog)} && ${workspaceFile('initial')} && !${workspaceFile('orders')}`))
+    await pickRepository('orders')
+    check('Files switches directly to a sibling repository and replaces the tree', await until(
+      `${workspacePath} === ${JSON.stringify(ordersFolder)} && ${workspaceFile('draft')} && !${workspaceFile('services')}`))
+    await shot('local-nested-repos-files')
+    await workspaceTab('changes')
+    check('Changes follows the repository selected in Files', await until(
+      `${workspacePath} === ${JSON.stringify(ordersFolder)} && !!document.querySelector('.workspace-uncommitted [data-path="draft"]')`))
+    await workspaceTab('git')
+    check('Git history follows the repository selected in Files', await until(
+      `${workspacePath} === ${JSON.stringify(ordersFolder)} && document.querySelector('.workspace-commit-subject')?.textContent === 'initial'`))
+    await pickRepository('services/catalog')
+    await workspaceTab('files')
+    check('switching back to the first repository removes the sibling file', await until(
+      `${workspacePath} === ${JSON.stringify(catalog)} && ${workspaceFile('initial')} && !${workspaceFile('draft')}`))
+    await pickRepository('작업 폴더 · shop-msa')
+    check('the same picker restores the non-Git parent and its folder tree', await until(
+      `${workspacePath} === ${JSON.stringify(project)} && ${workspaceFile('orders')} && ${workspaceFile('services')} && !${workspaceFile('initial')}`))
+    await workspaceTab('changes')
     await js(`${row('services/catalog')}.querySelector('.nested-repository-more').click()`)
     if (!await until(`!!${menuItem('기동 설정…')}`)) throw new Error('Missing repository context menu')
     await js(`${menuItem('기동 설정…')}.click()`)

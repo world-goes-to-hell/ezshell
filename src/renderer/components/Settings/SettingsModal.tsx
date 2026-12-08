@@ -23,6 +23,7 @@ import { ClaudeProfilesSettings } from './ClaudeProfilesSettings'
 import { RemoteAccessSettings } from '../RemoteAccess/RemoteAccessSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { BrowserAgentSettings } from './BrowserAgentSettings'
+import { BrowserTabWidthControl } from './BrowserTabWidthControl'
 import { PortableExplorerSettings } from './PortableExplorerSettings'
 import { RocketChatSettings } from './RocketChatSettings'
 import { hasDiagnostics } from '../../lib/diagnostics'
@@ -57,7 +58,10 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
   const [activeThemeTab, setActiveThemeTab] = useState('app')
   const [activeMcpTab, setActiveMcpTab] = useState('ssh')
   const [tomcatDownload, setTomcatDownload] = useState(false)
+  const isOpen = useRef(open)
+  const previousFocus = useRef<HTMLElement | null>(null)
   const returnToCaller = useRef<OpenSettings['onClose']>(undefined)
+  isOpen.current = open
   // openSettingsTab (lib/settingsNavigation.ts): App opens the window, the tab is picked here
   useEffect(() => {
     const onOpen = (event: Event) => {
@@ -70,14 +74,28 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onOpen)
   }, [])
 
+  const restoreFocus = (event: Event) => {
+    event.preventDefault()
+    // A focus scope can be removed by a remount or a rapid reopen during the exit animation.
+    if (isOpen.current) return
+    const resume = returnToCaller.current
+    const opener = previousFocus.current
+    returnToCaller.current = undefined
+    previousFocus.current = null
+    setTomcatDownload(false)
+    if (resume) {
+      resume()
+      return
+    }
+    if (opener?.isConnected) opener.focus({ preventScroll: true })
+    if (!opener || document.activeElement !== opener) {
+      document.querySelector<HTMLButtonElement>('.title-bar button[aria-label="설정"]')?.focus({ preventScroll: true })
+    }
+  }
+
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <AnimatePresence onExitComplete={() => {
-        const resume = returnToCaller.current
-        returnToCaller.current = undefined
-        setTomcatDownload(false)
-        resume?.()
-      }}>
+      <AnimatePresence>
         {open && (
           <Dialog.Portal forceMount>
             <Dialog.Overlay asChild>
@@ -89,7 +107,15 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                 exit="exit"
               />
             </Dialog.Overlay>
-            <Dialog.Content asChild>
+            <Dialog.Content
+              asChild
+              aria-describedby={undefined}
+              onOpenAutoFocus={() => {
+                const focused = document.activeElement
+                previousFocus.current = focused instanceof HTMLElement && focused !== document.body ? focused : null
+              }}
+              onCloseAutoFocus={restoreFocus}
+            >
               <motion.div
                 className="modal-content settings-modal"
                 variants={modalContentVariants}
@@ -104,7 +130,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                   </Dialog.Title>
                   <Dialog.Close asChild>
                     {tomcatDownload ? <button type="button" className="btn-secondary modal-btn">실행 구성으로 돌아가기</button>
-                      : <button className="modal-close-btn" aria-label="Close"><RiCloseFill size={20} /></button>}
+                      : <button type="button" className="modal-close-btn" aria-label="설정 닫기"><RiCloseFill size={20} aria-hidden /></button>}
                   </Dialog.Close>
                 </div>
 
@@ -149,6 +175,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
 
                   <Tabs.Content value="browser" className="settings-tab-content">
                     <div className="settings-content">
+                      <BrowserTabWidthControl />
                       <BrowserAgentSettings />
                     </div>
                   </Tabs.Content>

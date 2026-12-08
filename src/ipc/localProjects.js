@@ -160,7 +160,9 @@ async function readWorkspaceGit(folder, includeAllBranches = false) {
     root = await readRepoTop(cwd)
   } catch (error) {
     if (error.code === 'ENOENT') return { repo: null, reason: 'git-missing' }
-    if (error.code === 128 && /not a git repository/i.test(error.stderr ?? '')) return { repo: null, reason: 'not-repo' }
+    if (error.code === 128 && /not a git repository/i.test(error.stderr ?? '')) {
+      return { repo: null, reason: 'not-repo', nestedRepositories: await nestedRepositoriesOf(cwd) }
+    }
     throw error
   }
 

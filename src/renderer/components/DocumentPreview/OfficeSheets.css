@@ -6,37 +6,23 @@
   min-height: 0;
 }
 
-.office-sheets .csv-grid thead th:not(.csv-row-number) { min-width: 0; }
-.office-sheets .csv-cell-value { width: auto; }
-
-.office-sheet-resize {
-  position: absolute;
-  z-index: 1;
-  display: block;
-  touch-action: none;
-  user-select: none;
+.office-sheets .office-sheet-cell-text {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
-.office-sheet-resize[data-axis="column"] {
-  inset-block: 0;
-  inset-inline-end: 0;
-  width: 8px;
-  cursor: col-resize;
-}
-
-.office-sheet-resize[data-axis="row"] {
-  inset-inline: 0;
-  inset-block-end: 0;
-  height: 6px;
-  cursor: row-resize;
-}
-
-.office-sheet-resize:is(:hover, :focus-visible) { outline: none; background: var(--accent-alpha); }
-.office-sheet-resize[data-axis="column"]:is(:hover, :focus-visible) { border-inline-end: 2px solid var(--accent); }
-.office-sheet-resize[data-axis="row"]:is(:hover, :focus-visible) { border-block-end: 2px solid var(--accent); }
+.office-sheet-cell-text:is(:hover, :focus-visible) { background: var(--bg-hover); outline-offset: -2px; }
 
 .office-sheet-cell-with-image { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.office-sheet-cell-with-image > .csv-cell-value { min-width: 0; }
+.office-sheet-cell-with-image > .office-sheet-cell-text { flex: 1; }
 
 .office-sheet-image {
   display: flex;
@@ -61,8 +47,8 @@
 .office-sheet-image > img { display: block; min-width: 0; max-width: 100%; max-height: 100%; object-fit: contain; }
 .office-sheet-image:has(img) > svg { display: none; }
 
-.office-sheet-image-overlay { z-index: 300; }
-.modal-content.office-sheet-image-dialog {
+.office-sheet-dialog-overlay { z-index: 300; }
+.modal-content.office-sheet-dialog {
   z-index: 301;
   width: min(820px, calc(100vw - 32px));
   max-width: none;
@@ -71,13 +57,14 @@
   border: 1px solid var(--border);
 }
 
-.office-sheet-image-dialog > header {
+.office-sheet-dialog > header {
+  flex: 0 0 auto;
   padding: 12px 46px 12px 16px;
   border-block-end: 1px solid var(--border);
 }
 
-.office-sheet-image-dialog .modal-title { margin: 0; font-size: 15px; }
-.office-sheet-image-dialog .modal-close-btn { inset-block-start: 5px; inset-inline-end: 8px; }
+.office-sheet-dialog .modal-title { margin: 0; font-size: 15px; }
+.office-sheet-dialog .modal-close-btn { inset-block-start: 5px; inset-inline-end: 8px; }
 .office-sheet-image-body { max-height: 72vh; overflow: auto; padding: 12px; }
 .office-sheet-image-body img {
   display: block;
@@ -88,6 +75,36 @@
   object-fit: contain;
 }
 .office-sheet-image-body img + img { margin-block-start: 12px; }
+
+.office-sheet-value-dialog { display: flex; flex-direction: column; }
+.office-sheet-value-body {
+  min-height: 0;
+  max-height: 62vh;
+  overflow: auto;
+  margin: 0;
+  padding: 14px 16px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: 13px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  outline-offset: -2px;
+}
+
+.office-sheet-value-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-block-start: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.office-sheet-value-actions > button { padding: 5px 12px; font-size: 13px; }
 
 .office-sheet-tabs {
   display: flex;

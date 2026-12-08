@@ -302,6 +302,16 @@ describe('git status line counts', { timeout: 30000 }, () => {
     expect((await readWorkspaceGit(top)).repo.nestedRepositories).toEqual([nested])
   })
 
+  it('lists nested repositories from a folder that is not a Git checkout', async () => {
+    const { top } = repo()
+    const sibling = path.join(temp, 'services', 'sibling')
+    fs.mkdirSync(sibling, { recursive: true })
+    execFileSync('git', ['init', '-q'], { cwd: sibling })
+    expect(await readWorkspaceGit(temp)).toEqual({
+      repo: null, reason: 'not-repo', nestedRepositories: [top, sibling]
+    })
+  })
+
   it('clears the read root cache on lock and prevents pending reads from refilling it', async () => {
     const { top } = repo()
     const { clearSearches } = registerLocalProjectIpc({

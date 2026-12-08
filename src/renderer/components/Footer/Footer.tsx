@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTerminalStore } from '../../stores/terminalStore'
-import { RiWifiFill, RiWifiOffFill } from 'react-icons/ri'
+import { RiPictureInPictureLine, RiWifiFill, RiWifiOffFill } from 'react-icons/ri'
 import { VersionInfo } from '../Update/UpdateNotification'
 import { ZoomStatus } from '../Zoom/ZoomStatus'
 import { ZoomHud } from '../Zoom/ZoomHud'
@@ -11,8 +11,9 @@ import { OpacityStatus } from './OpacityStatus'
 import { DbIndicator } from '../DbClient/DbIndicator'
 import { countSshTabs } from '../../lib/sessionTabs'
 import { ByteDaemonStatus } from '../ByteDaemon/ByteDaemonStatus'
+import { toast } from '../../stores/toastStore'
 
-export function Footer() {
+export function Footer({ projectHudOpen }: { projectHudOpen: boolean }) {
   const terminals = useTerminalStore(state => state.terminals)
   const [zoomOpen, setZoomOpen] = useState(false)
   // SSH connections only: a DB tab rides on one of them
@@ -40,6 +41,13 @@ export function Footer() {
       </div>
       <div className="footer-right">
         <WorkspaceIndicator />
+        {typeof window.electronAPI.projectHudToggle === 'function' && <button type="button"
+          className={`project-hud-indicator${projectHudOpen ? ' is-open' : ''}`} aria-label="작업 HUD"
+          aria-pressed={projectHudOpen} title={projectHudOpen ? '작업 HUD 닫기' : '작업 HUD 열기'}
+          onClick={() => void window.electronAPI.projectHudToggle().catch(() => toast.error('작업 HUD를 열지 못했습니다.'))}>
+          <RiPictureInPictureLine size={14} aria-hidden="true" />
+          <span>HUD</span>
+        </button>}
         <McpActivityIndicator />
         <OpacityStatus />
         <ZoomStatus open={zoomOpen} onOpenChange={setZoomOpen} />

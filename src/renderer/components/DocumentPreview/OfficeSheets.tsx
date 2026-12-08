@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tabs from '@radix-ui/react-tabs'
 import { RiCloseLine, RiImageLine } from 'react-icons/ri'
 import { useListWindow } from '../../hooks/useListWindow'
 import { csvColumnName } from '../../lib/csvPreview'
+import { previewWebUrl, previewWebUrls } from '../../lib/previewWebLinks'
 import type { OfficeImage, OfficeSheet, OfficeSpreadsheetPreview } from '../../types'
 import { OfficeRasterImage } from './OfficeRasterImage'
+import { PreviewWebLinks } from './PreviewWebLinks'
+import { fitColumnWidth, SheetResizeHandle, type SheetAxis } from './SheetResizeHandle'
 import '../RemoteFile/CsvPreview.css'
 import './OfficeSheets.css'
 
@@ -15,68 +18,44 @@ const DEFAULT_ROW_HEIGHT = 26
 const IMAGE_ROW_HEIGHT = 56
 const EMPTY_SIZES: SheetSizes = { row: {}, column: {} }
 
-type Axis = 'row' | 'column'
-type SheetSizes = Record<Axis, Record<number, number>>
+type SheetSizes = Record<SheetAxis, Record<number, number>>
+type OpenedCell = { cell: string } & (
+  { kind: 'image'; images: OfficeImage[] } | { kind: 'value'; value: string; shortened: boolean; urls: string[] }
+)
 
-function ResizeHandle({ axis, name, size, onResize, onReset }: {
-  axis: Axis; name: string; size: number; onResize: (size: number) => void; onReset: () => void
-}) {
-  const drag = useRef<AbortController | null>(null)
-  useEffect(() => () => drag.current?.abort(), [])
-  const column = axis === 'column'
-  const label = column ? `${name} 열 너비 조절` : `${name}행 높이 조절`
-  const min = column ? 44 : DEFAULT_ROW_HEIGHT
-  const max = column ? 900 : 600
-  const resize = (value: number) => onResize(Math.round(Math.max(min, Math.min(max, value))))
+function SheetCellValue({ value, shortened, urls, onOpened }: { value: string; shortened: boolean; urls: string[]; onOpened: () => void }) {
+  const [copied, setCopied] = useState<'ready' | 'copied' | 'failed'>('ready')
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied('copied')
+    } catch {
+      setCopied('failed')
+    }
+  }
 
-  return <span className="office-sheet-resize" data-axis={axis} role="separator" tabIndex={0}
-    aria-label={label} aria-orientation={column ? 'vertical' : 'horizontal'}
-    aria-valuemin={min} aria-valuemax={max} aria-valuenow={size} title={label}
-    onPointerDown={event => {
-      if (event.button !== 0) return
-      event.preventDefault()
-      event.currentTarget.focus({ preventScroll: true })
-      drag.current?.abort()
-      const session = new AbortController()
-      drag.current = session
-      const { pointerId } = event
-      const at = column ? event.clientX : event.clientY
-      const move = (pointer: PointerEvent) => {
-        if (pointer.pointerId !== pointerId) return
-        resize(size + (column ? pointer.clientX : pointer.clientY) - at)
-      }
-      const finish = (pointer: PointerEvent) => {
-        if (pointer.pointerId !== pointerId) return
-        if (pointer.type === 'pointerup') move(pointer)
-        session.abort()
-      }
-      const options = { signal: session.signal, capture: true }
-      window.addEventListener('pointermove', move, options)
-      window.addEventListener('pointerup', finish, options)
-      window.addEventListener('pointercancel', finish, options)
-      window.addEventListener('blur', () => session.abort(), { signal: session.signal })
-      event.currentTarget.setPointerCapture(pointerId)
-    }}
-    onDoubleClick={onReset}
-    onKeyDown={event => {
-      const decrease = column ? 'ArrowLeft' : 'ArrowUp'
-      const increase = column ? 'ArrowRight' : 'ArrowDown'
-      if (![decrease, increase, 'Home'].includes(event.key)) return
-      event.preventDefault()
-      if (event.key === 'Home') onReset()
-      else resize(size + (event.key === decrease ? -8 : 8))
-    }} />
+  return <>
+    {shortened && <p className="csv-preview-notice" role="status">미리보기 한도로 이 셀의 일부만 표시합니다.</p>}
+    <pre className="office-sheet-value-body" tabIndex={0} aria-label="셀 값">{value}</pre>
+    <PreviewWebLinks urls={urls} onOpened={onOpened} />
+    <div className="office-sheet-value-actions">
+      <span role="status">{copied === 'copied' ? '복사했습니다.' : copied === 'failed' ? '복사하지 못했습니다.' : ''}</span>
+      <button type="button" className="modal-btn btn-secondary" onClick={() => void copy()}>내용 복사</button>
+    </div>
+  </>
 }
 
 function SheetGrid({ sheet, sizes, onSize }: {
-  sheet: OfficeSheet; sizes: SheetSizes; onSize: (axis: Axis, index: number, size: number | undefined) => void
+  sheet: OfficeSheet; sizes: SheetSizes; onSize: (axis: SheetAxis, index: number, size: number | undefined) => void
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const body = useRef<HTMLTableSectionElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const [opened, setOpened] = useState<{ cell: string; images: OfficeImage[] } | null>(null)
+  const [opened, setOpened] = useState<OpenedCell | null>(null)
+  const shortened = useMemo(() => new Set(sheet.shortenedCells?.map(([row, column]) => `${row}:${column}`)), [sheet.shortenedCells])
   const grid = useMemo(() => {
     const pictures = new Map<number, Map<number, OfficeImage[]>>()
+    const links = new Map<string, string[]>()
     let rows = sheet.rows.length
     let columns = Math.max(0, ...sheet.rows.map(row => row.length))
     for (const image of sheet.images ?? []) {
@@ -88,7 +67,17 @@ function SheetGrid({ sheet, sizes, onSize }: {
       rows = Math.max(rows, image.row + 1)
       columns = Math.max(columns, image.column + 1)
     }
-    return { rows, columns, pictures }
+    for (const link of sheet.links ?? []) {
+      const url = previewWebUrl(link.url)
+      if (!url) continue
+      const key = `${link.row}:${link.column}`
+      const urls = links.get(key) ?? []
+      if (!urls.includes(url)) urls.push(url)
+      links.set(key, urls)
+      rows = Math.max(rows, link.row + 1)
+      columns = Math.max(columns, link.column + 1)
+    }
+    return { rows, columns, pictures, links }
   }, [sheet])
   const offsets = useMemo(() => {
     const positions = [0]
@@ -102,6 +91,14 @@ function SheetGrid({ sheet, sizes, onSize }: {
   const width = widths.reduce((total, value) => total + value, ROW_NUMBER_WIDTH)
   const { start, end } = useListWindow(scroller, body, grid.rows, 0, offsets)
   const columns = grid.columns
+  function* columnContents(column: number) {
+    for (let row = 0; row < grid.rows; row++) {
+      const text = sheet.rows[row]?.[column] || grid.links.get(`${row}:${column}`)?.[0] || ''
+      // The preview shows thumbnails in the cell, alongside a value when one is present.
+      if (grid.pictures.get(row)?.has(column)) yield { text, extraWidth: 64 }
+      else yield text
+    }
+  }
   const spacer = (height: number) => height > 0 && <tr aria-hidden="true"><td colSpan={columns + 1} style={{ height }} /></tr>
   const visible: ReactNode[] = []
   for (let index = start; index < end; index++) {
@@ -109,25 +106,35 @@ function SheetGrid({ sheet, sizes, onSize }: {
     const height = offsets[index + 1] - offsets[index]
     visible.push(<tr key={index} data-list-row style={{ height, '--office-row-height': `${height}px` } as CSSProperties}>
       <th scope="row" className="csv-row-number">{index + 1}
-        <ResizeHandle axis="row" name={String(index + 1)} size={height}
+        <SheetResizeHandle axis="row" name={String(index + 1)} size={height}
           onResize={value => onSize('row', index, value)} onReset={() => onSize('row', index, undefined)} />
       </th>
       {Array.from({ length: columns }, (_, column) => {
-        const value = row?.[column]
+        const key = `${index}:${column}`
+        const urls = grid.links.get(key)
+        const value = row?.[column] || urls?.[0]
         const images = grid.pictures.get(index)?.get(column)
-        if (!images) return <td key={column}><span className="csv-cell-value" title={value}>{value}</span></td>
+        if (!images && !value) return <td key={column} />
         const cell = `${csvColumnName(column)}${index + 1}`
+        const valueButton = value && <button type="button" className="csv-cell-value office-sheet-cell-text"
+          aria-label={`${cell} 셀 내용 보기`} aria-haspopup="dialog" title={`${cell} 셀 내용 보기`}
+          onClick={event => {
+            trigger.current = event.currentTarget
+            const partial = shortened.has(key)
+            setOpened({ kind: 'value', cell, value, shortened: partial, urls: urls ?? (partial ? [] : previewWebUrls(value)) })
+          }}>{value}</button>
+        if (!images) return <td key={column}>{valueButton}</td>
         return <td key={column}><div className="office-sheet-cell-with-image">
           <button type="button" className="office-sheet-image" aria-label={`${cell} 이미지 보기${images.length > 1 ? ` (${images.length}개)` : ''}`}
             title={images[0].alt || `${cell} 이미지 보기`} onClick={event => {
               trigger.current = event.currentTarget
-              setOpened({ cell, images })
+              setOpened({ kind: 'image', cell, images })
             }}>
             <RiImageLine aria-hidden="true" />
             <OfficeRasterImage {...images[0]} alt="" />
             {images.length > 1 && <span aria-hidden="true">+{images.length - 1}</span>}
           </button>
-          {value && <span className="csv-cell-value" title={value}>{value}</span>}
+          {valueButton}
         </div></td>
       })}
     </tr>)
@@ -141,8 +148,9 @@ function SheetGrid({ sheet, sizes, onSize }: {
           <tr>
             <th scope="col" className="csv-row-number">#</th>
             {widths.map((size, column) => <th key={column} scope="col">{csvColumnName(column)}
-              <ResizeHandle axis="column" name={csvColumnName(column)} size={size}
-                onResize={value => onSize('column', column, value)} onReset={() => onSize('column', column, undefined)} />
+              <SheetResizeHandle axis="column" name={csvColumnName(column)} size={size}
+                onResize={value => onSize('column', column, value)} onReset={() => onSize('column', column, undefined)}
+                onAutoFit={header => fitColumnWidth(header, columnContents(column))} />
             </th>)}
           </tr>
         </thead>
@@ -156,18 +164,19 @@ function SheetGrid({ sheet, sizes, onSize }: {
     {sheet.truncated && <p className="csv-preview-notice" role="status">미리보기에서 일부 셀, 값 또는 이미지를 생략했습니다.</p>}
     {opened && <Dialog.Root open onOpenChange={open => { if (!open) setOpened(null) }}>
       <Dialog.Portal>
-        <Dialog.Overlay className="modal-overlay office-sheet-image-overlay" />
-        <Dialog.Content className="modal-content office-sheet-image-dialog" aria-describedby={undefined} onCloseAutoFocus={event => {
+        <Dialog.Overlay className="modal-overlay office-sheet-dialog-overlay" />
+        <Dialog.Content className={`modal-content office-sheet-dialog office-sheet-${opened.kind}-dialog`} aria-describedby={undefined} onCloseAutoFocus={event => {
           event.preventDefault()
           if (trigger.current?.isConnected) trigger.current.focus({ preventScroll: true })
           else scroller.current?.focus()
         }}>
           <header>
-            <Dialog.Title className="modal-title">{opened.cell} 이미지</Dialog.Title>
-            <Dialog.Close className="modal-close-btn" aria-label="이미지 닫기"><RiCloseLine size={20} aria-hidden="true" /></Dialog.Close>
+            <Dialog.Title className="modal-title">{opened.cell} {opened.kind === 'image' ? '이미지' : '셀 내용'}</Dialog.Title>
+            <Dialog.Close className="modal-close-btn" aria-label={opened.kind === 'image' ? '이미지 닫기' : '셀 내용 닫기'}><RiCloseLine size={20} aria-hidden="true" /></Dialog.Close>
           </header>
-          <div className="office-sheet-image-body">{opened.images.map((image, index) => <OfficeRasterImage key={index} {...image}
+          {opened.kind === 'image' ? <div className="office-sheet-image-body">{opened.images.map((image, index) => <OfficeRasterImage key={index} {...image}
             alt={image.alt || `${opened.cell} 이미지 ${index + 1}`} />)}</div>
+            : <SheetCellValue value={opened.value} shortened={opened.shortened} urls={opened.urls} onOpened={() => setOpened(null)} />}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>}

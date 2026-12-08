@@ -755,24 +755,6 @@
   font-weight: 600;
 }
 
-/* Same meaning as the dot of a session row: green while the shell runs */
-.local-terms-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--border-strong);
-}
-
-.local-terms-dot.is-on {
-  background: var(--success);
-}
-
-/* An SSH or DB tab of the work whose connection was lost (as the session rows show it) */
-.local-terms-dot.is-off {
-  background: var(--error);
-}
-
 /* Close shows on the row in use (pointer, keyboard, or the current tab) */
 .local-terms-close {
   opacity: 0;
@@ -931,22 +913,14 @@
   white-space: nowrap;
 }
 
-.local-server-dot {
+.local-server-status {
   flex: none;
-  width: 6px;
-  height: 6px;
   margin-inline-start: auto;
-  clip-path: circle(50%);
-  background: var(--text-muted);
+  color: var(--text-secondary);
 }
 
-.local-server-dot.is-on {
-  background: var(--success);
-}
-
-.local-server-dot.is-off {
-  background: var(--error);
-}
+.local-server-status[data-link-state="connected"] { color: var(--success); }
+.local-server-status[data-link-state="disconnected"] { color: var(--error-text, var(--error)); }
 
 .local-server-count {
   flex: none;

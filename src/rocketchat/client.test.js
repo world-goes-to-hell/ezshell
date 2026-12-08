@@ -1,7 +1,7 @@
 // @vitest-environment node
 import http from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createRocketChatClient, normalizeBaseUrl, RocketChatError } from './client.js'
+import { createRocketChatClient, normalizeBaseUrl, normalizeMessage, RocketChatError } from './client.js'
 
 const servers = []
 afterEach(async () => {
@@ -57,6 +57,19 @@ const uploadMessage = {
   tmid: 'root1', u: { _id: credentials.userId, username: 'tester' },
   file: { _id: 'upload1' }, attachments: [{ title: '화면 캡처.png', image_type: 'image/png' }]
 }
+
+it('keeps confirmed mention display names with their usernames and preserves the original message text', () => {
+  const text = '@7024 @7031 @all 확인해 주세요.'
+  const message = normalizeMessage({ ...all[0], msg: text, mentions: [
+    { _id: 'uid2', username: '7024', name: '  테스트 사용자\n ' },
+    { username: '7024' }, { username: '7031' },
+    { _id: 'all', username: 'all', name: '모두' }, { username: 'invalid user', name: '제외' }, null
+  ] })
+  expect(message.text).toBe(text)
+  expect(message.mentions).toEqual([
+    { username: '7024', name: '테스트 사용자' }, { username: '7031', name: '' }, { username: 'all', name: '' }
+  ])
+})
 
 it('uploads original bytes and confirms the caption and reply in the same room', async () => {
   const seen = []

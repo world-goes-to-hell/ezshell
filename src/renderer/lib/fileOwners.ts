@@ -64,13 +64,13 @@ export function agentsInRepo(agents: readonly AgentMessageSession[], top: string
 
 export const FREEZE_REASON_MAX = 200
 
-/** The band over the changes while frozen: "동결 중 · 개발B만 작업 · 병합 · 14:20부터" */
+/** A notice above the changes while a stop request is active. */
 export function freezeLine(freeze: WorkspaceFreeze, now = Date.now()): string {
   const at = new Date(freeze.since)
   const time = `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
   const day = new Date(now).toDateString() === at.toDateString() ? time : `${at.getMonth() + 1}/${at.getDate()} ${time}`
-  const keeps = freeze.except ? `${freeze.except.role?.trim() || freeze.except.id}만 작업` : '모든 에이전트 멈춤'
-  return ['동결 중', keeps, freeze.reason?.trim(), `${day}부터`].filter(Boolean).join(' · ')
+  const scope = freeze.except ? `${freeze.except.role?.trim() || freeze.except.id} 제외` : '모든 에이전트 대상'
+  return ['작업 중지 요청됨', scope, freeze.reason?.trim(), `${day}부터`].filter(Boolean).join(' · ')
 }
 
 /** A reason main takes: one line of up to 200 characters, or an error to show */

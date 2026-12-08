@@ -53,7 +53,7 @@ function reviewMessage(request, selection, files = []) {
   ].join('\n\n')
 }
 
-function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, isLocked, getBrowserAgent, getWaitingBrowserAgent, deliverBrowserHelp, interruptBrowserAgent, repoFolders = async () => [], shellFolder = () => null, inboxDraftOf = () => false, forceNotifyReview = null }) {
+function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTerminalWindow, fromDocumentPreviewWindow = () => false, getWindow, listAgents, sendMessage, openAgentRequest, clipboard, selectImages, openExternal, userDataPath, getMasterPassword, isLocked, getBrowserAgent, getWaitingBrowserAgent, deliverBrowserHelp, interruptBrowserAgent, repoFolders = async () => [], shellFolder = () => null, inboxDraftOf = () => false, forceNotifyReview = null }) {
   const { WebContentsView, session, ipcMain, dialog, Menu, nativeImage, clipboard: systemClipboard } = require('electron')
   const tabs = new Map()
   const groups = new Map()
@@ -841,8 +841,10 @@ function registerBrowserReview({ fromMainWindow, resolveWorkspaceRoot, fromTermi
     ? openWorkspace(root, relative, () => allowed(event)) : fail('메인 창에서 잠금을 해제해 주세요.'))
   // opener: where the screen opened the page from, { folder } or { shellId } (main reads that shell's folder)
   ipcMain.handle('browser-review-open-link', async (event, address, destination, opener) => {
-    const detached = event.senderFrame === event.sender.mainFrame && fromTerminalWindow(event)
-    if (!allowed(event) && !detached) return fail('메인 창에서 잠금을 해제해 주세요.')
+    const mainFrame = Boolean(event.senderFrame && event.senderFrame === event.sender.mainFrame)
+    const detached = mainFrame && fromTerminalWindow(event)
+    const preview = destination === 'external' && mainFrame && !isLocked() && fromDocumentPreviewWindow(event)
+    if (!allowed(event) && !detached && !preview) return fail('메인 창에서 잠금을 해제해 주세요.')
     if (destination === 'internal') {
       const result = openLink(address, openerFolder(opener))
       if (result.success && detached) getWindow().show()

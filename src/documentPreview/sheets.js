@@ -1,7 +1,7 @@
 'use strict'
 
 const path = require('node:path').posix
-const { attr, child, elements, text } = require('./xml')
+const { attr, child, descendants, elements, text } = require('./xml')
 const { createImageReader, relationships, xlsxDrawings, xlsxCellPictures, odsPictures } = require('./sheetImages')
 
 const MAX_SHEETS = 32
@@ -9,7 +9,7 @@ const MAX_ROWS = 1000
 const MAX_COLUMNS = 64
 const MAX_WORKBOOK_CELLS = 160_000
 const MAX_WORKBOOK_TEXT = 2_000_000
-const MAX_CELL_TEXT = 4096
+const MAX_CELL_TEXT = 32_767
 
 function wholeNumber(value, fallback) {
   if (!/^\d+$/.test(value)) return fallback
@@ -27,6 +27,8 @@ function sheetName(name, index) {
 function createGrid(budget, readImage) {
   const rows = []
   const images = []
+  const links = []
+  const shortened = new Map()
   let truncated = false
   return {
     set(row, column, value) {
@@ -42,13 +44,30 @@ function createGrid(budget, readImage) {
         truncated = true
         return
       }
-      const shown = value.slice(0, Math.min(availableText, MAX_CELL_TEXT))
+      const limit = Math.min(availableText, MAX_CELL_TEXT)
+      const shown = value.length > limit ? value.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '') : value
       while (rows.length <= row) rows.push([])
       while (rows[row].length <= column) rows[row].push('')
       rows[row][column] = shown
       budget.cells -= addedCells
       budget.text = availableText - shown.length
-      truncated ||= shown.length < value.length
+      const slot = row * MAX_COLUMNS + column
+      if (shown.length < value.length) {
+        shortened.set(slot, [row, column])
+        truncated = true
+      } else {
+        shortened.delete(slot)
+      }
+    },
+    link(row, column, url) {
+      if (!url || url.length > 4096 || !/^https?:\/\//i.test(url)) return true
+      if (row >= MAX_ROWS || column >= MAX_COLUMNS || url.length > budget.text) {
+        truncated = true
+        return false
+      }
+      links.push({ row, column, url })
+      budget.text -= url.length
+      return true
     },
     async image(row, column, { part, alt }) {
       if (row < MAX_ROWS && column < MAX_COLUMNS) {
@@ -62,7 +81,10 @@ function createGrid(budget, readImage) {
       return false
     },
     limit() { truncated = true },
-    result(name) { return { name, rows, ...(images.length && { images }), ...(truncated && { truncated: true }) } }
+    result(name) {
+      return { name, rows, ...(images.length && { images }), ...(links.length && { links }),
+        ...(shortened.size && { shortenedCells: [...shortened.values()] }), ...(truncated && { truncated: true }) }
+    }
   }
 }
 
@@ -113,10 +135,27 @@ async function xlsxRows(worksheet, sharedString, grid, cellPicture) {
       const picture = attr(cell, 'vm') && cellPicture?.(cell)
       const shown = picture && await grid.image(rowNumber, column, picture)
       if (!shown || attr(cell, 't') !== 'e') grid.set(rowNumber, column, xlsxValue(cell, sharedString))
+      // Read a literal HYPERLINK destination without evaluating a formula or resolving references.
+      const formula = /^\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"([^"]*)"\s*[,)]/i.exec(text(child(cell, 'f')))
+      if (formula) grid.link(rowNumber, column, formula[1])
       if (!cellPicture && attr(cell, 'vm')) grid.limit()
       nextColumn = column + 1
     }
     nextRow = rowNumber + 1
+  }
+}
+
+async function xlsxLinks(archive, part, worksheet, grid) {
+  const links = elements(child(worksheet, 'hyperlinks'), 'hyperlink')
+  if (!links.length) return
+  const relations = await relationships(archive, part, true)
+  for (const link of links) {
+    const relation = relations.get(attr(link, 'r:id') || attr(link, 'id'))
+    if (relation?.type !== 'hyperlink' || !relation.url) continue
+    const [reference] = attr(link, 'ref').split(':', 1)
+    const row = rowOfReference(reference, -1)
+    const column = columnOfReference(reference, -1)
+    if (row >= 0 && column >= 0) grid.link(row, column, relation.url)
   }
 }
 
@@ -147,6 +186,7 @@ async function xlsxSheets(archive, makeGrid) {
     if (worksheet?.localName !== 'worksheet') throw new Error('Invalid worksheet')
     const grid = makeGrid()
     await xlsxRows(worksheet, sharedString, grid, cellPicture)
+    try { await xlsxLinks(archive, relation.target, worksheet, grid) } catch { grid.limit() }
     try {
       for await (const picture of xlsxDrawings(archive, relation.target, worksheet)) {
         await grid.image(picture.row, picture.column, picture)
@@ -223,13 +263,19 @@ async function odsSheet(sheet, grid, name) {
       if (cell.localName !== 'table-cell' && cell.localName !== 'covered-table-cell') continue
       const columnRepeat = repeatOf(cell, 'number-columns-repeated')
       const value = odsValue(cell)
+      const links = descendants(cell, 'a').map(link => attr(link, 'href')).filter(url => url.length <= 4096 && /^https?:\/\//i.test(url))
       // Applications can store unused rows or columns as very large runs of empty cells.
       // Keep their coordinates for later values without allocating the empty runs.
-      if (value) {
+      if (value || links.length) {
         const endRow = Math.min(rowNumber + rowRepeat, MAX_ROWS)
         const endColumn = Math.min(column + columnRepeat, MAX_COLUMNS)
         for (let y = rowNumber; y < endRow; y++) {
-          for (let x = column; x < endColumn; x++) grid.set(y, x, value)
+          for (let x = column; x < endColumn; x++) {
+            grid.set(y, x, value)
+            for (const url of links) {
+              if (!grid.link(y, x, url)) break
+            }
+          }
         }
         if (rowNumber + rowRepeat > MAX_ROWS || column + columnRepeat > MAX_COLUMNS) grid.limit()
       }

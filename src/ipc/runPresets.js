@@ -51,6 +51,13 @@ const failure = error => ({ ok: false, error: error?.code || typeof error?.messa
   ? '실행 구성을 처리하지 못했습니다.' : redactRunSecrets(error.message) })
 const noApproval = () => false
 const runKey = (project, id) => `${project.worktreeKey}\0${id}`
+
+function hudRunKind(state) {
+  if (state.status === 'stopped' || state.status === 'idle') return null
+  if (state.status === 'crashed' || state.failedAt) return 'failed'
+  if (state.status === 'running') return state.unresponsive ? 'unresponsive' : 'running'
+  return 'starting'
+}
 const WINDOWS_RUN_FOLDER = 'run_*는 셸을 연 폴더 기준입니다. 다른 워크트리는 해당 폴더에서 새 로컬 셸을 열어 주세요.'
 const runFolderHint = cwd => `이 셸은 ${path.basename(cwd) || path.parse(cwd).root}에서 열렸습니다. ${WINDOWS_RUN_FOLDER}`
 
@@ -100,7 +107,7 @@ async function resolveProject(folder) {
 function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHomeOf = () => null, listJdks = () => [], listTools = () => [],
   toolHomeOf = () => null, toolHomeFor = () => null, toolVersionOf = () => null,
   enhancedJvmArgs = () => null, userData = file && path.dirname(file), prepareReload = prepareHotReload, startReload = startHotReload,
-  sendState = () => {}, notifyCrash = () => {}, sendAsUser, now = Date.now, projectOf = resolveProject,
+  sendState = () => {}, onHudRunsChanged = () => {}, notifyCrash = () => {}, sendAsUser, now = Date.now, projectOf = resolveProject,
   prepareTask = prepareDevelopmentTask, jarHome, bundleStore, probeHealth,
   // Scratch of runs handed over by the app before an update (runScratch.js)
   protectScratch = protectScratchOwner, reapScratch = () => reapRunScratch(userData) }) {
@@ -159,10 +166,12 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     if ((next.status !== run.state.status || next.address !== run.state.address) && refreshHealthTarget(run, next)) {
       next.unresponsive = undefined
     }
+    const hudChanged = hudRunKind(run.state) !== hudRunKind(next)
     run.state = next
     for (const settle of run.waiters) settle()
     if (!isLocked()) sendState({ projectKey: run.project.key, worktreeKey: run.project.worktreeKey,
       id: run.id, state: run.state, ...(firstAgentAction && { firstAgentAction: true }) })
+    if (hudChanged && !isLocked()) onHudRunsChanged()
   }
 
   function publishProposals(run, proposals) {
@@ -933,6 +942,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     if (userData) removeMavenSettings({ userData, presetId: id })
     store.write(project.root, store.list(project.key).filter(preset => preset.id !== id))
     refreshProjectHealth(project)
+    const hadHudRun = instances.some(run => hudRunKind(run.state))
     for (const run of instances) {
       closeReload(run)
       if (run.state.shellId) {
@@ -941,6 +951,7 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       }
       runs.delete(runKey(run.project, id))
     }
+    if (hadHudRun && !isLocked()) onHudRunsChanged()
     return { ok: true }
   }
 
@@ -1288,6 +1299,12 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
         if (message !== error.message) throw new Error(message)
         throw error
       }
+    },
+    listHudRuns() {
+      return [...runs.values()].flatMap(({ id, project, state }) => {
+        const kind = hudRunKind(state)
+        return kind ? [{ kind, projectKey: project.key, worktreeKey: project.worktreeKey, folder: project.worktree, presetId: id }] : []
+      })
     },
     list(project) {
       const presets = store.list(project.key)

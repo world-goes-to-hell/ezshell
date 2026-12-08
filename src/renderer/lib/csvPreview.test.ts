@@ -12,6 +12,7 @@ describe('CSV preview', () => {
     expect(csv.rowCount).toBe(2)
     expect(csv.row(0)).toEqual(['이름', '시각', '코드', '내용', ''])
     expect(csv.row(1)).toEqual(['서버, 서울', '1796184936308511600', '007', '첫 줄\r\n"다음 줄"', '=1+1'])
+    expect([...csv.columnValues(3)]).toEqual(['내용', '첫 줄\r\n"다음 줄"'])
   })
 
   it('uses the metrics export header and keeps ordinary hash-prefixed values', () => {
@@ -28,6 +29,7 @@ describe('CSV preview', () => {
     expect(csv.row(1)).toEqual([''])
     expect(csv.row(2)).toEqual(['three', ''])
     expect(csv.row(3)).toEqual(['four', 'still open'])
+    expect([...csv.columnValues(1)]).toEqual(['two', 'still open'])
     expect(csv.unfinished).toBe(true)
     expect(indexCsv('one,').row(0)).toEqual(['one', ''])
     expect(indexCsv('\ufeff').rowCount).toBe(0)

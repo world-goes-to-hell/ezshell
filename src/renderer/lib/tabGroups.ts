@@ -22,6 +22,29 @@ export interface TabGroup {
   tabIds: string[]
 }
 
+const localTabOrder = new Intl.Collator(undefined, { numeric: true })
+
+/** Tabs with the same title in one work share the numbered labels used in the sidebar and strips. */
+export function repeatedLocalTabLabels(groups: readonly TabGroup[], terminals: ReadonlyMap<string, TerminalInfo>): Map<string, string> {
+  const labels = new Map<string, string>()
+  for (const group of groups) {
+    const localTabs = group.tabIds.map(id => terminals.get(id)).filter((tab): tab is TerminalInfo => Boolean(tab?.local))
+    const counts = new Map<string, number>()
+    for (const { title } of localTabs) {
+      const name = title || '로컬 터미널'
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+    let number = 1
+    // Local ids contain the open sequence, so dragging tabs does not swap their numbers.
+    for (const { id, title } of localTabs.sort((a, b) => localTabOrder.compare(a.id, b.id))) {
+      if ((counts.get(title || '로컬 터미널') ?? 0) < 2) continue
+      while (counts.has(`터미널 ${number}`)) number++
+      labels.set(id, `터미널 ${number++}`)
+    }
+  }
+  return labels
+}
+
 /**
  * A local tab in a folder no registered project covers is a work of its own (its folder), not one of
  * the general tabs with the SSH sessions: they showed in one strip (reported 2026-11-20). A shell
