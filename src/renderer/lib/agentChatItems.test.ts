@@ -1,9 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentChatItem } from '../types'
-import { MAX_CHAT_ITEMS, diffLineKind, echoOutputId, mergeChatItems, readSubagentActivity, reconcileChatEchoes, shellAgentOf, subagentDisplayText, nextHeld, visibleSendTime, waitingItemIds } from './agentChatItems'
+import { MAX_CHAT_ITEMS, claudeLoginNoticeId, diffLineKind, echoOutputId, mergeChatItems, readSubagentActivity, reconcileChatEchoes, shellAgentOf, subagentDisplayText, nextHeld, visibleSendTime, waitingItemIds } from './agentChatItems'
 
 const item = (id: string, text = id): AgentChatItem => ({ id, kind: 'assistant', time: null, text })
 const ids = (items: AgentChatItem[]) => items.map(entry => entry.id)
+
+describe('Claude login notice', () => {
+  const expired = item('auth', 'Login reached its time limit · Please run /login')
+
+  it('matches the current standalone authentication notice', () => {
+    expect(claudeLoginNoticeId([expired, { id: 'notice', kind: 'notice', time: null }])).toBe('auth')
+    expect(claudeLoginNoticeId([item('auth', 'Not logged in · Please run /login.')])).toBe('auth')
+    expect(claudeLoginNoticeId([item('auth', 'Please run /login')])).toBe('auth')
+  })
+
+  it('ignores older notices and ordinary chat about the login command', () => {
+    expect(claudeLoginNoticeId([expired, item('next', '계속 진행했습니다')])).toBeUndefined()
+    expect(claudeLoginNoticeId([expired, { ...item('command', '/login'), kind: 'user' }])).toBeUndefined()
+    expect(claudeLoginNoticeId([{ ...expired, kind: 'user' }])).toBeUndefined()
+    expect(claudeLoginNoticeId([item('quote', 'The output says “Please run /login”.')])).toBeUndefined()
+  })
+})
 
 describe('subagent previews after a renderer update', () => {
   it('hides encrypted Codex text still sent by an older main process, including clipped tokens', () => {

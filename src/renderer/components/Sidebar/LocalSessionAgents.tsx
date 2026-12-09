@@ -25,7 +25,7 @@ export function localAgentAppearance(agent: AgentMessageSession, { compact = fal
   return { status, name, label, description, icons }
 }
 
-/** `trailing`: the split tab's fixed session count, alongside the scrollable agent chips. */
+/** `trailing`: the split tab's session count, alongside the wrapping agent chips. */
 export function LocalSessionAgents({ tabId, trailing }: { tabId: string; trailing?: ReactNode }) {
   const agents = useAgentMessagesStore(state => state.snapshot.agents)
   const paneTabs = useAgentMessagesStore(state => state.panes)

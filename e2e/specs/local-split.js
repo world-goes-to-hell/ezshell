@@ -100,12 +100,12 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
   check('좌우 분할 opens a second shell of this PC beside the first', await ready(2), JSON.stringify(await js(`${PANES}.map(el => el.className + ' | ' + el.textContent.slice(0, 80))`)))
 
   const badge = `document.querySelector('.local-agent-strip > .local-terms-panes')`
-  const scrollPosition = await js(`(() => {
+  const chipLayout = await js(`(() => {
     const badge = ${badge}
     const strip = badge?.closest('.local-agent-strip')
     const scroll = strip?.querySelector('.local-agent-scroll')
     if (!scroll) return null
-    // Give the real chip strip overflow without starting agent CLIs in the shell fixture.
+    // Exercise the real chip layout without starting agent CLIs in the shell fixture.
     const chips = Array.from({ length: 5 }, () => {
       const chip = document.createElement('span')
       chip.className = 'local-agent-chip'
@@ -114,24 +114,27 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
     })
     const oldWidth = strip.style.inlineSize
     try {
-      strip.style.inlineSize = '180px'
-      scroll.append(...chips)
-      const firstChipLeft = chips[0].getBoundingClientRect().left
+      strip.style.inlineSize = '250px'
       const before = badge.getBoundingClientRect()
-      scroll.scrollLeft = scroll.scrollWidth
+      const stripBefore = strip.getBoundingClientRect()
+      scroll.append(...chips)
       const after = badge.getBoundingClientRect()
+      const stripAfter = strip.getBoundingClientRect()
       const hit = document.elementFromPoint(after.left + after.width / 2, after.top + after.height / 2)
       if (badge.contains(hit)) badge.click()
-      return { scrolled: scroll.scrollLeft > 0 && chips[0].getBoundingClientRect().left < firstChipLeft - 1,
-        left: after.left - before.left, top: after.top - before.top, hit: badge.contains(hit) }
+      const rows = chips.map(chip => chip.getBoundingClientRect().top)
+      return { fourOnFirstRow: rows.slice(0, 4).every(top => top === rows[0]), wraps: rows[4] > rows[0],
+        fits: scroll.scrollWidth === scroll.clientWidth,
+        left: (after.left - stripAfter.left) - (before.left - stripBefore.left),
+        top: (after.top - stripAfter.top) - (before.top - stripBefore.top), hit: badge.contains(hit) }
     } finally {
       chips.forEach(chip => chip.remove())
       strip.style.inlineSize = oldWidth
     }
   })()`)
-  check('scrolling the chips leaves the session count fixed in both axes', scrollPosition?.scrolled &&
-    Math.abs(scrollPosition.left) < 1 && Math.abs(scrollPosition.top) < 1 && scrollPosition.hit, JSON.stringify(scrollPosition))
-  check('the session count is clickable after scrolling and opens the pane map', await until(`document.querySelectorAll('.pane-map button.pane-map-cell').length === 2`, 4000))
+  check('four chips fit, extra chips wrap, and the session count stays in place', chipLayout?.fourOnFirstRow &&
+    chipLayout.wraps && chipLayout.fits && Math.abs(chipLayout.left) < 1 && Math.abs(chipLayout.top) < 1 && chipLayout.hit, JSON.stringify(chipLayout))
+  check('the session count remains clickable and opens the pane map', await until(`document.querySelectorAll('.pane-map button.pane-map-cell').length === 2`, 4000))
   await js(`if (${badge}?.getAttribute('aria-expanded') === 'true') ${badge}.click()`)
 
   let r = await rects()

@@ -17,7 +17,9 @@
 
 ## Sidebar Local Work Tree (로컬 작업: 저장소 → 워크트리 → 탭)
 
-프로젝트 머리와 SSH 서버·워크트리·실행 구성을 같은 테두리 안에 둔다. SSH 서버와 실행 구성은 제목이나 화살표로 각각 접고 펼친다. 접힘은 기존 로컬 작업 트리 설정(`ezshell.localTreeFolded`)에 프로젝트 또는 워크트리별로 저장한다. 프로젝트 대표 경로(`projectKeyOf`)로 정한 색을 머리 배경과 왼쪽 세로선에 쓰므로 정렬과 접힘을 바꿔도 색이 유지된다. 프로젝트 사이의 여백과 테두리로 구획을 읽고, 서버와 실행 구성의 상태는 각각의 아이콘과 배지에서 확인한다. 스타일은 `Sidebar/LocalTerminalList.css`에 있다.
+`로컬 작업` 맨 위의 **열린 세션**은 접힌 상태에서 로컬 터미널의 전체 세션 수를 보여 준다. 펼치면 프로젝트마다 세션 수가 나오고, 줄을 누르면 해당 프로젝트를 펼쳐 트리에서 포커스한다. 분할 터미널은 칸마다 한 세션으로 센다. 응답이 필요한 에이전트가 있는 프로젝트는 `응답 필요` 수와 이름이 요약 바로 아래에 표시된다. 작업에 속하지 않은 세션은 **다른 로컬 터미널**에 모인다.
+
+프로젝트 사이에는 가로 구분선을 두고, SSH 서버·워크트리·실행 구성·하위 저장소는 제목 아래의 들여쓰기와 세로선으로 구분한다. 프로젝트에 저장한 색은 폴더 아이콘에 쓰고, 현재 작업은 제목 줄에 강조색으로 표시한다. SSH 서버와 실행 구성은 제목이나 화살표로 접고 펼친다. 프로젝트·워크트리의 접힘은 `ezshell.localTreeFolded`에 저장한다. 스타일은 `Sidebar/LocalTerminalList.css`에 있다.
 
 개발 서버를 기동한 워크트리나 그 아래 탭 줄은 `DevelopmentRunStatus.tsx`의 종류 아이콘, 실행 상태, 로컬 포트 칩을 표시한다. 탭 줄의 점도 같은 main 상태를 쓴다. 칩에 포인터를 올리거나 우클릭하면 재기동·중지·브라우저로 열기·로그 보기를 선택할 수 있다. 실행 중이고 주소가 표시된 서버는 앱의 브라우저 탭에서 연다. 로그 보기는 그 서버의 같은 탭과 칸으로 이동한다. 탭 우클릭에도 재기동·중지가 있다. [개발 서버 기동 탭](local-terminal.md#개발-서버-기동-탭)
 
@@ -43,7 +45,7 @@
 
 로컬 터미널 탭이 하나라도 열려 있거나 작업 폴더가 등록돼 있으면 사이드바의 목록 영역(`.sidebar-lists`)이 위아래로 나뉘어, 아래에 로컬 작업 칸이 생긴다 (`Sidebar/LocalTerminalList.tsx`, 계산은 `lib/localTerminalPane.ts`). 높이는 내용만큼 늘어나되 세션 목록에 96px 를 남기고(CSS `max-height: calc(100% - 96px)`, 예전의 절반 제한은 2026-11-19 에 풀었다), 가운데 손잡이를 끌면 그 높이로 고정한다 (세션 목록에 96px 은 남김, 두 번 누르면 자동 높이). 줄을 누르면 그 탭으로 이동(`focusTerminal`), X 는 탭 닫기와 같은 경로, + 는 새 로컬 터미널. 높이·접힘은 `localStorage` 의 `sidebarLocalPane`. 접힌 띠에는 PC 아이콘과 개수를 더한다. 설계: `docs/plan/2026-11-17-sidebar-local-terminal-list.md`.
 - 탭 안을 분할한 로컬 터미널은 그 줄 아래 에이전트 칩 줄의 오른쪽 끝에 `N세션` 표지(`Sidebar/PaneLayoutBadge.tsx`)가 붙는다 (2026-11-30 사용자 요청: 이름 줄에 있으면 세는 대상과 떨어져 보였다. `LocalSessionAgents` 의 `trailing`, `LocalTerminalList.tsx` 의 `renderTabStrip`). 칩 줄은 들여 쓰지 않고 줄의 아이콘과 같은 선에서 시작한다. 로컬 탭 줄에는 실행 중 점이 없다 (로컬 셸은 탭이 열려 있는 동안 늘 초록이라 알려 주는 것이 없었다). 탭의 첫 칸 셸이 끝나면 `TerminalInfo.local.ended` 가 켜지고(`LocalTerminalTab.tsx` 의 `LocalShellView`, 다시 시작하면 꺼진다) 줄에 `종료됨` 이 붙는다. 바꾸면 안 되는 것: 로컬 탭의 `connected` 는 셸이 끝나도 바뀌지 않는다 (SSH 의 끊김 처리와 섞이지 않게), 끝남은 `local.ended` 로 본다. 작업 안의 SSH·DB 탭 줄의 점(연결·끊김)은 그대로다. 포인터를 올리거나 누르면 그 탭의 분할 배치를 작은 그림으로 보여 주고(`splitTree.layoutOf`), 칸을 누르면 그 탭으로 가서 그 칸에 키보드를 준다 (탭의 DOM 노드 `tabHost(id)` 안에서 `[data-pane]` 으로 찾는다. 스토어를 바꾸지 않는다). 지금 입력 중인 칸은 강조색. 그림은 `document.body` 에 그리고 `.sidebar-popover` 클래스로 접힌 사이드바가 닫히지 않게 한다 (`useSidebarPeek`).
-- 에이전트 칩이 줄의 너비를 넘으면 칩 영역만 가로로 스크롤한다. `N세션` 버튼은 오른쪽에 고정된다.
+- 에이전트 칩이 줄의 너비를 넘으면 다음 줄로 내려간다. `N세션` 버튼은 첫 줄 오른쪽에 놓인다.
 - 클래스 이름은 `local-terms*` 다. 처음에 `local-pane` 으로 지었다가 SFTP 로컬 패인(`sftp-pane local-pane`)에 규칙이 적용돼 파일 목록이 절반 높이로 잘렸다 (전역 CSS 라서 새 클래스 이름은 먼저 검색해 본다).
 - 바꾸면 안 되는 것: 포인터를 뗄 때 저장하는 높이는 끄는 동안 ref 에 둔 최신 값이다. 뗄 때의 처리기는 직전 렌더의 state 를 갖고 있어서, state 를 저장하면 한 단계 전 높이가 남는다.
 - 프로젝트의 서버(`lib/localProjectServers.ts`): 저장된 SSH 세션을 로컬 프로젝트에 묶어 프로젝트 카드 위쪽 `SSH 서버` 섹션에 보여 준다. 묶는 방법은 세 가지다: SSH 탭을 프로젝트 카드에 끌어 놓기, 사이드바 세션 줄을 끌어 놓기(둘 다 `text/plain`: 탭 id / `session:<id>`), 세션 우클릭 `로컬 작업에 묶기`(`Sidebar/LinkToProjectSubmenu.tsx`). 줄을 누르면 열린 탭으로 가고, 없으면 세션 목록에서 두 번 누른 것과 같은 접속을 한다. X 는 묶음만 푼다. 그 프로젝트 트리에 탭이 열려 있는 서버는 `SSH 서버` 섹션에서 빠지고 워크트리 아래 탭 목록에만 보인다. 탭을 닫으면 `SSH 서버` 섹션으로 돌아온다. 서버 목록과 워크트리 아래의 SSH·DB 탭 줄은 그 세션의 색(세션 자체 색, 없으면 폴더에서 물려받은 색: `lib/sessionEffectiveColor.ts`)을 왼쪽 막대와 아이콘으로 보여 준다 (2026-11-22 사용자 요청, `--server-color`). 탭 줄은 지금 저장된 세션의 색을 먼저, 없으면 탭을 연 때의 색(`TerminalInfo.color`)을 쓴다. 프로젝트 키는 저장소의 기본 체크아웃 경로(`projectKeyOf`, `pathKey`). 저장은 `localStorage` 의 `ezshell.localProjectServers`(프로젝트 키 → 세션 id 목록, 바뀌면 `ezshell:local-project-servers-changed`). 화면 테스트 `ssh-project-servers`. 설계: `docs/plan/2026-11-19-local-project-servers.md`.

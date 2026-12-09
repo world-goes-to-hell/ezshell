@@ -101,9 +101,9 @@ function fixture() {
       await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => item.textContent).join(' | ')`))
     // 2026-11-30 user report: every nested card showed its work's hue (all red); each takes a colour of its own
     check('nested repository cards take colours of their own', await js(`(() => {
-      const colors = [...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => getComputedStyle(item).borderInlineStartColor)
-      return colors.length === 3 && new Set(colors).size === 3 && !colors.includes(getComputedStyle(${card}).borderInlineStartColor)
-    })()`), await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work') ?? [])].map(item => getComputedStyle(item).borderInlineStartColor).join(' ')`))
+      const colors = [...(${card}?.querySelectorAll('.local-project.is-nested-work .local-project-icon') ?? [])].map(icon => getComputedStyle(icon).color)
+      return colors.length === 3 && new Set(colors).size === 3 && !colors.includes(getComputedStyle(${card}.querySelector('.local-project-icon')).color)
+    })()`), await js(`[...(${card}?.querySelectorAll('.local-project.is-nested-work .local-project-icon') ?? [])].map(icon => getComputedStyle(icon).color).join(' ')`))
     const parentHead = `[...document.querySelectorAll('.local-project')].find(card => card.dataset.projectFolder === ${JSON.stringify(parent)})?.querySelector(':scope > .local-project-head')`
     check('a Git parent shows its Git mark and branch, then its nested repository count', await until(
       `${parentHead}?.querySelector('.local-project-git:not(.is-not-repo)')?.textContent === 'main'

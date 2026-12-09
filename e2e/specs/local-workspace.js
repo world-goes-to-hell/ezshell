@@ -329,13 +329,13 @@ const { check, finish } = createChecks()
   const boundaries = await js(`(() => {
     const cards = [${mainCard}, ${secondCard}]
     const borders = cards.map(card => getComputedStyle(card))
-    const heads = cards.map(card => getComputedStyle(card.querySelector('.local-project-head')).backgroundColor)
-    return { colors: borders.map(style => style.borderInlineStartColor), widths: borders.map(style => style.borderInlineStartWidth), heads,
-      gap: cards[1].getBoundingClientRect().top - cards[0].getBoundingClientRect().bottom }
+    return { colors: cards.map(card => getComputedStyle(card.querySelector('.local-project-icon')).color),
+      widths: borders.map(style => style.borderInlineStartWidth), separator: borders[1].borderBlockStartWidth,
+      guide: getComputedStyle(cards[0].querySelector('.local-worktrees')).borderInlineStartWidth }
   })()`)
-  check('adjacent projects have separated frames and their own header tint', boundaries.gap >= 8 &&
-    boundaries.widths.every(width => width === '3px') && boundaries.colors[0] !== boundaries.colors[1] &&
-    boundaries.heads[0] !== boundaries.heads[1], JSON.stringify(boundaries))
+  check('project rows have one divider and an indented tree, with their own icon colors',
+    boundaries.separator === '1px' && boundaries.guide === '1px' && boundaries.widths.every(width => width === '0px') &&
+    boundaries.colors[0] !== boundaries.colors[1], JSON.stringify(boundaries))
   await shot('local-workspace-projects')
   await js(`${secondCard}.querySelector('.local-project-row').click()`)
   check('folding one project keeps its header and leaves the neighbor open', await until(`
@@ -345,8 +345,8 @@ const { check, finish } = createChecks()
   await registerProjects(otherProject, repo)
   check('automatic project colors follow sidebar order after reordering', await until(`
     ${q('.local-project')} === ${secondCard} &&
-    getComputedStyle(${secondCard}).borderInlineStartColor === ${JSON.stringify(boundaries.colors[0])} &&
-    getComputedStyle(${mainCard}).borderInlineStartColor === ${JSON.stringify(boundaries.colors[1])}
+    getComputedStyle(${secondCard}.querySelector('.local-project-icon')).color === ${JSON.stringify(boundaries.colors[0])} &&
+    getComputedStyle(${mainCard}.querySelector('.local-project-icon')).color === ${JSON.stringify(boundaries.colors[1])}
   `))
 
   const colorDialog = q('.project-color-dialog')
@@ -362,7 +362,7 @@ const { check, finish } = createChecks()
   await registerProjects(repo, otherProject)
   check('a project color picked by the user follows its folder after reordering', await until(`
     ${q('.local-project')} === ${mainCard} && ${hue(mainCard)} === 350 &&
-    getComputedStyle(${secondCard}).borderInlineStartColor === ${JSON.stringify(boundaries.colors[0])}
+    getComputedStyle(${secondCard}.querySelector('.local-project-icon')).color === ${JSON.stringify(boundaries.colors[0])}
   `))
 
   // Taking the project off the list: a second registered folder of the same repository goes with it

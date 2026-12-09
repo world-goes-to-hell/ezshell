@@ -33,7 +33,8 @@
 
 /* The 3px gap is the box's own padding: with an empty gap the pointer left the answer on its way up,
    the hover ended and the buttons became unclickable before it got there */
-.agent-chat-cover[data-chat-bubbles] .agent-chat-answer-actions {
+.agent-chat-cover[data-chat-bubbles] .agent-chat-answer-actions,
+.agent-chat-assistant[data-login-notice] .agent-chat-answer-actions {
   inset-block: auto 100%;
   inset-inline-end: 0;
   padding-block-end: 3px;

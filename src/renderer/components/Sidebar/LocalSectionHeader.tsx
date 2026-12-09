@@ -1,8 +1,10 @@
 import type { ReactNode } from 'react'
+import type { IconType } from 'react-icons'
 import { RiArrowDownSLine, RiArrowRightSLine } from 'react-icons/ri'
 
-export function LocalSectionHeader({ label, expanded, onToggle, status, actions }: {
+export function LocalSectionHeader({ label, icon: Icon, expanded, onToggle, status, actions }: {
   label: string
+  icon?: IconType
   expanded: boolean
   onToggle: () => void
   status?: string
@@ -12,7 +14,8 @@ export function LocalSectionHeader({ label, expanded, onToggle, status, actions 
   return (
     <div className="local-section-row">
       <button type="button" className="local-section-toggle" aria-expanded={expanded} onClick={onToggle}>
-        <span className={`local-worktree-dot${status ? ' is-on' : ''}`} aria-hidden="true" />
+        {Icon ? <Icon size={14} className="local-section-icon" data-active={Boolean(status) || undefined} aria-hidden="true" />
+          : <span className={`local-worktree-dot${status ? ' is-on' : ''}`} aria-hidden="true" />}
         <span className="local-worktree-label">
           <span className="local-worktree-name">{label}</span>
           {!expanded && status && <span className="local-worktree-tag">{status}</span>}

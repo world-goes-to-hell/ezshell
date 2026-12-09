@@ -22,7 +22,7 @@ import { copyToClipboard } from '../../lib/terminalClipboard'
 import { outputFileName } from '../../lib/terminalText'
 import { menuSections, TerminalContextMenu, type TerminalMenuEntry, type TerminalMenuGroup, type TerminalMenuItem } from '../Terminal/TerminalContextMenu'
 import { webLinkItems } from '../Terminal/TerminalWebLinkMenu'
-import { chatTextForClipboard, diffLineKind, echoOutputId, isAgentChatProvider, sentImageKey, shellAgentOf, visibleSendTime, waitingItemIds, type SentChatImages } from '../../lib/agentChatItems'
+import { chatTextForClipboard, claudeLoginNoticeId, diffLineKind, echoOutputId, isAgentChatProvider, sentImageKey, shellAgentOf, visibleSendTime, waitingItemIds, type SentChatImages } from '../../lib/agentChatItems'
 import { agentIdentityStatus } from '../../lib/agentIdentity'
 import { turnUsageSpots, turnUsageText } from '../../lib/agentTurnUsage'
 import { toast } from '../../stores/toastStore'
@@ -303,12 +303,13 @@ function ChatTimestamp({ value, alwaysVisible = false }: { value: number | null;
     data-always-visible={alwaysVisible || undefined}>{sendClock.format(date)}</time>
 }
 
-const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, waiting, onRetry, retryDisabled, onPin, onQuote, onHandoff, onCommand, onOpenImage, expanded, rememberDisclosure }: {
+const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, waiting, onRetry, retryDisabled, onPin, onQuote, onHandoff, onCommand, onLogin, loginDisabled, onOpenImage, expanded, rememberDisclosure }: {
   item: AgentChatItem; live: boolean; waiting?: 'queued' | 'input'; onPin?: (item: AgentChatItem) => void
   onQuote?: (text: string) => void
   onHandoff?: (text: string) => void
   onRetry?: (id: string) => void; retryDisabled?: boolean
   onCommand?: (command: string, loginServer?: string) => void
+  onLogin?: () => void; loginDisabled?: boolean
   onOpenImage: (image: SentImageTarget) => void
   sentImages?: SentChatImages; sendTime: number | null; expanded: boolean; rememberDisclosure: (id: string, open: boolean) => void
 }) {
@@ -361,8 +362,13 @@ const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, wait
     case 'assistant':
       return (
         <div className="agent-chat-incoming">
-          <div className="agent-chat-assistant">
+          <div className="agent-chat-assistant" data-login-notice={onLogin ? '' : undefined}>
             <ChatMarkdown text={answer} />
+            {onLogin && (
+              <button type="button" className="agent-chat-head-btn agent-chat-login" disabled={loginDisabled} onClick={onLogin}>
+                로그인
+              </button>
+            )}
             {(onPin || onQuote || onHandoff) && (
               <div className="agent-chat-answer-actions">
                 {onQuote && answer.trim() && <ChatQuoteReply onClick={() => onQuote(answer)} />}
@@ -396,6 +402,7 @@ const ChatItem = memo(function ChatItem({ item, sentImages, sendTime, live, wait
 
 interface AgentChatCoverProps {
   shellId: string
+  showingLogin?: boolean
   appearance: ChatAppearance | undefined
   /** The speed controls share the usage row below the terminal stage. */
   usageActions: HTMLSpanElement | null
@@ -410,7 +417,7 @@ interface AgentChatCoverProps {
   onFocusQuestion: () => void
 }
 
-export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane, getSplitMenu, closePaneItem, onShowTerminal, onFocusQuestion }: AgentChatCoverProps) {
+export function AgentChatCover({ shellId, showingLogin, appearance, usageActions, tabId, pane, getSplitMenu, closePaneItem, onShowTerminal, onFocusQuestion }: AgentChatCoverProps) {
   const chat = useAgentChatStore(state => state.chats.get(shellId))
   const loadOlder = useAgentChatStore(state => state.loadOlder)
   const agent = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId))
@@ -486,6 +493,8 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
   const chosenQuestion = selectedQuestion?.scope === scope ? selectedQuestion.question : null
   const highlighted = chosenQuestion && (chosenQuestion.itemId ?? chosenQuestion.id)
   const kind = chat?.kind ?? (isAgentChatProvider(agent?.kind) ? agent.kind : null)
+  const loginNoticeId = useMemo(() => kind === 'claude' && !history ? claudeLoginNoticeId(liveItems) : undefined,
+    [kind, history, liveItems])
   const antigravity = kind === 'antigravity'
   const folderTrust = chat?.approval?.terminalOnly === 'folder-trust'
   const interactiveKind = kind === 'claude' || kind === 'codex' ? kind : null
@@ -556,7 +565,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
   // A screen of the CLI's own (not a question) took the composer's place: the terminal shows it. Not while
   // Claude's question waits or its answer is being keyed in (its dialog has its own card and terminal way
   // out), nor during a send or the folder trust screen (handled on their own)
-  useAgentScreenWatch(shellId, Boolean(chat) && interactiveKind !== null && !isOver && !pendingAsk && !askSending
+  useAgentScreenWatch(shellId, Boolean(chat) && !showingLogin && interactiveKind !== null && !isOver && !pendingAsk && !askSending
     && !folderTrust && !sending, onShowTerminal)
   const replyId = chat?.reply?.sendId
   const idle = status === 'idle'
@@ -1020,21 +1029,26 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
       useAgentChatStore.getState().settleCommand(shellId, sendId, { state: result.state, output: result.output, mcpSummary: result.mcpSummary })
     }
     if (result.state === 'screen' && useAgentChatStore.getState().chats.has(shellId)) {
-      useAgentScreenReturnStore.getState().begin(shellId, result.screen === 'claude-login')
-      onShowTerminal()
+      const screenReturn = useAgentScreenReturnStore.getState()
+      if (screenReturn.returns.has(shellId)) return
+      const login = result.screen === 'claude-login'
+      screenReturn.begin(shellId, login)
+      if (!login) onShowTerminal()
     }
   }
 
   const canRunOutputCommand = !history && interactiveKind === 'codex' && idle && canReply
     && !replyId && !sending && !stopping && !changingSpeed && !pasting
+  const canLogin = Boolean(loginNoticeId && !isOver && !composerBlocked
+    && status !== 'working' && status !== 'starting' && !sending && !stopping && !pasting)
   const latestMcpOutputId = chat?.latestMcpSendId ? echoOutputId(chat.latestMcpSendId) : null
-  const send = async ({ override, retryId, mcpAction, force }: {
-    override?: string; retryId?: string; mcpAction?: { summaryId: string; server?: string }; force?: string
+  const send = async ({ override, retryId, mcpAction, force, login = false }: {
+    override?: string; retryId?: string; mcpAction?: { summaryId: string; server?: string }; force?: string; login?: boolean
   } = {}) => {
     if (!chat || sendPending.current || stopPending.current || speedPending.current || pastePending.current || isOver || composerBlocked) return
     if (antigravity && (!canReply || retryId)) return
-    const keepDraft = Boolean(mcpAction)
-    if (keepDraft && !canRunOutputCommand) return
+    if ((mcpAction && !canRunOutputCommand) || (login && !canLogin)) return
+    const keepDraft = Boolean(mcpAction) || login
     const current = useAgentChatStore.getState().chats.get(shellId)
     const retry = retryId && current ? current.echoes.find(echo => echo.id === retryId && isUnconfirmedSend(current, echo)) : null
     const delivery = retry?.delivery
@@ -1045,7 +1059,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
     } : undefined
     if (retryId && (!retryContext || !idle || !canReply)) return
     const consumesDraft = !retry && !keepDraft
-    const outgoing = keepDraft ? { text: override ?? '', images: [] }
+    const outgoing = keepDraft ? { text: login ? '/login' : override ?? '', images: [] }
       : override === undefined ? draftImages : resolveChatImages(override, attachments)
     const withQuotes = consumesDraft && quotes.length ? (override === undefined ? quotedDraft :
       composeQuotedReply(quotes.map(quote => quote.text), outgoing.text)) : null
@@ -1080,7 +1094,10 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
         : await api.agentChatSend?.(shellId, text, imageIds, retryContext, force)
       if (result?.ok) {
         acceptSend(shellId, sendId, retry ? queued : undefined)
-        if (!retry && interactiveKind && !imageIds.length && isSlashCommand(text)) void watchCommand(sendId)
+        if (!retry && interactiveKind && !imageIds.length && isSlashCommand(text)) {
+          if (login) await watchCommand(sendId)
+          else void watchCommand(sendId)
+        }
         if (consumesDraft) {
           setQuoteDraft(current => current?.key === quoteKey ? null : current)
           for (const { id } of attachments) releaseAttachment(id)
@@ -1321,7 +1338,7 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
   }
 
   return (
-    <div className="agent-chat-cover" ref={coverRef} tabIndex={-1} role="region" aria-label="에이전트 채팅"
+    <div className="agent-chat-cover" ref={coverRef} hidden={showingLogin} tabIndex={-1} role="region" aria-label="에이전트 채팅"
       data-chat-theme={appearance?.id} data-chat-bubbles={appearance?.bubbles || undefined}
       style={appearance?.style}
       onKeyDown={onCoverKeyDown} onContextMenu={onContextMenu} {...fileDrop.handlers}>
@@ -1420,6 +1437,8 @@ export function AgentChatCover({ shellId, appearance, usageActions, tabId, pane,
                     retryDisabled={!idle || !canReply || sending || stopping || Boolean(changingSpeed) || pasting}
                     onCommand={summaryId && canRunOutputCommand
                       ? (command, server) => void send({ override: command, mcpAction: { summaryId, server } }) : undefined}
+                    onLogin={entry.item.id === loginNoticeId && !isOver ? () => void send({ login: true }) : undefined}
+                    loginDisabled={!canLogin}
                     expanded={disclosures.current.has(entry.item.id)} rememberDisclosure={rememberDisclosure}
                     onOpenImage={openImagePreview}
                     onQuote={canAddQuote ? addQuote : undefined}

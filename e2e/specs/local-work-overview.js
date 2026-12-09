@@ -55,6 +55,28 @@ const { check, finish } = createChecks()
   fs.writeFileSync(path.join(profile, 'codex-1-program-status'), 'state=blocked:app=codex:kind=question:msg=VGVzdA==')
   fs.writeFileSync(path.join(profile, 'claude-2-program-status'), 'state=working:app=claude-code')
 
+  const openSessions = q('.local-open-sessions details')
+  const summaryToggle = q('.local-open-sessions-toggle')
+  const attention = q('.local-open-sessions-attention')
+  const serviceFold = `[...document.querySelectorAll('[data-project-folder]')]
+    .find(project => project.dataset.projectFolder === ${JSON.stringify(service)})?.querySelector('.local-project-fold')`
+  check('the sidebar starts with a compact session count and shows the project that needs a reply', await until(`
+    ${openSessions}?.open === false && ${summaryToggle}?.textContent.includes('2세션') &&
+    ${attention}?.textContent === '응답 필요 1service' && !${q('.local-open-sessions .local-agent-chip')}
+  `))
+  await js(`${serviceFold}.click()`)
+  await js(`${attention}.click()`)
+  check('an attention row unfolds the right project and focuses it in the tree', await until(`
+    ${serviceFold}?.getAttribute('aria-expanded') === 'true' && document.activeElement === ${serviceFold}
+  `))
+  await js(`${summaryToggle}.click()`)
+  check('expanding the session summary shows a count for each project', await until(`
+    ${openSessions}?.open && [...document.querySelectorAll('.local-open-sessions-list .local-open-sessions-jump')]
+      .map(button => button.textContent).join(',') === 'service1세션,tools1세션'
+  `))
+  await driver.shot('local-work-sidebar-session-summary')
+  await js(`${summaryToggle}.click()`)
+
   await js(`${q('.project-hud-indicator')}.click()`)
   const hud = await connect(target => target.url.endsWith('/project-hud.html'))
   const hudAgent = id => q(`.project-hud-panel [data-agent-id="${id}"]`)
@@ -192,6 +214,7 @@ const { check, finish } = createChecks()
   await driver.menuPick(x, y, '분할', '좌우 분할')
   const splitPanes = `[...${pane('codex-1')}.parentElement.querySelectorAll('.local-terminal-pane[data-local-shell-id]')]`
   check('the agent tab has two panes before previewing', await until(`${splitPanes}.length === 2`))
+  check('the summary counts both sessions in a split terminal', await until(`${summaryToggle}?.textContent.includes('3세션')`))
   await overview()
   if (!(await until(`!!${row('codex-1')}`))) throw new Error('The overview did not reopen')
   await move(...await center(row('codex-1')))

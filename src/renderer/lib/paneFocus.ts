@@ -22,7 +22,7 @@ export function focusPaneInput(pane: HTMLElement): void {
     sleep.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
     return
   }
-  const chat = pane.querySelector<HTMLElement>('.agent-chat-cover')
+  const chat = pane.querySelector<HTMLElement>('.agent-chat-cover:not([hidden])')
   const input = chat
     ? chat.querySelector<HTMLElement>('.agent-chat-input, .agent-chat-approval-option:not(:disabled), .agent-chat-inline-question button') ?? chat
     : pane.querySelector<HTMLElement>('.xterm-helper-textarea')

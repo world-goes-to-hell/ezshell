@@ -27,8 +27,9 @@ export function useAgentScreenWatch(shellId: string, enabled: boolean, onShowTer
         const next = readScreenWatch(watch, screen)
         watch = next.watch
         if (next.open && !useAgentScreenReturnStore.getState().returns.has(shellId)) {
-          useAgentScreenReturnStore.getState().begin(shellId, Boolean(screen?.loginStage))
-          show.current()
+          const login = Boolean(screen?.loginStage)
+          useAgentScreenReturnStore.getState().begin(shellId, login)
+          if (!login) show.current()
         }
       } catch {
         watch = INITIAL_SCREEN_WATCH

@@ -158,6 +158,69 @@
   font-weight: 600;
 }
 
+.local-open-sessions {
+  margin: 3px 8px 6px;
+  padding-block-end: 6px;
+  border-block-end: 1px solid var(--border);
+}
+
+.local-open-sessions-toggle,
+.local-open-sessions-jump,
+.local-open-sessions-attention {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.local-open-sessions-toggle {
+  min-height: 32px;
+  list-style: none;
+  background: var(--bg-hover);
+  font-weight: 650;
+}
+
+.local-open-sessions-toggle::-webkit-details-marker { display: none; }
+.local-open-sessions-toggle:hover { background: var(--bg-tertiary); }
+.local-open-sessions :is(button, summary):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.local-open-sessions :is(button, summary) > svg { flex: none; color: var(--text-secondary); }
+.local-open-sessions details[open] .local-open-sessions-chevron { transform: rotate(90deg); }
+.local-open-sessions-list { margin: 0; padding: 2px 0; list-style: none; }
+.local-open-sessions-jump { padding-inline-start: 20px; }
+.local-open-sessions :is(.local-open-sessions-jump, .local-open-sessions-attention):hover { background: var(--bg-modifier-hover); }
+
+.local-open-sessions-name {
+  min-width: 0;
+  margin-inline-end: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.local-open-sessions-count,
+.local-open-sessions-attention > .local-open-sessions-name {
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.local-open-sessions-count { flex: none; font-variant-numeric: tabular-nums; }
+.local-open-sessions-attention,
+.local-open-sessions .local-open-sessions-attention > svg:first-child { color: var(--warning); }
+.local-open-sessions-attention > span:first-of-type { white-space: nowrap; }
+
 /* ---- Registered work folders → worktrees (LocalProjectsTree.tsx) ---- */
 
 .local-projects,
@@ -170,19 +233,15 @@
 .local-projects {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 10px;
   padding: 3px 8px 6px;
 }
 
 .local-project {
   --local-project-color: oklch(66% 0.14 var(--local-project-hue));
-  --local-project-divider: color-mix(in srgb, var(--local-project-color) 22%, var(--border));
   min-width: 0;
-  border: 1px solid var(--local-project-divider);
-  border-inline-start: 3px solid var(--local-project-color);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--local-project-color) 5%, var(--glass-content, var(--bg-secondary)));
 }
+
+.local-project:not(.is-nested-work) + .local-project { border-block-start: 1px solid var(--border); }
 
 .local-project-head {
   display: flex;
@@ -190,12 +249,10 @@
   gap: 2px;
   padding-inline-end: 2px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--local-project-color) 14%, var(--glass-content, var(--bg-secondary)));
 }
 
-.local-project-head:not(:last-child) {
-  border-block-end: 1px solid var(--local-project-divider);
-}
+.local-project[data-current] > .local-project-head { background: var(--bg-modifier-selected); }
+.local-project[data-current] > .local-project-head .local-project-name { color: var(--accent); }
 
 .local-project-row,
 .local-project-heading {
@@ -205,8 +262,8 @@
   gap: 6px;
   min-width: 0;
   width: 100%;
-  min-height: 30px;
-  padding: 0 4px;
+  min-height: 32px;
+  padding: 0 6px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -220,7 +277,7 @@
 .local-project-heading:hover,
 .local-project-head > .local-project-row:hover,
 .local-project-row:focus-visible {
-  background: color-mix(in srgb, var(--local-project-color) 12%, var(--bg-hover));
+  background: var(--bg-modifier-hover);
 }
 
 .local-project-heading > .local-project-row {
@@ -228,6 +285,10 @@
   width: auto;
   padding: 0;
 }
+
+.local-project.is-nested-work .local-project-heading { padding-inline-end: 4px; }
+.local-project.is-nested-work .local-project-row { min-height: 28px; font-size: 12px; font-weight: 500; }
+.local-project.is-nested-work .local-project-extras { justify-content: flex-end; }
 
 .local-project-title {
   display: flex;
@@ -255,7 +316,7 @@
 }
 
 .local-project-icon {
-  color: color-mix(in srgb, var(--local-project-color) 48%, var(--text-secondary));
+  color: var(--local-project-color);
 }
 
 .local-project-name {
@@ -357,41 +418,28 @@
   text-overflow: clip;
 }
 
-.local-worktrees {
+.local-worktrees,
+.local-projects.is-nested {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
-  padding: 0 5px 5px 10px;
-}
-
-.local-project-head + .local-worktrees {
-  padding-block-start: 5px;
+  margin-inline-start: 14px;
+  padding: 0 0 3px 7px;
+  border-inline-start: 1px solid var(--border);
 }
 
 .local-worktree {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--glass-content, var(--bg-primary));
-}
-
-.local-worktree.has-tabs {
-  border-color: color-mix(in srgb, var(--success) 30%, var(--border));
 }
 
 .local-worktree[data-agent-work]::after {
   --agent-trace-inset: -1px;
 }
 
-.local-worktree.is-current {
-  background: var(--bg-modifier-selected);
-}
-
 .local-worktree-row,
 .local-section-row {
   display: flex;
   align-items: center;
-  padding: 2px;
+  padding: 0 2px;
 }
 
 .local-section-row {
@@ -421,8 +469,8 @@
   align-items: center;
   gap: 2px 6px;
   min-width: 0;
-  min-height: 29px;
-  padding: 4px 6px;
+  min-height: 28px;
+  padding: 2px 6px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -469,6 +517,25 @@
 .local-worktree-dot.is-on {
   background: var(--success);
 }
+
+.local-worktree-dot.has-icon {
+  display: flex;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.local-worktree-current {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.local-section-icon { color: var(--text-secondary); }
+.local-section-icon[data-active] { color: var(--success); }
 
 .local-worktree-label {
   display: flex;
@@ -575,16 +642,17 @@
 }
 
 .local-worktree-content {
-  padding: 3px 4px 4px;
-  border-block-start: 1px solid var(--border);
+  margin-inline-start: 14px;
+  padding: 0 0 3px 7px;
+  border-inline-start: 1px solid var(--border);
 }
 
-.local-worktree-content > .local-terms-list.is-nested {
+.local-worktree-content > .local-terms-list.is-nested,
+.local-worktree.is-folder > .local-terms-list.is-nested {
   padding: 0;
 }
 
-/* The agents' chips start where the row's icon does, not indented under the name, and a split tab's
-   "3세션" closes the line on the right (2026-11-30 user request) */
+/* The chips wrap below the tab name. The split tab's session count stays at the end of the first line. */
 .local-agent-strip {
   display: flex;
   align-items: flex-start;
@@ -596,13 +664,14 @@
 .local-agent-scroll {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 4px;
   padding: 0 1px 2px;
-  overflow-x: auto;
-  scrollbar-width: thin;
 }
+
+.local-agent-scroll > .local-agent-chip { padding-inline: 4px; }
 
 .local-worktree > .local-agent-strip {
   margin-block-end: 2px;
@@ -846,9 +915,6 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--glass-content, var(--bg-primary));
 }
 
 .local-server-open {

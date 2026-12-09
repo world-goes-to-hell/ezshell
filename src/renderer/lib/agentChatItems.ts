@@ -4,6 +4,18 @@ import type { AgentChatItem, AgentChatProvider, AgentChatSubagentActivity } from
 /** Items a chat view keeps; past this the oldest go (scrolling up reads them again only after reopening) */
 export const MAX_CHAT_ITEMS = 3000
 
+const CLAUDE_LOGIN_NOTICE = /^(?:(?:Login reached its time limit|Not logged in)\s*[·.:–-]\s*)?Please run \/login[.!]?$/i
+
+/** Offer login only on the current Claude reply, never on a quoted or historical message. */
+export function claudeLoginNoticeId(items: readonly AgentChatItem[]): string | undefined {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]
+    if (item.kind === 'assistant') return CLAUDE_LOGIN_NOTICE.test(item.text?.trim() ?? '') ? item.id : undefined
+    if (item.kind === 'user' && !item.inboxNotice) return undefined
+  }
+  return undefined
+}
+
 export interface ChatEcho {
   id: string
   text: string

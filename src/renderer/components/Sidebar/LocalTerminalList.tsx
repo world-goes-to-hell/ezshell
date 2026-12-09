@@ -12,11 +12,12 @@ import { LocalSectionHeader } from './LocalSectionHeader'
 import { LocalSessionAgents } from './LocalSessionAgents'
 import { focusTabPane, focusedPaneOf } from '../../lib/paneFocus'
 import { useLocalProjects } from '../../hooks/useLocalProjects'
-import { assignTabs, folderLabel, pathKey } from '../../lib/localWorkspaceTree'
+import { assignTabs, folderLabel, pathKey, worktreeOf } from '../../lib/localWorkspaceTree'
 import { readFoldedNodes, readLocalProjects, writeFoldedNodes, writeLocalProjects } from '../../lib/localProjectList'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
-import { LocalProjectsTree, buildProjectNodes, type ProjectNode, type WorktreeNode, type WorktreeTab } from './LocalProjectsTree'
+import { LocalProjectsTree, buildProjectNodes, projectFoldKey, type ProjectNode, type WorktreeNode, type WorktreeTab } from './LocalProjectsTree'
+import { LocalOpenSessions } from './LocalOpenSessions'
 import { workTabsByWorktree } from '../../lib/tabGroups'
 import { effectiveSessionColor } from '../../lib/sessionEffectiveColor'
 import type { LocalDevelopmentTask } from '../../types'
@@ -106,6 +107,16 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
     [...terminals.keys()], terminals,
     nodes.map(node => ({ key: projectKeyOf(node), name: node.name, worktrees: node.worktrees.map(tree => tree.path) })),
   ), [terminals, nodes])
+  const projectByTab = useMemo(() => {
+    const projectByRoot = new Map(nodes.flatMap(project => project.worktrees.map(tree => [tree.path, project] as const)))
+    const byTab = new Map<string, ProjectNode>()
+    for (const [path, tabIds] of [...assignment.byWorktree, ...workTabs]) {
+      // A tab listed under a nested repository still belongs in its registered project's summary.
+      const project = projectByRoot.get(path) ?? projectByRoot.get(worktreeOf(path, worktreePaths) ?? '')
+      if (project) for (const id of tabIds) byTab.set(id, project)
+    }
+    return byTab
+  }, [assignment, nodes, workTabs, worktreePaths])
   const tabOrder = useMemo(() => new Map([...terminals.keys()].map((id, index) => [id, index])), [terminals])
 
   const [folded, setFolded] = useState<ReadonlySet<string>>(readFoldedNodes)
@@ -115,6 +126,15 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
     else next.add(key)
     setFolded(next)
     writeFoldedNodes(next)
+  }
+
+  const revealProject = (folder: string | null) => {
+    if (folder && folded.has(projectFoldKey(folder))) toggleFold(projectFoldKey(folder))
+    const selector = folder ? `[data-project-folder="${CSS.escape(folder)}"] > .local-project-head > .local-project-fold`
+      : '.local-terms-list.is-unassigned .local-terms-open'
+    const target = paneRef.current?.querySelector<HTMLElement>(selector)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   const sessions = useSessionStore(state => state.sessions)
@@ -169,7 +189,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
     const expanded = !folded.has(foldKey)
     return (
       <li className="local-worktree local-servers">
-        <LocalSectionHeader label="SSH 서버" expanded={expanded} onToggle={() => toggleFold(foldKey)} />
+        <LocalSectionHeader label="SSH 서버" icon={RiServerLine} expanded={expanded} onToggle={() => toggleFold(foldKey)} />
         {expanded && <ul className="local-worktree-content local-servers-list" aria-label={`${project.name} 의 SSH 서버`}>
           {linked.map(session => {
             const group = serverTabs.get(workGroup)?.get(session.id)
@@ -459,6 +479,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
       {!isCollapsed && (
         <div className="local-terms-scroll">
           {isEmpty && <div className="session-list-empty"><p>등록된 작업 폴더와 열린 터미널이 없습니다</p></div>}
+          {locals.length > 0 && <LocalOpenSessions locals={locals} projects={nodes} projectByTab={projectByTab} onReveal={revealProject} />}
           {nodes.length > 0 && (
             <LocalProjectsTree
               nodes={nodes}
@@ -466,6 +487,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
               onToggleFold={toggleFold}
               tabsOf={tabsOf}
               currentTabId={visibleId}
+              currentProjectFolder={visibleId ? projectByTab.get(visibleId)?.folder : undefined}
               renderTab={renderTab}
               renderTabActions={renderTabActions}
               onCloseTab={closeLocalTab}
@@ -481,7 +503,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
           {assignment.others.length > 0 && (
             <>
               {nodes.length > 0 && <div className="local-terms-group">다른 로컬 터미널</div>}
-              <ul className="local-terms-list">
+              <ul className="local-terms-list is-unassigned">
                 {assignment.others.map(id => renderTab(id))}
               </ul>
             </>

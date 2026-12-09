@@ -12,7 +12,7 @@ const STEADY_READS = 2
 const GIVE_UP_MS = 30 * 60_000
 const LOGIN_DRAW_MS = 1800
 
-type ScreenReturn = { login: boolean; continueLogin: boolean }
+type ScreenReturn = { login: boolean; continueLogin: boolean; keepChat: boolean }
 
 interface AgentScreenReturnState {
   /** Shell id → the terminal screen the pane is waiting for */
@@ -49,23 +49,24 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
       if (!read) return
       stop(shellId)
       const started = Date.now()
-      const initial: ScreenReturn = { login, continueLogin: false }
+      // Authentication can take a while. Keep the chat and its draft images mounted behind the terminal.
+      const initial: ScreenReturn = { login, continueLogin: false, keepChat: login }
       set({ returns: new Map(get().returns).set(shellId, initial) })
       let steady = 0
       let reading = false
       let sawScreen = false
       const timer = window.setInterval(async () => {
-        // The user opened the chat again meanwhile, or it has been long enough
-        if (useAgentChatStore.getState().chats.has(shellId) || Date.now() - started > GIVE_UP_MS) return stop(shellId)
+        if (useAgentChatStore.getState().chats.has(shellId) !== initial.keepChat) return stop(shellId)
+        if (Date.now() - started > GIVE_UP_MS) return get().end(shellId, false)
         if (reading) return
         reading = true
         try {
           const screen = await read(shellId)
           if (timers.get(shellId) !== timer) return
-          if (!screen) return stop(shellId)
+          if (!screen) return get().end(shellId, false)
           const previous = get().returns.get(shellId)
           if (!previous) return
-          const next = { login: previous.login || Boolean(screen.loginStage), continueLogin: screen.loginStage === 'continue' }
+          const next = { ...previous, login: previous.login || Boolean(screen.loginStage), continueLogin: screen.loginStage === 'continue' }
           if (next.login !== previous.login || next.continueLogin !== previous.continueLogin) {
             set({ returns: new Map(get().returns).set(shellId, next) })
           }
@@ -74,7 +75,7 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
           steady = drawn && screen.composer !== null && !screen.approval && !screen.loginStage ? steady + 1 : 0
           if (steady >= STEADY_READS) backToChat(shellId)
         } catch {
-          if (timers.get(shellId) === timer) stop(shellId)
+          if (timers.get(shellId) === timer) get().end(shellId, false)
         } finally {
           reading = false
         }
@@ -83,7 +84,10 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
     },
     end(shellId, back) {
       if (back) backToChat(shellId)
-      else stop(shellId)
+      else {
+        if (get().returns.get(shellId)?.keepChat) useAgentChatStore.getState().hide(shellId)
+        stop(shellId)
+      }
     }
   }
 })

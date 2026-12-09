@@ -57,7 +57,7 @@ async function run() {
     await fill('이 작업 HEX', '#1324a5')
     check('HEX updates the actual card, side preview and RGB fields immediately', await until(`
       ${colorCards}[1] === '#1324A5' && ${previewColors}[1] === '#1324A5' && ${field('이 작업 R')}.value === '19' &&
-      getComputedStyle(${preview}.querySelectorAll('.local-project')[1]).borderInlineStartColor === 'rgb(19, 36, 165)'`))
+      getComputedStyle(${preview}.querySelectorAll('.local-project-icon')[1]).color === 'rgb(19, 36, 165)'`))
     await fill('이 작업 R', '256')
     check('an invalid RGB input is marked and keeps the last colour', await until(`
       ${field('이 작업 R')}.getAttribute('aria-invalid') === 'true' && ${colorCards}[1] === '#1324A5'`))

@@ -149,18 +149,6 @@ export const welcomeItemVariants: Variants = {
   },
 }
 
-// Float animation for icons
-export const floatVariants: Variants = {
-  animate: {
-    y: [0, -5, 0],
-    transition: {
-      duration: 2,
-      repeat: Infinity,
-      ease: 'easeInOut',
-    },
-  },
-}
-
 // Button hover/tap
 export const buttonVariants: Variants = {
   initial: { scale: 1 },

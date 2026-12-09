@@ -45,6 +45,12 @@
   isolation: isolate;
 }
 
+/* The chat fully covers an inert host. Let xterm pause drawing while its buffer keeps receiving
+   output. The host still has a size for FitAddon, and inline questions leave it interactive. */
+.local-terminal-host[inert] > .xterm {
+  content-visibility: hidden;
+}
+
 .local-terminal-stage[data-chat-question] > .agent-chat-cover {
   position: relative;
   inset: auto;

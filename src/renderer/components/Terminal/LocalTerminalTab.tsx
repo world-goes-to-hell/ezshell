@@ -30,6 +30,7 @@ import { AgentRestartCover } from '../AgentChat/AgentRestartCover'
 import { AgentScreenReturnBar } from '../AgentChat/AgentScreenReturnBar'
 import { CodexHookReviewBar } from '../AgentChat/CodexHookReviewBar'
 import { useAgentChatStore } from '../../stores/agentChatStore'
+import { useAgentScreenReturnStore } from '../../stores/agentScreenReturnStore'
 import { useShortcutsStore } from '../../stores/shortcutsStore'
 import { matchesBinding } from '../../lib/shortcutMatch'
 import { shortcutLabel } from '../../lib/shortcutModifiers'
@@ -55,6 +56,11 @@ import './LocalTerminalTab.css'
 function showChat(shellId: string): void {
   if (!chatAgentOf(shellId)) {
     toast.info('채팅으로 볼 수 없습니다', '이 셸에서 채팅을 지원하는 에이전트가 돌고 있지 않습니다.')
+    return
+  }
+  const screenReturn = useAgentScreenReturnStore.getState()
+  if (screenReturn.returns.has(shellId)) {
+    screenReturn.end(shellId, true)
     return
   }
   void useAgentChatStore.getState().show(shellId)
@@ -131,10 +137,12 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   const browserAgentId = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.id)
   const canRestartSession = !exit && !development && (chatAgent === 'claude' || chatAgent === 'codex')
   const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && canRestartSession, status: agentStatus })
-  const isChat = useAgentChatStore(state => state.chats.has(shellId))
-  const chatThemeId = useThemeStore(state => isChat ? state.chatThemeId : undefined)
-  const customThemes = useThemeStore(state => isChat ? state.customThemes : undefined)
-  const followedTheme = useThemeStore(state => isChat && state.chatThemeId === FOLLOW_APP_CHAT_THEME ? state.getCurrentTheme() : undefined)
+  const chatOpen = useAgentChatStore(state => state.chats.has(shellId))
+  const showingLogin = useAgentScreenReturnStore(state => state.returns.get(shellId)?.keepChat === true)
+  const isChat = chatOpen && !showingLogin
+  const chatThemeId = useThemeStore(state => chatOpen ? state.chatThemeId : undefined)
+  const customThemes = useThemeStore(state => chatOpen ? state.customThemes : undefined)
+  const followedTheme = useThemeStore(state => chatOpen && state.chatThemeId === FOLLOW_APP_CHAT_THEME ? state.getCurrentTheme() : undefined)
   const chatTheme = useMemo(() => chatThemeId ? chatAppearance(chatThemeId, customThemes ?? [], followedTheme) : undefined,
     [chatThemeId, customThemes, followedTheme])
   const chatKind = useAgentChatStore(state => state.chats.get(shellId)?.kind)
@@ -282,7 +290,8 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
         if (event.type === 'keydown') {
           event.preventDefault()
           if (!event.repeat) {
-            if (useAgentChatStore.getState().chats.has(shellId)) showTerminal()
+            if (useAgentChatStore.getState().chats.has(shellId)
+              && !useAgentScreenReturnStore.getState().returns.get(shellId)?.keepChat) showTerminal()
             else showChat(shellId)
           }
         }
@@ -448,6 +457,10 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     window.setTimeout(() => terminalRef.current?.focus(), 0)
   }
 
+  useEffect(() => {
+    if (showingLogin) terminalRef.current?.focus()
+  }, [showingLogin])
+
   useLayoutEffect(() => {
     const pane = paneRef.current
     if (pane && isChat && !inlineQuestion && hostRef.current?.contains(document.activeElement)) focusPaneInput(pane)
@@ -604,9 +617,10 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
           />
         )}
         {!exit && !isChat && !chatAgent && commandHistory.popup}
-        {isChat && (
+        {chatOpen && (
           <AgentChatCover
             shellId={shellId}
+            showingLogin={showingLogin}
             appearance={chatTheme}
             usageActions={usageActions}
             tabId={tabId}

@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent, type ReactNode } from 'react'
-import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiDeleteBinLine, RiEyeLine, RiEyeOffLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCloseLine, RiComputerLine, RiDeleteBinLine, RiEyeLine, RiEyeOffLine, RiFolder3Line, RiFolderOpenLine, RiGitBranchLine, RiGitRepositoryLine, RiPaletteLine, RiPlayLine, RiTerminalBoxLine } from 'react-icons/ri'
 import { SiGit, SiNodedotjs, SiSpringboot, SiVuedotjs } from 'react-icons/si'
 import type { IconType } from 'react-icons'
 import type { LocalProjectState } from '../../hooks/useLocalProjects'
@@ -92,6 +92,7 @@ interface LocalProjectsTreeProps {
   /** The tabs of a worktree: its local terminals, and the browser / SSH / DB tabs of its work (strip order) */
   tabsOf: (path: string) => WorktreeTab[]
   currentTabId: string | null
+  currentProjectFolder?: string
   renderTab: (tabId: string) => ReactNode
   renderTabActions: (tabId: string, name: string, showCloseButton?: boolean) => ReactNode
   onCloseTab: (tabId: string, name: string) => void
@@ -191,7 +192,7 @@ type FolderMenu = {
 /** Registered folders → worktrees → the local terminals open in each (with their agents) */
 // Past agent sessions are not listed here: the agent history of the right panel shows them (user's choice)
 export function LocalProjectsTree({
-  nodes, folded, onToggleFold, tabsOf, currentTabId, renderTab, renderTabActions, onCloseTab, renderTabStrip,
+  nodes, folded, onToggleFold, tabsOf, currentTabId, currentProjectFolder, renderTab, renderTabActions, onCloseTab, renderTabStrip,
   onOpenWorktree, onOpenTerminal, onStartDevelopmentTask, renderServers, onDropOnProject, onRemoveProject
 }: LocalProjectsTreeProps) {
   useNestedRepositoryProjects(nodes.filter(node => !node.note))
@@ -378,14 +379,14 @@ export function LocalProjectsTree({
     const working = !open && tabs.some(tab => tab.working)
     return (
       <li key={repo.path} className="local-project is-nested-work" data-nested-folder={repo.folder} data-nested-path={repo.path}
+        data-current={tabs.some(tab => tab.id === currentTabId) || undefined}
         style={nestedColor && { '--local-project-hue': nestedColor.hue, '--local-project-color': nestedColor.css } as CSSProperties}>
         <div className="local-project-head" onContextMenu={event => openFolderMenu(event, repo.path, repo.folder, target)}>
           <div className="local-project-heading" onClick={foldable ? () => onToggleFold(key) : undefined}>
             <button type="button" className="local-project-row" aria-expanded={foldable ? open : undefined}
               title={foldable ? repo.path : `${repo.path}\n우클릭: 저장소 메뉴`}
               data-agent-work={working ? 'working' : undefined} aria-description={working ? '작업 중인 에이전트 있음' : undefined}>
-              <NestedChevron size={14} className="local-project-chevron" style={foldable ? undefined : { visibility: 'hidden' }} />
-              <RiFolder3Line size={14} className="local-project-icon" />
+              <RiFolder3Line size={14} className="local-project-icon" aria-hidden="true" />
               <span className="local-project-name">{repo.folder}</span>
             </button>
             <span className="local-project-extras">
@@ -398,6 +399,7 @@ export function LocalProjectsTree({
                   {repo.behind > 0 && <span className="nested-repository-behind" title={`받을 커밋 ${repo.behind}개`}>↓{repo.behind}</span>}
                 </>}
             </span>
+            {foldable && <NestedChevron size={14} className="local-project-chevron" aria-hidden="true" />}
           </div>
         </div>
         {open && (
@@ -424,7 +426,7 @@ export function LocalProjectsTree({
     const sectionOpen = !folded.has(sectionKey)
     return (
       <li key={`n:${root}`} className="local-worktree local-nested-works">
-        <LocalSectionHeader label={`하위 저장소 ${repos.length}개`} expanded={sectionOpen} onToggle={() => onToggleFold(sectionKey)} />
+        <LocalSectionHeader label={`하위 저장소 ${repos.length}개`} icon={RiGitRepositoryLine} expanded={sectionOpen} onToggle={() => onToggleFold(sectionKey)} />
         {sectionOpen && <ul className="local-projects is-nested" aria-label={`${folderLabel(worktree.path)} 의 하위 Git 저장소`}>
           {visible.map(renderCard)}
           {hidden.length > 0 && (
@@ -455,6 +457,7 @@ export function LocalProjectsTree({
         const lone = project.worktrees.length === 1 ? project.worktrees[0] : undefined
         return (
           <li key={projectKey} className={`local-project${dropTarget === projectKey ? ' is-drop-target' : ''}`} data-project-folder={project.folder}
+            data-current={currentProjectFolder === project.folder || undefined}
             style={{ '--local-project-hue': color.hue, '--local-project-color': color.css } as CSSProperties} {...dropProps(project, projectKey)}>
             <div className="local-project-head" data-agent-work={projectWorking ? 'working' : undefined}
               onContextMenu={event => openFolderMenu(event, project.folder, project.name)}>
@@ -533,11 +536,14 @@ export function LocalProjectsTree({
                             onClick={() => onOpenWorktree(project, worktree)}
                             title={`${worktree.path}\n${singleTab ? `${singleTab.name} 탭으로 이동` : hasChildren ? '열린 터미널로 이동' : '이 폴더에서 로컬 터미널 열기'}`}
                           >
-                            <span className={`local-worktree-dot${tabs.some(tab => tab.kind === 'local' && tab.connected) ? ' is-on' : ''}`} aria-hidden="true" />
+                            <span className={`local-worktree-dot${merged ? ' has-icon' : ''}${localTabs.some(tab => tab.connected) ? ' is-on' : ''}`} aria-hidden="true">
+                              {merged && <RiComputerLine size={14} />}
+                            </span>
                             <span className="local-worktree-label">
                               <span className="local-worktree-name">{rowName}</span>
                               {worktree.isMain && project.worktrees.length > 1 && <span className="local-worktree-tag">기본</span>}
                               {singleTab?.kind === 'local' && !singleTab.connected && <span className="local-worktree-tag local-terms-ended">종료됨</span>}
+                              {isCurrent && <span className="local-worktree-current" aria-hidden="true">현재</span>}
                             </span>
                             {worktree.branch && !merged && !canSwitchWorktree && (
                               <span className="local-worktree-branch" title={worktree.branch}>

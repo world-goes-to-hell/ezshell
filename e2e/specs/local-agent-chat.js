@@ -16,7 +16,8 @@ const projects = path.join(profile, 'claude-home', 'projects', 'test')
 const SESSIONS = ['5a6f0d9e-1b2c-4d3e-8f90-0a1b2c3d4e5f', '6b7a1e0f-2c3d-4e5f-9a01-1b2c3d4e5f60']
 const line = value => JSON.stringify(value) + '\n'
 const prompt = (uuid, text, timestamp = '2026-11-19T10:00:00Z') => line({ type: 'user', uuid, timestamp, message: { role: 'user', content: text } })
-const answer = (uuid, text) => line({ type: 'assistant', uuid, timestamp: '2026-11-19T10:00:01Z', message: { id: uuid, role: 'assistant', content: [{ type: 'text', text }] } })
+const answer = (uuid, text, timestamp = '2026-11-19T10:00:01Z') =>
+  line({ type: 'assistant', uuid, timestamp, message: { id: uuid, role: 'assistant', content: [{ type: 'text', text }] } })
 const toolUse = (uuid, id) => line({ type: 'assistant', uuid, message: { id: uuid, role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'npm test' } }] } })
 
 async function waitFor(test, tries = 160) {
@@ -1013,10 +1014,32 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   check('once the screen closes the pane is a chat again', await until(`!!${cover(0)} && !document.querySelector('.agent-screen-return')`, 8000))
   await until(`document.activeElement === ${cover(0)}?.querySelector('.agent-chat-input')`, 3000)
 
-  await setChatDraft('/login')
-  await js(`${cover(0)}.querySelector('.agent-chat-send').click()`)
-  check('Claude login hands off to the terminal even with the old composer painted', await until(`
-    !${cover(0)} && ${pane(0)}.querySelector('.agent-screen-return')?.textContent.includes('Claude 로그인')
+  await setChatDraft('로그인 후 이어서 보낼 초안')
+  await pasteIntoChat(0)
+  const loginAttachment = `${cover(0)}?.querySelector('.agent-chat-attachment img')`
+  await until(`${loginAttachment}?.naturalWidth > 0`, 5000)
+  const heldDraft = await js(`${composer(0)}.value`)
+  const sentBeforeLogin = read('claude-1-chat-sent')
+  fs.appendFileSync(firstTranscript, answer('login-required', 'Login reached its time limit · Please run /login', new Date().toISOString()))
+  const login = `${cover(0)}?.querySelector('.agent-chat-login')`
+  check('the latest authentication reply shows a login button beside the notice', await until(`(() => {
+    const button = ${login}
+    if (!button || button.disabled || button.textContent.trim() !== '로그인') return false
+    const notice = button.previousElementSibling
+    return notice.textContent.includes('Login reached its time limit') &&
+      button.getBoundingClientRect().left >= notice.getBoundingClientRect().right
+  })()`, 8000) && !read('claude-1-screen'))
+  await shot('local-agent-chat-login-action')
+  const [loginX, loginY] = await center(login)
+  await driver.move(loginX, loginY)
+  check('hovering the answer keeps the login button clickable', await js(`
+    ${login}.contains(document.elementFromPoint(${loginX}, ${loginY}))
+  `))
+  await click(loginX, loginY)
+  check('the login button opens Claude authentication in this terminal even with the old composer painted', await until(`
+    ${cover(0)}?.hidden && !${pane(0)}.querySelector('.local-terminal-host').inert &&
+    ${pane(0)}.querySelector('.agent-screen-return')?.textContent.includes('Claude 로그인') &&
+    window.electronAPI.agentChatScreenState(${JSON.stringify(firstShell)}).then(screen => screen?.loginStage === 'active')
   `, 8000))
   fs.writeFileSync(file('claude-1-screen'), [
     '────────────', '❯ ', '────────────', '? for shortcuts', 'Login', '',
@@ -1027,8 +1050,13 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   `, 8000) && !read('claude-1-login-closed'))
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  check('one Enter completes login and returns focus to chat', await waitFor(() => read('claude-1-login-closed') === 'confirmed') &&
-    await until(`!!${composer(0)} && document.activeElement === ${composer(0)} && !${pane(0)}.querySelector('.agent-screen-return')`, 8000))
+  check('one Enter completes login and returns focus to the same chat with its draft and image', await waitFor(() =>
+    read('claude-1-login-closed') === 'confirmed') && await until(`
+    !${cover(0)}?.hidden && document.activeElement === ${composer(0)} && !${pane(0)}.querySelector('.agent-screen-return') &&
+    ${composer(0)}.value === ${JSON.stringify(heldDraft)} && ${loginAttachment}?.naturalWidth > 0 && !${login}
+  `, 8000) && read('claude-1-chat-sent') === sentBeforeLogin)
+  await js(`${cover(0)}.querySelector('.agent-chat-attachment button').click()`)
+  await setChatDraft('')
 
   // 2026-11-26 user report: a screen the CLI opened by itself ("Teach auto mode about your environment?")
   // stood in the terminal while the chat showed nothing. It goes to the terminal too, and back once it closes

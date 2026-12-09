@@ -1,6 +1,6 @@
 import { motion } from 'framer-motion'
 import { RiTerminalBoxFill, RiAddFill } from 'react-icons/ri'
-import { welcomeContainerVariants, welcomeItemVariants, floatVariants } from '../../lib/animation/variants'
+import { welcomeContainerVariants, welcomeItemVariants } from '../../lib/animation/variants'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { SPRINGS } from '../../lib/animation/config'
 
@@ -16,19 +16,14 @@ export function WelcomeScreen({ showNewConnection, onNewConnection }: WelcomeScr
     <motion.div
       className="welcome-screen"
       variants={welcomeContainerVariants}
-      initial="hidden"
+      initial={reducedMotion ? false : 'hidden'}
       animate="visible"
     >
       <motion.div
         className="welcome-icon"
         variants={welcomeItemVariants}
       >
-        <motion.div
-          variants={reducedMotion ? undefined : floatVariants}
-          animate={reducedMotion ? undefined : "animate"}
-        >
-          <RiTerminalBoxFill size={64} />
-        </motion.div>
+        <RiTerminalBoxFill size={64} />
       </motion.div>
       <motion.h1 variants={welcomeItemVariants}>ezShell</motion.h1>
       {showNewConnection && (

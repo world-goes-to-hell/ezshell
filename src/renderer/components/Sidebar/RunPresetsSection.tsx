@@ -5,7 +5,7 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import {
   RiAddLine, RiExternalLinkLine, RiFileList3Line, RiFlashlightLine,
-  RiLightbulbLine, RiMoreFill, RiPlayFill, RiRefreshLine, RiStarFill, RiStopFill, RiTerminalLine, RiErrorWarningFill
+  RiLightbulbLine, RiMoreFill, RiPlayCircleLine, RiPlayFill, RiRefreshLine, RiStarFill, RiStopFill, RiTerminalLine, RiErrorWarningFill
 } from 'react-icons/ri'
 import { SiApachetomcat, SiNodedotjs, SiSpringboot, SiVite, SiVuedotjs } from 'react-icons/si'
 import { FaJava } from 'react-icons/fa'
@@ -192,7 +192,7 @@ export function RunPresetsSection({ folder, projectName, roots, standalone, expa
         const box = event.target.getBoundingClientRect()
         showContext(event.target, box.left, box.bottom, event.target)
       }}>
-      <LocalSectionHeader label="실행 구성" expanded={expanded}
+      <LocalSectionHeader label="실행 구성" icon={RiPlayCircleLine} expanded={expanded}
         status={head.active ? `${head.active}개 실행 중` : undefined}
         onToggle={() => { setContext(null); onToggle() }}
         actions={!isSummary && <div className="run-presets-head run-presets-head-actions">

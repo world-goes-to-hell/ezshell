@@ -13,6 +13,8 @@
   font-size: 13px;
 }
 
+.agent-chat-cover[hidden] { display: none; }
+
 /* The pane supplies the focus ring for the chat when its composer is unavailable. */
 .agent-chat-cover:focus { outline: none; }
 
@@ -622,6 +624,12 @@
 .agent-chat-incoming { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .agent-chat-incoming > .agent-chat-timestamp { align-self: flex-start; }
 .agent-chat-assistant { position: relative; min-width: 0; }
+.agent-chat-assistant[data-login-notice] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.agent-chat-login { align-self: center; white-space: nowrap; }
 
 /* "띄워 두기": the answer into a small window of its own (PinnedReplyWindow), shown on hover */
 .agent-chat-pin {
