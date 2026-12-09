@@ -213,6 +213,7 @@ describe('actual Codex and Claude PTY frames', () => {
     state.ids = ['unread']
     await paint(fixture.phases.idle)
     await paint(fixture.phases.atStart, '\x1b[7;1H\x1b[2K  Other terminal status\x1b[1;1H')
+    await vi.advanceTimersByTimeAsync(500)
     expect(write.mock.calls).toEqual([[paste], ['\r']])
   })
 
@@ -437,6 +438,7 @@ describe('wake an idle agent with unread messages', () => {
       state.ids = ['one']
       await paint(frame(''))
       await paint(frame(PROMPT, undefined, '\r\n'))
+      await vi.advanceTimersByTimeAsync(500)
       expect(write.mock.calls).toEqual([[paste], ['\r']])
       state.ids.push('two')
       await paint(frame(PROMPT))
@@ -454,15 +456,32 @@ describe('wake an idle agent with unread messages', () => {
       return `\x1b[?2004h\x1b[2J\x1b[H\r\n${rule}\r\n› ${draft}\r\n${rule}\r\n${status}\x1b[3;${text.length + 3}H`
     }
 
-    it('reads the Codex 0.174 composer between its rules, apart from the status line below', async () => {
+    it('waits before submitting the notice drawn in the ruled Codex 0.174 composer', async () => {
+      const { write, state } = setup('codex')
+      let pastedAt = 0
+      write.mockImplementation(data => {
+        if (data === paste) pastedAt = Date.now()
+        return true
+      })
+      state.ids = ['one']
+      await paint(ruledFrame('', 'Ask Codex to do anything'))
+      expect(write.mock.calls).toEqual([[paste]])
+      await paint(ruledFrame(PROMPT))
+      await vi.advanceTimersByTimeAsync(pastedAt + 499 - Date.now())
+      expect(write.mock.calls).toEqual([[paste]])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(write.mock.calls).toEqual([[paste], ['\r']])
+    })
+
+    it('leaves the Codex editor alone if the user types while the notice waits to submit', async () => {
       const { write, state } = setup('codex')
       state.ids = ['one']
       await paint(ruledFrame('', 'Ask Codex to do anything'))
-      await vi.advanceTimersByTimeAsync(100)
-      expect(write.mock.calls).toEqual([[paste]])
       await paint(ruledFrame(PROMPT))
-      await vi.advanceTimersByTimeAsync(100)
-      expect(write.mock.calls).toEqual([[paste], ['\r']])
+      wake.userInput('x')
+      await paint(ruledFrame(PROMPT + 'x'))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(write.mock.calls).toEqual([[paste]])
     })
 
     it('leaves a user draft in the Codex 0.174 ruled composer alone', async () => {
@@ -525,6 +544,7 @@ describe('wake an idle agent with unread messages', () => {
       first.state.ids = ['one']
       await paint(frame(''))
       await paint(frame(PROMPT))
+      await vi.advanceTimersByTimeAsync(500)
       expect(first.write.mock.calls).toEqual([[paste], ['\r']])
       wake.close()
       const next = setup('codex', 100, undefined, undefined, wakeRecovery)
@@ -981,6 +1001,7 @@ describe('wake an idle agent with unread messages', () => {
       state.ids = ['follow-up']
       await paint(codexDraft(''))
       await paint(codexDraft(PROMPT))
+      await vi.advanceTimersByTimeAsync(500)
       expect(write.mock.calls).toEqual([[busyPaste], ['\r'], [paste], ['\r']])
     })
 
@@ -1490,6 +1511,31 @@ describe('a line sent from the chat view (submitText)', () => {
       wake.writeOutput(frame)
       await vi.advanceTimersByTimeAsync(1)
     }
+
+    it.each(['', 'Look at this image.'])('waits after the last Codex image paste with body %j', async body => {
+      const { rawWrite } = chatSetup('codex')
+      const file = 'C:\\Temp\\one.png'
+      let lastPasteAt = 0
+      rawWrite.mockImplementation(data => {
+        if (data.startsWith('\x1b[200~')) lastPasteAt = Date.now()
+        return true
+      })
+      await paint(codexDraft(''))
+      const sent = wake.submitText(body, { files: [file] })
+      if (body) {
+        await vi.advanceTimersByTimeAsync(350)
+        await paint(codexDraft('[Image #1]'))
+        await vi.advanceTimersByTimeAsync(150)
+        expect(rawWrite).toHaveBeenLastCalledWith(bracketedPaste(body))
+      }
+      await paint(codexDraft('[Image #1]' + (body ? ' ' + body : '')))
+
+      await vi.advanceTimersByTimeAsync(lastPasteAt + 499 - Date.now())
+      expect(rawWrite.mock.calls).toEqual([[bracketedPaste(file)], ...(body ? [[bracketedPaste(body)]] : [])])
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(sent).resolves.toEqual({ ok: true })
+      expect(rawWrite.mock.calls.filter(([data]) => data === '\r')).toHaveLength(1)
+    })
 
     it.each([
       ['a session name at the right edge', ' 화성시 임시 조치 방안', '❯ '],

@@ -22,7 +22,7 @@ const WAKE_HIDDEN_TIMEOUT = 30_000
 const WAKE_RECOVERY_POLL = 250
 const WAKE_DRAFT_NOTICE_AFTER = 60_000
 const IMAGE_INPUT_TIMEOUT = 10_000
-const CHAT_MIN_PASTE_AGE = 500
+const MIN_PASTE_AGE = 500
 const CHAT_EXACT_POLL = 100
 const CHAT_EDITOR_QUIET = 300
 const CHAT_INPUT_TIMEOUT = 5000
@@ -823,6 +823,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     draft.labels = input.text
     if (file) draft.nextFile++
     else draft.pastingBody = true
+    chat.pastedAt = now
+    chat.pasteOutputVersion = outputVersion
     chat.expires = now + IMAGE_INPUT_TIMEOUT
     if (!rawWrite(pasteOf(file ?? draft.body))) finishChat({ ok: false, reason: 'write-failed' }, false)
     return true
@@ -920,7 +922,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       chat.editorChangedAt = now
       chat.exactReadAt = undefined
     }
-    const firstCheck = chat.pastedAt + CHAT_MIN_PASTE_AGE
+    const firstCheck = chat.pastedAt + MIN_PASTE_AGE
     const fallbackAt = (chat.editorChangedAt ?? Infinity) + CHAT_EDITOR_QUIET
     if (drawn && now >= firstCheck) chat.exactReadAt ??= now
     else chat.exactReadAt = undefined
@@ -949,8 +951,9 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     const now = Date.now()
     const finish = reason => finishChat({ ok: false, reason }, false)
     if (!isLive()) return finish('not-agent')
-    if (chat.draft && (composing || held)) return finish('interrupted')
-    if (chat.draft && parsedOutputVersion !== outputVersion) {
+    const verifyCurrentDraft = chat.draft || chat.codexImages
+    if (verifyCurrentDraft && (composing || held)) return finish('interrupted')
+    if (verifyCurrentDraft && parsedOutputVersion !== outputVersion) {
       if (now < chat.expires) {
         scheduleChatCheck(now)
         return
@@ -1037,6 +1040,11 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         return
       }
       if (!pasteNextCodexPart(input, now)) {
+        // Codex can paint the image draft before it is ready to treat Enter as submit.
+        if (codexImages && now < chat.pastedAt + MIN_PASTE_AGE) {
+          scheduleChatCheck(now, chat.pastedAt + MIN_PASTE_AGE)
+          return
+        }
         const ok = command ? rawWrite('\r', false) : rawWrite('\r')
         userDraft = false
         holdUntil = now + INPUT_TIMEOUT
@@ -1092,7 +1100,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       }
     }
     if (attempt) {
-      const { expires, mode, prompt, ids } = attempt
+      const { expires, mode, prompt, ids, submitAt = now } = attempt
       const expected = compact(prompt)
       // The notice once, or repeated when an earlier paste showed late (a session still starting reads its
       // input after drawing the composer, 2026-11-27 user report): either way only our own line
@@ -1122,6 +1130,10 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       const verified = matchedEditor(input, visible, ours)
       const recoveryUntil = attempt.visibleUntil
       if (rendered && verified && parentInput(targetOf(verified)) && canSubmit && !blocked) {
+        if (now < submitAt) {
+          schedule(submitAt - now)
+          return
+        }
         // Finish once even when the agent already read the message inside its running turn.
         stage = null
         expiredWake = null
@@ -1176,7 +1188,10 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     emptyClaudeTarget = null
     const mode = waiting.length ? (working ? 'busy' : 'idle') : 'remind'
     expiredWake = null
-    stage = { expires: now + INPUT_TIMEOUT, visibleUntil: now + WAKE_HIDDEN_TIMEOUT,
+    const pastedAt = Date.now()
+    // Codex can draw the notice while its paste is still treating Enter as a newline.
+    stage = { expires: pastedAt + INPUT_TIMEOUT, visibleUntil: pastedAt + WAKE_HIDDEN_TIMEOUT,
+      submitAt: pastedAt + (kind === 'codex' ? MIN_PASTE_AGE : 0),
       mode, prompt: PROMPTS[mode], ids: mode === 'remind' ? remind : waiting }
     if (!write(pasteOf(stage.prompt))) { stage = null; return }
     schedule(INPUT_TIMEOUT)
