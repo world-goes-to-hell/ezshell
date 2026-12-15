@@ -26,6 +26,42 @@ const { check, finish } = createChecks()
   let paths = await remotePath()
   check('at /var (the folder in the prompt)', paths.includes('"/var"'), paths)
 
+  const list = side => `document.querySelector('.sftp-panel .${side}-pane .file-list')`
+  const column = (side, key) => `${list(side)}.querySelector('.col-${key}')`
+  const width = (side, key) => js(`${column(side, key)}.offsetWidth`)
+  for (const side of ['remote', 'local']) {
+    const keys = side === 'remote' ? ['name', 'owner', 'permissions', 'mtime', 'size'] : ['name', 'mtime', 'size']
+    for (const key of keys) {
+      const handle = `${column(side, key)}.nextElementSibling`
+      const before = await width(side, key)
+      await js(`${handle}.scrollIntoView({block:'nearest', inline:'center'})`)
+      const [x, y] = await center(handle)
+      await driver.move(x, y)
+      await driver.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, x, y, clickCount: 1 })
+      await driver.send('Input.dispatchMouseEvent', { type: 'mouseMoved', button: 'left', buttons: 1, x: x + 32, y })
+      await driver.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', x: x + 32, y, clickCount: 1 })
+      check(`${side} ${key} resizes without sorting`, await until(
+        `${column(side, key)}.offsetWidth === ${before + 32} && ${column(side, 'name')}.getAttribute('aria-sort') === 'ascending'`, 1000))
+    }
+  }
+  check('remote headers align with scrolled file cells', await js(`['name','owner','permissions','mtime','size'].every(key => {
+    const root = ${list('remote')}
+    const header = root.querySelector('.col-' + key).getBoundingClientRect()
+    const cell = root.querySelector('.file-rows .file-' + key).getBoundingClientRect()
+    return Math.abs(header.right - cell.right) < 1
+  })`))
+  await js(`${column('remote','size')}.nextElementSibling.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`)
+  check('reset restores only the selected width', await width('remote','size') === 72 && await width('local','size') === 104)
+  const resizeKey = key => js(`${column('remote','size')}.nextElementSibling.dispatchEvent(new KeyboardEvent('keydown', {key:'${key}', bubbles:true}))`)
+  await resizeKey('ArrowRight')
+  check('keyboard resize saves the width separately per pane', await js(`
+    ${column('remote','size')}.offsetWidth === 80 && localStorage.getItem('sftp.column.remote.size') === '80'
+    && localStorage.getItem('sftp.column.local.size') === '104'`))
+  await resizeKey('Enter')
+  check('Enter clears the saved width', await js(`localStorage.getItem('sftp.column.remote.size') === null`))
+  await js(`${column('remote','size')}.click()`)
+  check('click on the label still sorts', await until(`${column('remote','size')}.getAttribute('aria-sort') === 'descending'`, 1000))
+
   const session = JSON.stringify(await js(`document.querySelector('.terminal-tab').dataset.tabId`))
   const mainTerminal = `document.querySelector('.terminal-container:not(.split-terminal) .xterm')`
   const sendCommand = async (command) => {

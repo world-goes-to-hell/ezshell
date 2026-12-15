@@ -158,6 +158,25 @@ async function inAgent(agent, command) {
   const sent = (fs.existsSync(inputFile) ? fs.readFileSync(inputFile, 'utf8').slice(before) : '').split('\x1b[I').join('').split('\x1b[O').join('')
   check('Shift+Enter sends ESC + Enter to an agent (a new line, not the prompt)', sent === '\x1b\r', JSON.stringify(sent))
 
+  // Chromium can deliver Shift+Enter before xterm's deferred compositionend write.
+  const beforeIme = fs.readFileSync(inputFile, 'utf8').length
+  const textarea = `document.querySelector('.local-terminal-pane[data-local-shell-id="${shellId}"] .xterm-helper-textarea')`
+  await js(`(() => {
+    const input = ${textarea}
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    input.dispatchEvent(new CompositionEvent('compositionupdate', { bubbles: true, data: '고' }))
+    input.value += '고'
+  })()`)
+  await sleep(50)
+  await js(`(() => {
+    const input = ${textarea}
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '고' }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter', code: 'Enter', keyCode: 13, shiftKey: true }))
+  })()`)
+  await sleep(500)
+  const imeSent = fs.readFileSync(inputFile, 'utf8').slice(beforeIme)
+  check('Shift+Enter follows the final Korean syllable exactly once', imeSent === '고\x1b\r', JSON.stringify(imeSent))
+
   // The agent ends: its usage goes away
   fs.writeFileSync(file('claude-2-exit-code'), '0')
   check('when the agent ends the row goes away', await until(`!${status}`, 10000))

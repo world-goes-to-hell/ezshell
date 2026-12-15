@@ -8,7 +8,7 @@ export interface OpenClaudeProfile {
   profileId: string
   shellId?: string
   /** continue: this pane's conversation goes on under the account (needs shellId); new: a session of its own */
-  mode?: 'continue' | 'new'
+  mode?: 'continue' | 'new' | 'settings'
 }
 
 export function openClaudeProfile(request: OpenClaudeProfile) {

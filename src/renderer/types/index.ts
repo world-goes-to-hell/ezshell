@@ -1667,7 +1667,7 @@ declare global {
       /** Opens a log window for a container that was in the tab's last list */
       containerLogOpen?: (sessionId: string, sessionName: string, name: string) => Promise<{ success: true } | { success: false; error: string }>
       /** Docker containers of the tab's server (asked only while the container panel is open) */
-      containerList?: (sessionId: string, all: boolean) => Promise<import('../lib/containers').ContainerListResult>
+      containerList?: (sessionId: string, all: boolean, sudo?: boolean, password?: string) => Promise<import('../lib/containers').ContainerListResult>
       /** A split shell becomes a tab of its own; answers with the new tab's session id */
       sshAdoptSplit: (streamId: string) => Promise<{ success: boolean; sessionId?: string; error?: string }>
       sshPromotePane?: (sessionId: string, streamId: string, closePrevious?: boolean) => Promise<{ success: boolean; sessionId?: string; error?: string }>
@@ -1719,7 +1719,7 @@ declare global {
       // Local file system
       localList: (dirPath: string) => Promise<any>
       /** `resume`: a key from the agent history list; main then picks the folder, agent and session */
-      localShellOpen?: (options: { cols: number; rows: number; cwd?: string; agent?: AgentChatProvider; resume?: string; replacementFor?: string; restoring?: true; claudeProfileId?: string; reuseClaudeProfile?: true }) => Promise<{ success: true; id: string; name: string; cwd?: string; reused?: true } | { success: false; error: string }>
+      localShellOpen?: (options: { cols: number; rows: number; cwd?: string; agent?: AgentChatProvider; resume?: string; replacementFor?: string; restoring?: true; claudeProfileId?: string; reuseClaudeProfile?: true; claudeProfileSetup?: true }) => Promise<{ success: true; id: string; name: string; cwd?: string; reused?: true } | { success: false; error: string }>
       claudeProfilesList: () => Promise<ClaudeProfilesResult>
       claudeProfileSave: (request: { id?: string; name: string }) => Promise<ClaudeProfilesResult>
       claudeProfileSwitchInPlace?: (request: { shellId: string; profileId: string }) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>

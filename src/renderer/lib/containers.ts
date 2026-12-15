@@ -11,9 +11,9 @@ export interface ContainerInfo {
 }
 
 export type ContainerListResult =
-  | { kind: 'list'; containers: ContainerInfo[]; truncated: boolean }
+  | { kind: 'list'; sudo?: boolean; containers: ContainerInfo[]; truncated: boolean }
   | { kind: 'no-docker' }
-  | { kind: 'no-permission' }
+  | { kind: 'no-permission'; message?: string }
   | { kind: 'busy' }
   | { kind: 'error'; message: string }
 

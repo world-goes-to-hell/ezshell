@@ -1070,7 +1070,8 @@ function App() {
       try {
         const cwd = (shellId ? await window.electronAPI.localShellCurrentDirectory(shellId) : null) ?? active?.local?.cwd
         const result = await window.electronAPI.localShellOpen?.({
-          cols: 80, rows: 24, agent: 'claude', cwd, claudeProfileId: profileId, reuseClaudeProfile: true
+          cols: 80, rows: 24, agent: 'claude', cwd, claudeProfileId: profileId, reuseClaudeProfile: true,
+          ...(mode === 'settings' && profileId !== 'default' && { claudeProfileSetup: true as const })
         })
         if (!result?.success) {
           toast.error('Claude 계정을 열지 못했습니다', result?.error ?? '앱을 다시 시작해 주세요.')
@@ -1085,13 +1086,14 @@ function App() {
             if (pane) {
               focusTabPane(store.focusTerminal, tabId, pane)
               if (shellId && !isChatShown(result.id) && !useAgentScreenReturnStore.getState().returns.has(result.id)) {
-                void useAgentChatStore.getState().show(result.id)
+                useAgentScreenReturnStore.getState().begin(result.id, 'account-switch')
               }
               return
             }
           }
         }
         addLocalTerminalTab(result, folderName(result.cwd ?? null) || undefined)
+        if (shellId && isChatShown(shellId)) useAgentScreenReturnStore.getState().begin(result.id, 'account-switch')
       } catch {
         toast.error('Claude 계정을 열지 못했습니다')
       }

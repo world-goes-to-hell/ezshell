@@ -56,14 +56,14 @@ export function ContainerPanel({ sessionId, onClose }: ContainerPanelProps) {
     else searches.delete(sessionId)
   }
 
-  const load = useCallback(async (showAll: boolean) => {
+  const load = useCallback(async (showAll: boolean, sudo?: boolean, password?: string) => {
     if (typeof window.electronAPI.containerList !== 'function') {
       setResult({ kind: 'error', message: '앱을 다시 시작한 뒤에 쓸 수 있습니다.' })
       return
     }
     setIsLoading(true)
     try {
-      const answer = await window.electronAPI.containerList(sessionId, showAll)
+      const answer = await window.electronAPI.containerList(sessionId, showAll, sudo, password)
       if (!isAlive.current) return
       // Another request for this tab was still running: its answer is the one to show
       if (answer.kind === 'busy') return
@@ -86,13 +86,13 @@ export function ContainerPanel({ sessionId, onClose }: ContainerPanelProps) {
   }, [load, prefs.showAll])
 
   useEffect(() => {
-    if (!prefs.autoRefresh) return
+    if (!prefs.autoRefresh || result?.kind === 'no-permission' || isLoading) return
     const timer = window.setInterval(() => {
       // A hidden window is not being looked at: no reason to ask the server
       if (!document.hidden) void load(prefs.showAll)
     }, CONTAINER_AUTO_REFRESH_MS)
     return () => window.clearInterval(timer)
-  }, [prefs.autoRefresh, prefs.showAll, load])
+  }, [prefs.autoRefresh, prefs.showAll, load, result?.kind, isLoading])
 
   const updatePrefs = (patch: Partial<Prefs>) => {
     setPrefs((current) => {
@@ -190,11 +190,32 @@ export function ContainerPanel({ sessionId, onClose }: ContainerPanelProps) {
         )}
       </div>
 
+      {result?.kind === 'list' && result.sudo && (
+        <div className="container-search">
+          <span>sudo로 조회 중</span>
+          <button className="container-action" disabled={isLoading} onClick={() => void load(prefs.showAll, false)}>sudo 해제</button>
+        </div>
+      )}
       <div className="container-body">
         {!result && <p className="container-note">불러오는 중...</p>}
         {result?.kind === 'no-docker' && <p className="container-note">이 서버에는 도커가 없습니다.</p>}
         {result?.kind === 'no-permission' && (
-          <p className="container-note">이 계정은 도커를 쓸 권한이 없습니다. 서버에서 계정을 `docker` 그룹에 넣어야 합니다.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            if (isLoading) return
+            const field = event.currentTarget.elements.namedItem('sudoPassword') as HTMLInputElement
+            void load(prefs.showAll, true, field.value)
+            field.value = ''
+          }}>
+            <p className={result.message ? 'container-note container-note-error' : 'container-note'} role="status">
+              {result.message || '이 계정으로 Docker에 직접 접근할 수 없습니다. sudo 권한이 있으면 목록과 로그를 조회할 수 있습니다.'}
+            </p>
+            <div className="container-search">
+              <input type="password" name="sudoPassword" aria-label="sudo 비밀번호" placeholder="sudo 비밀번호 (필요한 경우)" autoComplete="off" disabled={isLoading} />
+              <button className="container-action" type="submit" disabled={isLoading}>sudo로 조회</button>
+            </div>
+            <p className="container-note">비밀번호 없이 sudo를 쓸 수 있으면 비워 두세요. 비밀번호는 이 연결에서만 기억하며 sudo 해제, 앱 잠금 또는 연결 종료 시 지웁니다.</p>
+          </form>
         )}
         {result?.kind === 'error' && <p className="container-note container-note-error">{result.message}</p>}
         {result?.kind === 'list' && containers.length === 0 && (

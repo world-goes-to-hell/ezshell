@@ -718,6 +718,10 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   // Per-PTY sequencing follows Orca (MIT), native-chat-pty-send-queue.ts. A paste and its delayed
   // Enter own the editor until both writes finish, so the next send cannot merge into that draft.
   const chatQueue = []
+  // Mail and chat share one PTY. After the notice's Enter, its old frame can still
+  // be visible. Only a subsequent empty editor allows another paste.
+  let noticeEnterVersion
+  let noticeWait
   let approvalWatch = null
   const PASTED_PLACEHOLDER = /^\[Pasted(?:text|Content)[^\]]*\]$/i
   const IMAGE_PREFIX = /^(?:\[Image#[1-9]\d*\])+/
@@ -845,10 +849,28 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   }
 
   function drainChatQueue() {
+    if (parsedOutputVersion !== outputVersion) return
+    if (noticeEnterVersion !== undefined && parsedOutputVersion > noticeEnterVersion &&
+      emptyEditor(composer(Infinity), visibleComposer())) noticeEnterVersion = undefined
+    if (!chatQueue.length || chat) return
+    if (stage || noticeEnterVersion !== undefined) {
+      if (!isLive()) return cancelQueuedChats('not-agent')
+      if (chatBlocked()) return cancelQueuedChats('approval')
+      if (shellAtCursor()) return cancelQueuedChats('no-composer')
+      if (!noticeWait) {
+        noticeWait = setTimeout(() => cancelQueuedChats('busy'), CHAT_DRAFT_TIMEOUT)
+        noticeWait.unref?.()
+      }
+      return
+    }
+    clearTimeout(noticeWait)
+    noticeWait = undefined
     while (!chat && chatQueue.length && parsedOutputVersion === outputVersion) chatQueue.shift().start()
   }
 
   function cancelQueuedChats(reason) {
+    clearTimeout(noticeWait)
+    noticeWait = undefined
     for (const { resolve } of chatQueue.splice(0)) resolve({ ok: false, reason })
   }
 
@@ -1116,6 +1138,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         attempt.seen = true
         attempt.visibleUntil = now + WAKE_HIDDEN_TIMEOUT
       } else if (now >= attempt.visibleUntil) {
+        if (stage) cancelQueuedChats('busy')
         stage = null
         expiredWake = null
         if (due) schedule()
@@ -1140,6 +1163,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         userDraft = false
         suppressWakeRecovery(prompt)
         if (write('\r')) {
+          noticeEnterVersion = outputVersion
           // The messages announced when pasting, and any that came since
           const announced = new Set([...ids, ...(mode === 'remind' ? remind : waiting)])
           if (mode === 'remind') announced.forEach(id => deferred.delete(id))
@@ -1147,7 +1171,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
             dispatched.add(id)
             if (mode === 'busy') deferred.add(id)
           })
-        }
+        } else cancelQueuedChats('write-failed')
         holdUntil = now + INPUT_TIMEOUT
         schedule(INPUT_TIMEOUT)
         return
@@ -1164,6 +1188,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         return
       }
       if (stage) {
+        cancelQueuedChats('busy')
         expiredWake = stage
         stage = null
       }
@@ -1181,7 +1206,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     // State not reported yet: look again once the screen has been still long enough
     if (due && working && isUnknown() && input?.atStart) { schedule(quietMs - quietFor + DRAW_SETTLE); return }
     // Busy but not in a task (starting up, approval prompt, unknown): wait as before
-    if (!due || hookWorking || (working && !running) || !emptyEditor(input, visible)) return
+    if (!due || chatQueue.length || hookWorking || (working && !running) || !emptyEditor(input, visible)) return
     if (now < holdUntil) { schedule(holdUntil - now); return }
     if (now < unseenPasteUntil) { schedule(unseenPasteUntil - now); return }
     userDraft = false
@@ -1339,6 +1364,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     // The terminal's own replies are not typing: they used to drop the attempt while a new Codex had not
     // drawn the paste yet, and the notice went in again on each focus change (2026-11-27 user report)
     if (TERMINAL_REPORTS.test(data)) return
+    noticeEnterVersion = undefined
     rememberUnseenPaste()
     const editingQueue = kind === 'claude' && /^(?:\x1b\[A|\x1bOA|\x10)$/.test(data) && composer()?.queueHint
     finishApprovalAnswer({ ok: false, reason: 'changed' })
@@ -1532,8 +1558,9 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
           }
           scheduleChatCheck(now, now + DRAW_SETTLE)
         }
-        if (queueable && !stopped && (chat || chatQueue.length || parsedOutputVersion !== outputVersion)) {
+        if (queueable && !stopped && (stage || noticeEnterVersion !== undefined || chat || chatQueue.length || parsedOutputVersion !== outputVersion)) {
           chatQueue.push({ start, resolve })
+          drainChatQueue()
         } else {
           start()
         }

@@ -5,11 +5,11 @@
 /**
  * @param {{ exec: Function }} conn  ssh2 client
  * @param {string} command
- * @param {{ maxBytes?: number, timeoutMs?: number }} limits
+ * @param {{ maxBytes?: number, timeoutMs?: number, password?: string }} limits
  * @returns {Promise<{ ok: true, stdout: string, stderr: string, exitCode: number | null, truncated: boolean }
  *   | { ok: false, error: string }>}
  */
-function runCommand(conn, command, { maxBytes = 1024 * 1024, timeoutMs = 8000 } = {}) {
+function runCommand(conn, command, { maxBytes = 1024 * 1024, timeoutMs = 8000, password } = {}) {
   return new Promise((resolve) => {
     let settled = false
     let channel = null
@@ -27,6 +27,7 @@ function runCommand(conn, command, { maxBytes = 1024 * 1024, timeoutMs = 8000 } 
     try {
       conn.exec(command, (err, stream) => {
         if (err) return finish({ ok: false, error: '서버에서 명령을 실행하지 못했습니다.' })
+        if (settled) return stream.close()
         channel = stream
         const out = []
         const errOut = []
@@ -43,6 +44,7 @@ function runCommand(conn, command, { maxBytes = 1024 * 1024, timeoutMs = 8000 } 
           }
           bucket.push(data)
         }
+        stream.on('error', () => finish({ ok: false, error: '서버와 통신하지 못했습니다.' }))
         stream.on('data', take(out))
         stream.stderr.on('data', take(errOut))
         stream.on('exit', (code) => { exitCode = typeof code === 'number' ? code : null })
@@ -53,6 +55,8 @@ function runCommand(conn, command, { maxBytes = 1024 * 1024, timeoutMs = 8000 } 
           exitCode,
           truncated
         }))
+        // A separate SSH exec channel, without a PTY or terminal history. EOF prevents retries.
+        if (password) stream.end(password + '\n')
       })
     } catch {
       finish({ ok: false, error: '서버에서 명령을 실행하지 못했습니다.' })

@@ -180,6 +180,22 @@ const server = new Server({ hostKeys: [fs.readFileSync(keyFile)] }, (client) => 
         const stream = ok()
         // The container panel's list (src/containers/parse.js): a few made-up containers, one stopped
         if (/docker ps/.test(info.command || '')) {
+          if (process.env.E2E_DOCKER_SUDO === '1') {
+            const fail = message => {
+              stream.stderr.write(message)
+              stream.exit(1)
+              stream.end()
+            }
+            if (!info.command.includes('sudo ')) return fail('permission denied')
+            if (info.command.includes('sudo -n')) return fail('sudo: a password is required')
+            stream.once('data', input => {
+              if (input.toString() !== 'test-only\n') return fail('sudo: incorrect password')
+              stream.write('{"Names":"web-nginx","Status":"Up 2 hours"}\n')
+              stream.exit(0)
+              stream.end()
+            })
+            return
+          }
           const all = / -a /.test(info.command)
           const rows = [
             ['a1', 'web-nginx', 'nginx:1.27', 'Up 2 hours', '0.0.0.0:8080->80/tcp'],

@@ -47,6 +47,29 @@ describe('defaultShell', () => {
 })
 
 describe('createLocalShells', () => {
+  it('uses a private browser only for added accounts opened from settings and respects browser overrides', () => {
+    const env = {}
+    const browser = '"C:\\Program Files\\Browser\\chrome.exe" --incognito'
+    const { shells, ptys } = setup({ cwd: tmpdir(), platform: 'win32', env,
+      claudeBrowser: () => browser, claudeProfileRoot: () => tmpdir() })
+    try {
+      const connect = { agent: 'claude', claudeProfileId: 'work', claudeProfileSetup: true, reuseClaudeProfile: true }
+      const first = shells.open(connect)
+      expect(shells.open(connect)).toMatchObject({ id: first.id, reused: true })
+      shells.open({ agent: 'claude', claudeProfileId: 'personal', reuseClaudeProfile: true })
+      shells.open({ agent: 'claude', claudeProfileId: 'default', claudeProfileSetup: true })
+      shells.open({ agent: 'claude' })
+      shells.open({ agent: 'codex' })
+      shells.open({})
+      expect(ptys.map(pty => pty.options.env.BROWSER)).toEqual([browser, undefined, undefined, undefined, undefined, undefined])
+      expect(env).toEqual({})
+      env.Browser = 'custom-opener'
+      shells.open({ ...connect, claudeProfileId: 'another' })
+      expect(ptys.at(-1).options.env.Browser).toBe('custom-opener')
+      expect(ptys.at(-1).options.env.BROWSER).toBeUndefined()
+    } finally { shells.closeAll() }
+  })
+
   it('starts Claude profiles with isolated environments and reuses only the requested account in that folder', () => {
     const cwd = tmpdir()
     const work = join(cwd, 'test-work-profile')

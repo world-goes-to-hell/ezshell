@@ -23,12 +23,17 @@ const LIST_FORMAT = ['ID', 'Names', 'Image', 'Status', 'Ports']
   .replace(/^/, '{')
   .concat('}')
 
+function dockerCommand(sudo) {
+  if (!sudo) return 'docker'
+  return sudo.password ? "sudo -S -p '' -- docker" : 'sudo -n -- docker'
+}
+
 /**
  * `timeout`: a daemon that hangs must not hold the channel. Without docker the mark is printed and
  * the command still succeeds, so "no docker" is told apart from a failure.
  */
-function listCommand({ all = false } = {}) {
-  const ps = `timeout 5 docker ps${all ? ' -a' : ''} --format '${LIST_FORMAT}'`
+function listCommand({ all = false, sudo } = {}) {
+  const ps = `timeout 5 ${dockerCommand(sudo)} ps${all ? ' -a' : ''} --format '${LIST_FORMAT}'`
   return `sh -c "command -v docker >/dev/null 2>&1 || { echo ${NO_DOCKER_MARK}; exit 0; }; ${ps}"`
 }
 
@@ -63,7 +68,7 @@ function readContainerLine(line) {
 function readList({ stdout = '', stderr = '', exitCode = 0 }) {
   if (stdout.includes(NO_DOCKER_MARK)) return { kind: 'no-docker' }
   if (exitCode !== 0) {
-    if (/permission denied/i.test(stderr)) return { kind: 'no-permission' }
+    if (/permission denied|허가 거부|권한이 거부/i.test(stderr)) return { kind: 'no-permission' }
     if (exitCode === 124) return { kind: 'error', message: '도커가 5초 안에 응답하지 않았습니다.' }
     // First line only, and nothing that looks like a path or address is added by the app
     const first = stderr.split('\n').map(line => line.trim()).find(Boolean) || ''
@@ -73,4 +78,4 @@ function readList({ stdout = '', stderr = '', exitCode = 0 }) {
   return { kind: 'list', containers: rows.slice(0, MAX_CONTAINERS), truncated: rows.length > MAX_CONTAINERS }
 }
 
-module.exports = { listCommand, readList, readContainerLine, isContainerName, NO_DOCKER_MARK, MAX_CONTAINERS }
+module.exports = { dockerCommand, listCommand, readList, readContainerLine, isContainerName, NO_DOCKER_MARK, MAX_CONTAINERS }

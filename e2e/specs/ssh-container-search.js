@@ -16,6 +16,20 @@ const { check, finish } = createChecks()
   await unlock(driver)
   check('an SSH tab connects', await connectSsh(driver))
   await js(`document.querySelector('[title^="도커 컨테이너"]').click()`)
+  if (process.env.E2E_DOCKER_SUDO === '1') {
+    const field = `document.querySelector('.container-panel input[type=password]')`
+    const submit = async value => js(`(() => { const el = ${field}; el.value = ${JSON.stringify(value)}; el.form.requestSubmit() })()`)
+    check('permission denied offers sudo', await until(`!!${field}`, 10000))
+    await submit('')
+    check('password required', await until(`document.querySelector('.container-note-error')?.textContent.includes('입력하세요')`))
+    await submit('wrong')
+    check('failed password is cleared', await until(`document.querySelector('.container-note-error')?.textContent.includes('실패') && ${field}.value === ''`))
+    await submit('test-only')
+    check('sudo lists containers', await until(`document.querySelector('.container-name')?.textContent === 'web-nginx'`))
+    await js(`document.querySelector('.container-panel .container-search button').click()`)
+    check('sudo can be released', await until(`!!${field}`))
+    return finish()
+  }
   check('the panel lists the containers', await until(`document.querySelectorAll('.container-panel .container-row').length === 5`, 10000), JSON.stringify(await names()))
   const before = await names()
 

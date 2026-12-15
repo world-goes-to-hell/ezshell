@@ -9,7 +9,7 @@ import { useFolderDropTargets, FILE_LIST_DRAG_TYPE } from '../../hooks/useFolder
 import { sortFileItems, nextSort, DEFAULT_SORT, type FileSort, type FileSortKey } from '../../lib/fileSort'
 import { RiFolderFill, RiArrowUpSFill, RiUploadLine, RiDownloadLine } from 'react-icons/ri'
 import { InlineNameInput } from './InlineNameInput'
-import { FileListHeader } from './FileListHeader'
+import { FileListHeader, useFileColumnWidths } from './FileListHeader'
 import { getFileIcon } from './fileIcons'
 import { TransferMarkBadge, transferMarkClass } from './TransferMarkBadge'
 import { transferMarksFor } from '../../lib/transferMarks'
@@ -81,6 +81,7 @@ export function FileList({
   const [contextMenu, setContextMenu] = useState<ContextMenuState>({ visible: false, x: 0, y: 0, file: null })
   const contextMenuRef = useRef<HTMLDivElement>(null)
   const fileListRef = useRef<HTMLDivElement>(null)
+  const resizeColumn = useFileColumnWidths(type, fileListRef)
   // One wheel notch scrolls 2 rows instead of the browser's ~4
   useWheelRowScroll(fileListRef, '.file-item')
   // Mouse thumb buttons (and Alt+Left / Alt+Right): back / forward through visited directories
@@ -522,7 +523,7 @@ export function FileList({
           <span>{loadingCount ? `불러오는 중… ${loadingCount.toLocaleString()}개` : '불러오는 중…'}</span>
         </div>
       )}
-      <FileListHeader type={type} sort={sort} onSort={handleSort} />
+      <FileListHeader type={type} sort={sort} onSort={handleSort} resizeColumn={resizeColumn} />
       {isIncomingDrag && onDrop && (
         <div
           className={`file-list-drop-here ${isDropHereHot ? 'is-hot' : ''}`}

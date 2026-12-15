@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createBrowserImportSources } from './browserImportSources.js'
+import { createBrowserImportSources, privateBrowserCommand } from './browserImportSources.js'
 
 let home, env, launch, sources
 
@@ -30,6 +30,20 @@ beforeEach(() => {
   sources = createBrowserImportSources({ platform: 'win32', home, env, launch })
 })
 afterEach(() => fs.rmSync(home, { recursive: true, force: true }))
+
+describe('private browser for Claude Code', () => {
+  it('prefers the default browser, quotes paths and skips missing installations', () => {
+    const command = name => privateBrowserCommand(name, { platform: 'win32', home, env })
+    expect(command('Google Chrome')).toBeUndefined()
+    const firefox = file(path.join(env['ProgramFiles(x86)'], 'Mozilla Firefox', 'firefox.exe'))
+    expect(command('Google Chrome')).toBe(`"${firefox}" -private-window`)
+    const chrome = file(path.join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    const edge = file(path.join(env['ProgramFiles(x86)'], 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
+    expect(command('Microsoft Edge')).toBe(`"${edge}" --inprivate`)
+    expect(command('Firefox')).toBe(`"${firefox}" -private-window`)
+    expect(command('')).toBe(`"${chrome}" --incognito`)
+  })
+})
 
 describe('browser import sources', () => {
   it('lists installed profiles using display names and opens the selected Chrome profile', async () => {

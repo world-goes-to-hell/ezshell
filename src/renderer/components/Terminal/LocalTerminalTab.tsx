@@ -297,17 +297,6 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
         }
         return false
       }
-      // Shift+Enter adds a line in Claude Code / Codex (xterm would send the same Enter key as plain Enter)
-      const newline = agentNewlineFor(event, () => useAgentMessagesStore.getState().snapshot.agents
-        .some(agent => agent.active && agent.shellId === shellId && (agent.kind === 'claude' || agent.kind === 'codex')))
-      if (newline) {
-        if (event.type === 'keydown') {
-          event.preventDefault()
-          if (deferredInput) deferredInput.push(newline)
-          else write(newline)
-        }
-        return false
-      }
       // Ctrl+C with a selection copies instead of interrupting
       if (event.ctrlKey && event.key === 'c' && event.type === 'keydown') {
         const selection = terminal.getSelection()
@@ -326,9 +315,23 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       if (commandHistory.handleKeyEvent(event)) return false
       return true
     })
+    // xterm flushes pending IME text after the custom key handler but before onKey.
+    // Replace only the Enter emitted immediately after onKey, after the final syllable.
+    let agentNewline: string | null = null
+    terminal.onKey(({ key, domEvent }) => {
+      agentNewline = key === '\r' ? agentNewlineFor(domEvent, () => useAgentMessagesStore.getState().snapshot.agents
+        .some(agent => agent.active && agent.shellId === shellId && (agent.kind === 'claude' || agent.kind === 'codex'))) : null
+    })
     // The right button opens the app's menu: not reported to the agent too (Codex pastes on it)
     const withoutRightClick = createRightClickFilter()
     terminal.onData((raw) => {
+      const newline = agentNewline
+      agentNewline = null
+      if (newline && raw === '\r') {
+        if (deferredInput) deferredInput.push(newline)
+        else write(newline)
+        return
+      }
       const data = withoutRightClick(raw)
       if (!data) return
       if (deferredInput) deferredInput.push(data)

@@ -437,6 +437,8 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const previewUrls = useRef(new Map<string, string>())
   const [pasting, setPasting] = useState(false)
   const [sending, setSending] = useState(false)
+  const [typingAhead, setTypingAhead] = useState(false)
+  const nextSend = useRef<{ key: string; draft: string } | null>(null)
   const sendPending = useRef(false)
   const [stopping, setStopping] = useState(false)
   const stopPending = useRef(false)
@@ -932,7 +934,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     const read = source === 'clipboard'
       ? window.electronAPI.agentChatReadClipboard
       : source === 'drop' ? (dropImages && ((id: string) => dropImages(id, dropped))) : window.electronAPI.agentChatPickImages
-    if (!read || box.readOnly || pastePending.current || sendPending.current) return
+    if (!read || box.readOnly || pastePending.current || (sendPending.current && !typingAhead)) return
     const errorTitle = source === 'clipboard' ? '붙여넣기 실패' : '이미지 첨부 실패'
     const { value: original, selectionStart, selectionEnd } = box
     // Keep cut references available for text paste. Reclaim unused files when adding more images.
@@ -1076,6 +1078,10 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     resetQuestionPosition()
     followAfterSend()
     setSending(true)
+    // The PTY can take seconds to consume a paste. A plain send owns no
+    // attachments or quotes, so the cleared editor can accept a new draft.
+    const allowNext = Boolean(interactiveKind && consumesDraft && !attachments.length && !quotes.length && !isSlashCommand(text))
+    setTypingAhead(allowNext)
     if (consumesDraft) setDraft('')
     const { echoSend, acceptSend, confirmSend, discardSend } = useAgentChatStore.getState()
     const queued = status === 'working'
@@ -1083,7 +1089,8 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     const restoreDraft = () => {
       if (retry) return
       discardSend(shellId, sendId)
-      if (consumesDraft) setDraft(draft)
+      nextSend.current = null
+      if (consumesDraft) setDraft(current => current ? draftWithTakenBack([draft], current) : draft)
     }
     try {
       const api = window.electronAPI
@@ -1098,7 +1105,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
           if (login) await watchCommand(sendId)
           else void watchCommand(sendId)
         }
-        if (consumesDraft) {
+        if (consumesDraft && !allowNext) {
           setQuoteDraft(current => current?.key === quoteKey ? null : current)
           for (const { id } of attachments) releaseAttachment(id)
           setAttachments([])
@@ -1119,10 +1126,30 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
       toast.error('보내지 못했습니다', '에이전트에 연결할 수 없습니다.')
     } finally {
       sendPending.current = false
+      setTypingAhead(false)
       setSending(false)
-      boxRef.current?.focus()
+      if (document.activeElement === document.body || coverRef.current?.contains(document.activeElement)) boxRef.current?.focus()
     }
   }
+
+  const submitDraft = () => {
+    if (typingAhead && sendPending.current) {
+      if (!pastePending.current && !attachments.length && draft.trim() && !isSlashCommand(draft)) {
+        nextSend.current = { key: quoteKey, draft }
+      }
+      return
+    }
+    void send()
+  }
+  const flushNext = useEffectEvent(() => {
+    const pending = nextSend.current
+    nextSend.current = null
+    if (pending?.key === quoteKey && pending.draft === draft && canReply && !attachments.length && !quotes.length) void send()
+  })
+  useLayoutEffect(() => {
+    if (composerBlocked || stopping || isOver) nextSend.current = null
+    else if (!sending) flushNext()
+  }, [sending, composerBlocked, stopping, isOver])
 
   const stop = async () => {
     const snapshot = useAgentChatStore.getState().chats.get(shellId)
@@ -1234,7 +1261,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
       if (!event.repeat) void readIntoDraft(event.currentTarget, 'clipboard')
     } else if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault()
-      void send()
+      if (!event.repeat) submitDraft()
     }
   }
 
@@ -1550,10 +1577,11 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               className="agent-chat-input"
               value={draft}
               rows={1}
-              readOnly={sending || composerBlocked}
+              readOnly={(sending && !typingAhead) || composerBlocked}
               aria-disabled={composerBlocked || undefined}
               placeholder={`${agentName}에게 보내기 (Enter 보내기, Shift+Enter 줄바꿈)`}
               onChange={event => {
+                nextSend.current = null
                 setDraft(event.currentTarget.value)
                 setCaret(event.currentTarget.selectionStart)
                 setClosedCompletion(null)
@@ -1571,7 +1599,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
                 <RiStopCircleLine aria-hidden /> 중지
               </button>
             )}
-            <button type="button" className="agent-chat-send" onClick={() => void send()} disabled={composerBlocked || (antigravity && !canReply) || Boolean(quoteProblem) || (!draftImages.text && !draftImages.images.length) || sending || stopping || Boolean(changingSpeed) || pasting} title="보내기 (Enter)">
+            <button type="button" className="agent-chat-send" onClick={submitDraft} disabled={composerBlocked || (antigravity && !canReply) || Boolean(quoteProblem) || (!draftImages.text && !draftImages.images.length) || (sending && (!typingAhead || !!attachments.length || isSlashCommand(draft))) || stopping || Boolean(changingSpeed) || pasting} title="보내기 (Enter)">
               {sending || pasting ? <RiLoader4Line className="agent-chat-spin" aria-hidden /> : <RiSendPlane2Line aria-hidden />}
             </button>
           </div>

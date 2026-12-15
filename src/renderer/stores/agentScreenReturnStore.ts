@@ -12,12 +12,12 @@ const STEADY_READS = 2
 const GIVE_UP_MS = 30 * 60_000
 const LOGIN_DRAW_MS = 1800
 
-type ScreenReturn = { login: boolean; continueLogin: boolean; keepChat: boolean }
+type ScreenReturn = { login: boolean; continueLogin: boolean; keepChat: boolean; accountSwitch: boolean }
 
 interface AgentScreenReturnState {
   /** Shell id → the terminal screen the pane is waiting for */
   returns: ReadonlyMap<string, ScreenReturn>
-  begin: (shellId: string, login?: boolean) => void
+  begin: (shellId: string, reason?: boolean | 'account-switch') => void
   /** Back to the chat now (button), or stay in the terminal (`back` false) */
   end: (shellId: string, back: boolean) => void
 }
@@ -44,13 +44,15 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
 
   return {
     returns: new Map(),
-    begin(shellId, login = false) {
+    begin(shellId, reason = false) {
+      const login = reason === true
+      const accountSwitch = reason === 'account-switch'
       const read = window.electronAPI.agentChatScreenState
       if (!read) return
       stop(shellId)
       const started = Date.now()
       // Authentication can take a while. Keep the chat and its draft images mounted behind the terminal.
-      const initial: ScreenReturn = { login, continueLogin: false, keepChat: login }
+      const initial: ScreenReturn = { login, continueLogin: false, keepChat: login, accountSwitch }
       set({ returns: new Map(get().returns).set(shellId, initial) })
       let steady = 0
       let reading = false
@@ -66,7 +68,7 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
           if (!screen) return get().end(shellId, false)
           const previous = get().returns.get(shellId)
           if (!previous) return
-          const next = { ...previous, login: previous.login || Boolean(screen.loginStage), continueLogin: screen.loginStage === 'continue' }
+          const next = { ...previous, login: (!accountSwitch && previous.login) || Boolean(screen.loginStage), continueLogin: screen.loginStage === 'continue' }
           if (next.login !== previous.login || next.continueLogin !== previous.continueLogin) {
             set({ returns: new Map(get().returns).set(shellId, next) })
           }

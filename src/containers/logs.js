@@ -6,7 +6,7 @@
 // Lines are joined without repeats by the timestamp docker puts before each line: a look asks from
 // the last timestamp seen (docker includes that instant) and lines not after it are dropped.
 
-const { isContainerName } = require('./parse.js')
+const { dockerCommand, isContainerName } = require('./parse.js')
 const { runCommand } = require('./exec.js')
 
 const FIRST_LINES = 500
@@ -20,11 +20,11 @@ const STAMPED_LINE = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+
 const isStamp = (value) => typeof value === 'string' && STAMP.test(value)
 
 /** stderr is joined in: docker hands a container's stderr back on stderr, and both are its log */
-function logCommand({ name, since, tail }) {
+function logCommand({ name, since, tail, sudo }) {
   if (!isContainerName(name)) throw new Error('bad container name')
   if (since !== undefined && since !== null && !isStamp(since)) throw new Error('bad timestamp')
   const lines = Math.min(LOOK_LINES, Math.max(1, Math.floor(Number(tail)) || FIRST_LINES))
-  return `sh -c "timeout 5 docker logs --timestamps --tail ${lines}${since ? ` --since ${since}` : ''} ${name} 2>&1"`
+  return `sh -c "timeout 5 ${dockerCommand(sudo)} logs --timestamps --tail ${lines}${since ? ` --since ${since}` : ''} ${name} 2>&1"`
 }
 
 /** Fraction padded to nine digits so two stamps compare as text */
@@ -66,9 +66,9 @@ function readLog(output, { after = null, isCut = false } = {}) {
 }
 
 /**
- * @param {{ connectionOf: (sessionId: string) => object | null }} deps
+ * @param {{ connectionOf: (sessionId: string) => object | null, sudoFor?: Function }} deps
  */
-function createContainerLogs({ connectionOf }) {
+function createContainerLogs({ connectionOf, sudoFor }) {
   /**
    * One look. `since` null: the last lines of the log (the first look).
    * @returns {Promise<{ ok: true, text: string, last: string | null, lines: number } | { ok: false, error: string }>}
@@ -76,17 +76,19 @@ function createContainerLogs({ connectionOf }) {
   async function read(sessionId, name, { since = null } = {}) {
     const conn = connectionOf(sessionId)
     if (!conn) return { ok: false, error: '탭의 연결이 끊겼습니다.' }
+    const sudo = sudoFor?.(sessionId, name)
     let command
     try {
-      command = logCommand({ name, since, tail: since ? LOOK_LINES : FIRST_LINES })
+      command = logCommand({ name, since, sudo, tail: since ? LOOK_LINES : FIRST_LINES })
     } catch {
       return { ok: false, error: '컨테이너 로그를 읽지 못했습니다.' }
     }
-    const ran = await runCommand(conn, command, { maxBytes: MAX_BYTES, timeoutMs: LOOK_TIMEOUT_MS })
+    const ran = await runCommand(conn, command, { password: sudo?.password, maxBytes: MAX_BYTES, timeoutMs: LOOK_TIMEOUT_MS })
     if (!ran.ok) return { ok: false, error: ran.error }
     if (ran.exitCode !== 0 && !ran.truncated) {
       if (ran.exitCode === 124) return { ok: false, error: '도커가 5초 안에 응답하지 않았습니다.' }
       if (/no such container/i.test(ran.stdout)) return { ok: false, error: '컨테이너가 없어졌습니다.' }
+      if (sudo) return { ok: false, error: 'sudo로 로그를 읽지 못했습니다. docker logs 실행 권한을 확인하세요.' }
       if (/permission denied/i.test(ran.stdout)) return { ok: false, error: '이 계정은 도커를 쓸 권한이 없습니다.' }
       return { ok: false, error: '컨테이너 로그를 읽지 못했습니다.' }
     }

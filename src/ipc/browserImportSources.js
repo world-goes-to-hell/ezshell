@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process')
 const { createHash } = require('node:crypto')
 const fs = require('node:fs/promises')
+const { statSync } = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
@@ -116,6 +117,23 @@ function installPaths(browser, platform, home, env) {
   return null
 }
 
+// Claude Code appends the OAuth URL as a separate argument to BROWSER.
+// Only use installed executables, never the protocol handler's command string.
+function privateBrowserCommand(defaultName, { platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  const flags = { chrome: '--incognito', edge: '--inprivate', firefox: '-private-window' }
+  const preferred = browsers.find(browser => defaultName.toLowerCase().includes(browser.id))
+  for (const browser of new Set([preferred, ...browsers])) {
+    if (!browser) continue
+    const paths = installPaths(browser, platform, home, env)
+    for (const exe of new Set(paths?.executables)) {
+      if (!path.isAbsolute(exe) || /["\r\n]/.test(exe)) continue
+      try {
+        if (statSync(exe, { throwIfNoEntry: false })?.isFile()) return `"${exe}" ${flags[browser.id]}`
+      } catch { /* Try another installation. */ }
+    }
+  }
+}
+
 function launchBrowser(executable, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { detached: true, stdio: 'ignore' })
@@ -185,4 +203,4 @@ function createBrowserImportSources({ platform = process.platform, home = os.hom
   }
 }
 
-module.exports = { createBrowserImportSources }
+module.exports = { createBrowserImportSources, privateBrowserCommand }

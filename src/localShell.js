@@ -129,7 +129,7 @@ const powershellClaudeProfile = CLAUDE_PROFILE_AUTH_ENV.map(key => `Remove-Item 
 const posixClaudeProfile = 'env ' + CLAUDE_PROFILE_AUTH_ENV.map(key => '-u ' + key).join(' ') +
   ' "CLAUDE_CONFIG_DIR=$EZSHELL_CLAUDE_PROFILE_ROOT" ';
 
-function localTerminalEnvironment(env, platform) {
+function localTerminalEnvironment(env, platform, browserCommand) {
   const shellEnv = { ...env };
   for (const key of Object.keys(shellEnv)) {
     if (AGENT_SESSION_MARKERS.has(key.toUpperCase())) delete shellEnv[key];
@@ -144,6 +144,11 @@ function localTerminalEnvironment(env, platform) {
   }
   shellEnv[termKey] = TERMINAL_TYPE;
   shellEnv[envKey('COLORTERM')] = 'truecolor';
+  // The account setup terminal uses Claude Code's browser opener. Respect explicit overrides.
+  if (browserCommand && !shellEnv[envKey('BROWSER')]) {
+    const browser = browserCommand();
+    if (browser) shellEnv[envKey('BROWSER')] = browser;
+  }
   return shellEnv;
 }
 
@@ -703,6 +708,7 @@ function createLocalShells({
   timedProcessTree = () => processList({ platform }), commandLine = pid => processCommandLine(pid, { platform }),
   readArguments = pid => processArguments(pid, { platform }),
   readClaudeSessions, claudeProfileRoot = () => undefined, onInboxDraftBlocked, antigravityRoot = antigravityBrainRoot(),
+  claudeBrowser = () => undefined,
   killTrees = pids => killProcessTreesSync(pids, platform),
   // The session host (src/sessionHost/client.js): shells opened there outlive an app restarting for an update
   host = null,
@@ -1256,7 +1262,7 @@ function createLocalShells({
   }
 
   // Launch mode is supplied by the main process, outside the options received over local-shell-open.
-  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile } = {},
+  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile, claudeProfileSetup } = {},
     { codexMode, restartFlags } = {}) {
     const previous = replacementFor === undefined ? undefined : shells.get(replacementFor);
     if (replacementFor !== undefined) {
@@ -1285,7 +1291,8 @@ function createLocalShells({
     const args = shellArgs(shell, agent, platform, Boolean(agents), resume, codexHooks, automatic, Boolean(configDir), codexMode, restartFlags);
     const columns = previous?.cols ?? size(cols, 80);
     const lines = previous?.rows ?? size(rows, 24);
-    const shellEnv = localTerminalEnvironment(env, platform);
+    const setupProfile = configDir && claudeProfileSetup === true && !resume && !automatic;
+    const shellEnv = localTerminalEnvironment(env, platform, setupProfile ? claudeBrowser : undefined);
     if (configDir) {
       // A named subscription must not inherit a different credential store, API key or provider.
       for (const key of Object.keys(shellEnv)) {

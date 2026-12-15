@@ -33,7 +33,7 @@ export function ClaudeProfilesSettings({ onOpen }: { onOpen: () => void }) {
           {profile.id !== 'default' && <button type="button" className="btn-secondary" disabled={busy}
             onClick={() => { setEditing(profile); setName(profile.name); setError('') }}>이름 변경</button>}
           <button type="button" className="btn-secondary" disabled={busy} aria-label={`${profile.name} 열기`}
-            onClick={() => { onOpen(); openClaudeProfile({ profileId: profile.id }) }}>열기</button>
+            onClick={() => { onOpen(); openClaudeProfile({ profileId: profile.id, mode: 'settings' }) }}>열기</button>
         </li>)}
       </ul>
       <form onSubmit={submit}>

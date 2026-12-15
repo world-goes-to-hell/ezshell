@@ -7,7 +7,7 @@ import { isChatShown } from '../stores/agentChatStore'
 import { getLocalPaneShellId } from './localPaneShells'
 import { MAIN_PANE, paneIds, type PaneId } from './splitTree'
 import { swapPaneShell } from './agentSessionDrop'
-import { queueChatView } from './pendingChatViews'
+import { useAgentScreenReturnStore } from '../stores/agentScreenReturnStore'
 
 const PANE_CHANGED = '칸의 셸이 바뀌었습니다. 다시 시도해 주세요.'
 
@@ -28,6 +28,7 @@ export async function continueUnderClaudeProfile(shellId: string, profileId: str
   const chat = isChatShown(shellId)
   const result = await swapPaneShell(place.tabId, { pane: place.pane, shellId }, () => switchInPlace({ shellId, profileId }), PANE_CHANGED)
   if (!result.ok) return result
-  if (chat) queueChatView(place.tabId, place.pane)
+  // Registration can precede Claude's startup choices. Leave them visible until the composer returns.
+  if (chat && result.id) useAgentScreenReturnStore.getState().begin(result.id, 'account-switch')
   return { ok: true }
 }

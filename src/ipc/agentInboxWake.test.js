@@ -1512,6 +1512,53 @@ describe('a line sent from the chat view (submitText)', () => {
       await vi.advanceTimersByTimeAsync(1)
     }
 
+    it.each([['claude', claudeDraft], ['codex', codexDraft]])('%s serializes chat behind an inbox notice and its stale frame', async (kind, frame) => {
+      const { write, state } = setup(kind)
+      state.ids = ['one']
+      await paint(frame(''))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(write.mock.calls).toEqual([[paste]])
+      const sent = wake.submitText('다음 질문')
+      await paint(frame(PROMPT))
+      await vi.advanceTimersByTimeAsync(650)
+      expect(write.mock.calls).toEqual([[paste], ['\r']])
+      await paint(frame(PROMPT))
+      expect(write).toHaveBeenCalledTimes(2)
+      await paint(frame(''))
+      expect(write).toHaveBeenLastCalledWith(bracketedPaste('다음 질문'))
+      await paint(frame('다음 질문'))
+      await vi.advanceTimersByTimeAsync(750)
+      await expect(sent).resolves.toEqual({ ok: true })
+      expect(write.mock.calls).toEqual([[paste], ['\r'], [bracketedPaste('다음 질문')], ['\r']])
+    })
+
+    it('cancels the chat waiting behind a notice on direct terminal input', async () => {
+      const { write, state } = setup('codex')
+      state.ids = ['one']
+      await paint(codexDraft(''))
+      await vi.advanceTimersByTimeAsync(100)
+      const sent = wake.submitText('보류')
+      wake.userInput('x')
+      await expect(sent).resolves.toEqual({ ok: false, reason: 'interrupted' })
+      await paint(codexDraft('x'))
+      await vi.advanceTimersByTimeAsync(2200)
+      expect(write.mock.calls).toEqual([[paste]])
+    })
+
+    it('never submits a timed-out chat when the inbox notice clears later', async () => {
+      const { write, state } = setup('codex')
+      state.ids = ['one']
+      await paint(codexDraft(''))
+      await vi.advanceTimersByTimeAsync(100)
+      await paint(codexDraft(PROMPT))
+      await vi.advanceTimersByTimeAsync(650)
+      const sent = wake.submitText('보류')
+      await vi.advanceTimersByTimeAsync(2100)
+      await expect(sent).resolves.toEqual({ ok: false, reason: 'busy' })
+      await paint(codexDraft(''))
+      expect(write.mock.calls).toEqual([[paste], ['\r']])
+    })
+
     it.each(['', 'Look at this image.'])('waits after the last Codex image paste with body %j', async body => {
       const { rawWrite } = chatSetup('codex')
       const file = 'C:\\Temp\\one.png'

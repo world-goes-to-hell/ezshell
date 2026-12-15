@@ -2,6 +2,14 @@
 
 [공통 작업 규칙과 기능별 목록](../../CLAUDE.md)
 
+### 연속 입력
+
+Claude·Codex에 일반 글을 보내는 중에도 다음 글을 작성할 수 있다. 다음 일반 글에 Enter를 누르면 앞 전송이 성공한 뒤 같은 대화에서 한 번만 보낸다. 기다리던 글을 수정하면 예약이 취소된다. 앞 전송이 실패하면 두 글을 줄바꿈으로 구분해 초안에 돌려놓는다. 첨부·인용·슬래시 명령을 전송하는 동안에는 입력을 잠근다.
+
+받은편지함 알림을 입력하는 중에 채팅을 보내면 알림을 제출하고 빈 입력칸이 다시 그려질 때까지 최대 2초 기다린다. 시간이 지나거나 사용자가 터미널에 직접 입력하면 대기 요청을 취소한다. 이미 보낸 Enter를 재시도하지 않는다.
+
+### 동작 방식
+
 로컬 터미널 칸에서 돌고 있는 Claude Code·Codex 를 그 칸 위에 덮는 채팅 화면으로 본다 (`AgentChat/AgentChatCover.tsx`). 셸·에이전트는 그대로 돌고 xterm 도 아래에 마운트된 채라, 언제든 터미널로 돌아간다. 전환은 우클릭 `채팅 모드`(채팅에서는 우클릭 `터미널 모드`), 단축키 `Ctrl+Shift+F11`(`toggle-agent-chat`, 설정에서 바꿈. 터미널·채팅 입력칸 안에서 눌리므로 앱 전체 처리기가 아니라 칸이 직접 받는다: `lib/shortcutMatch.ts`), 머리줄 `터미널` 버튼. Orca(MIT) 의 terminal-backed native chat 을 참고했고, Orca 와 달리 한 탭의 모든 칸이 동시에 채팅일 수 있다. 설계·진행: `docs/plan/2026-11-19-agent-chat-view.md`. 시험: `local-agent-chat` 명세 (`e2e/support/agentChatApp.js`).
 - 보기 상태는 칸이 아니라 셸 id 에 둔다 (`stores/agentChatStore.ts`). 칸 자리 바꾸기·탭으로 빼기·병합·창 새로고침 뒤에도 따라간다. 잠그면 모두 터미널로 돌아가고 대화를 지운다 (`App.tsx` 의 잠금 effect, main 은 `agentChats.closeAll()`).
 - main 은 `src/agentChat/`: 셸 → 에이전트(메시지 목록) → 세션 id(사용량 보고: Claude 상태 줄의 `session_id`, Codex 는 `codexUsageWatcher.fileOf`) → 기록 파일. 끝 2MB 를 읽고, 0.5초마다 `stat` 해서 늘어난 부분만 읽고, 위로 올리면 앞 2MB 씩 더 읽는다. 줄 해석은 허용 목록 방식이다 (Claude 는 같은 `message.id` 의 블록이 한 줄씩, Codex 는 `item_completed` 만): 모르는 줄 종류는 버린다. 화면에는 잘라 낸 항목만(`items.js` 의 `LIMITS`) `agent-chat-frame` 으로 간다. 파일 경로는 보내지 않는다.
@@ -56,8 +64,12 @@
 
 설정의 `Claude 계정`에서 이름을 추가하고 연다. 초기 로그인은 Claude Code 터미널에서 진행한다. 채팅 머리줄에서는 현재 계정 이름을 보고 전환할 수 있다. 메뉴는 다른 계정마다 두 항목을 둔다.
 
-- `이 대화를 이어서`: 지금 칸의 대화를 그 계정으로 이어 간다. main(`claude-profile-switch-in-place`, `src/agentChat/claudeAccountSwitch.js`)이 셸에서 확인한 세션 ID(훅·프로세스 확인)로 원본을 정한다. Claude 가 쉬는 상태일 때만 진행한다. 대화 기록 `projects/<폴더>/<세션>.jsonl` 과 같은 이름의 세션 폴더를 대상 계정 폴더의 같은 위치로 복사한 뒤(`claudeTranscriptCopy.js`), `--resume <세션>` 으로 새 셸을 연다(`replacementFor`). 화면은 기록 끌어 놓기와 같은 `swapPaneShell` 로 칸의 셸을 바꾸고 옛 셸을 닫는다. 채팅 보기였으면 새 Claude 가 등록된 뒤 다시 채팅으로 보인다. 칸의 역할 이름도 새 에이전트로 옮긴다. 바꾸면 안 되는 것: 복사 경로는 두 계정 루트와 UUID 로만 만들고, 링크(심볼릭 링크·정션)는 따라가지 않는다. 대상에 같은 세션이 있으면 덮어쓰지 않고 `.before-<시각>` 이름으로 남긴다. 원래 계정에는 바꾸기 직전까지의 기록이 그대로 남는다. 다른 계정은 프롬프트 캐시가 없어 첫 질문에서 대화 전체를 다시 읽는다. [계획과 실측](../plan/2026-11-27-claude-account-switch-in-place.md)
+- `이 대화를 이어서`: 지금 칸의 대화를 그 계정으로 이어 간다. main(`claude-profile-switch-in-place`, `src/agentChat/claudeAccountSwitch.js`)이 셸에서 확인한 세션 ID(훅·프로세스 확인)로 원본을 정한다. Claude 가 쉬는 상태일 때만 진행한다. 대화 기록 `projects/<폴더>/<세션>.jsonl` 과 같은 이름의 세션 폴더를 대상 계정 폴더의 같은 위치로 복사한 뒤(`claudeTranscriptCopy.js`), `--resume <세션>` 으로 새 셸을 연다(`replacementFor`). 화면은 기록 끌어 놓기와 같은 `swapPaneShell` 로 칸의 셸을 바꾸고 옛 셸을 닫는다. 칸의 역할 이름도 새 에이전트로 옮긴다. 바꾸면 안 되는 것: 복사 경로는 두 계정 루트와 UUID 로만 만들고, 링크(심볼릭 링크·정션)는 따라가지 않는다. 대상에 같은 세션이 있으면 덮어쓰지 않고 `.before-<시각>` 이름으로 남긴다. 원래 계정에는 바꾸기 직전까지의 기록이 그대로 남는다. 다른 계정은 프롬프트 캐시가 없어 첫 질문에서 대화 전체를 다시 읽는다. [계획과 실측](../plan/2026-11-27-claude-account-switch-in-place.md)
 - `새 세션`: 같은 작업 폴더에 해당 계정이 열려 있으면 그 칸에 포커스를 주고, 없으면 새 터미널 탭에서 실행한다.
+
+채팅에서 계정을 바꾸면 새 Claude의 선택 화면이나 로그인 안내를 터미널에서 직접 처리한다. `agentScreenReturnStore`가 로그인과 승인 요청이 없는 입력창을 두 번 연속 확인하면 채팅으로 돌아간다. 사용자가 터미널에 머물기를 선택하면 자동 복귀를 취소한다.
+
+- 설정의 `계정 추가`는 이름을 저장한다. Windows와 macOS에서 추가한 계정 옆의 `열기`로 새 터미널을 시작할 때만 `claudeProfileSetup`을 전달해 그 프로세스의 `BROWSER`에 비공개 창 실행 명령을 지정한다. 기본 계정, 채팅 메뉴의 전환, 기록 복원, 이미 실행 중인 터미널의 환경은 유지한다. Chrome, Edge, Firefox 중 기본 브라우저를 우선한다. 사용자가 이미 `BROWSER`를 지정했거나 지원 브라우저를 찾지 못하면 기존 동작을 유지한다. 같은 세션에서 이 값을 사용하는 다른 링크도 비공개 창으로 열릴 수 있다. 이전 비공개 창에 로그인한 계정이 남아 있다면 해당 브라우저의 비공개 창을 모두 닫고 다시 로그인한다.
 
 - main은 `claude-profiles.json`에 이름과 ID를 저장한다. 추가 계정은 ID별 폴더를 해당 Claude 실행의 `CLAUDE_CONFIG_DIR`로 지정한다. 이 폴더의 인증 정보와 설정은 Claude Code가 관리한다. 계정 선택 IPC는 잠금 해제 상태의 본창 주 프레임에서 받으며, 화면으로는 이름과 ID를 돌려준다.
 - 채팅 기록과 사용자 슬래시 명령은 해당 셸의 프로필 폴더에서 찾고, 질문별 Claude 한도는 프로필별 상태 줄 보고로 계산한다. 기록 목록과 탭 복원은 `claude:<프로필 ID>:<세션 ID>`로 지정한다. 기본 계정과 Codex는 기존 기록 키를 쓴다. Windows 세션 보관 프로세스로 셸을 이어 붙일 때도 프로필 ID를 함께 넘긴다.

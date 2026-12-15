@@ -51,6 +51,7 @@ const { registerDbIpc } = require('./src/dbClient/ipc.js');
 const { createDbConnections } = require('./src/dbClient/connections.js');
 const { createDiscoveryCache } = require('./src/dbClient/discovery.js');
 const { createLocalShells } = require('./src/localShell.js');
+const { privateBrowserCommand } = require('./src/ipc/browserImportSources.js');
 const { isLocalFilePath } = require('./src/localKeyPath.js');
 // Programs installed after the app started: their PATH folders are read from the registry before a local
 // shell opens and on window focus (docs/plan/2026-11-30-fresh-path-for-shells.md)
@@ -540,7 +541,7 @@ const remoteDocuments = createRemoteDocuments({
   // Files on this PC (the workspace panel) open in the same windows
   localFiles: { read: localRead, fileAt: localGit.fileAt, fileHistory: localGit.fileHistory },
   // A container's log is shown in the same window as a followed file (src/containers/logs.js)
-  containerLogs: createContainerLogs({ connectionOf: (sessionId) => sshConnections.get(sessionId)?.conn || null }),
+  containerLogs: createContainerLogs({ sudoFor: (id, name) => containers.sudoFor(id, name), connectionOf: (sessionId) => sshConnections.get(sessionId)?.conn || null }),
   openSftp: (sessionId) => new Promise((resolve, reject) => {
     const session = sshConnections.get(sessionId);
     if (!session || !session.conn) return reject(Object.assign(new Error('no connection'), { code: 'NO_CONNECTION' }));
@@ -1147,6 +1148,7 @@ function getLocalShells() {
           .then(sessions => sessions.map(session => ({ ...session, claudeProfileId: id }))))
       ])).flat(),
       claudeProfileRoot: claudeProfiles.rootFor,
+      claudeBrowser: () => privateBrowserCommand(app.getApplicationNameForProtocol('https:')),
       host: sessionHost,
       runtimeExe: () => sessionRuntime.current()?.exe ?? null
     });
@@ -2079,6 +2081,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   agentMessageStore.lock();
   currentMasterPassword = null;
   isAppLocked = true;
+  containers.clear();
   projectHud.close();
   rocketChat.clear();
   runtimes.cancel();
@@ -2183,6 +2186,7 @@ ipcMain.handle('reset-master-password', async () => {
 
   currentMasterPassword = null;
   isAppLocked = true;
+  containers.clear();
   projectHud.close();
   rocketChat.clear();
   runtimes.cancel();

@@ -65,9 +65,60 @@
   padding: 0;
 }
 
+/* The name fills the original free space until explicitly resized. Changing a later
+   column must not move its own left edge. Include row padding and 8px gaps. */
+.local-pane .file-list {
+  --sftp-other: calc(20px + 16px + var(--sftp-col-mtime) + var(--sftp-col-size));
+  --sftp-auto-name: max(100px, 100% - 20px - 16px - 100px - 72px);
+}
+
+.remote-pane .file-list {
+  --sftp-other: calc(20px + 32px + var(--sftp-col-owner) + var(--sftp-col-permissions) + var(--sftp-col-mtime) + var(--sftp-col-size));
+  --sftp-auto-name: max(100px, 100% - 20px - 32px - 88px - 88px - 100px - 72px);
+}
+
+.file-list {
+  --sftp-row-width: calc(var(--sftp-col-name, var(--sftp-auto-name)) + var(--sftp-other));
+  overflow-x: auto;
+}
+
+.file-list > :is(.file-rows, .file-item) {
+  width: var(--sftp-row-width);
+}
+
+.file-list :is(.file-mtime, .file-size, .file-permissions) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-column-handle {
+  flex: 0 0 8px;
+  height: 28px;
+  margin: 0 -8px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.file-column-handle::after {
+  content: '';
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+}
+
+.file-column-handle:is(:hover, :active, :focus-visible)::after {
+  width: 2px;
+  height: 22px;
+  background: var(--accent);
+}
+
 /* Column headers: sticky inside the scrolling list so widths match the rows with or without a scrollbar.
    Same horizontal padding / gap as .file-item; cell widths come from the --sftp-col-* variables on .file-list. */
 .file-list-header {
+  width: calc(var(--sftp-row-width) + 8px);
   position: sticky;
   top: 0;
   z-index: 6;

@@ -791,7 +791,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sshPromotePane: (sessionId, streamId, closePrevious) => ipcRenderer.invoke('ssh-promote-pane', { sessionId, streamId, closePrevious }),
   sshResumePromotedPane: (sessionId, streamId) => ipcRenderer.send('ssh-resume-promoted-pane', { sessionId, streamId }),
   sshMergeTab: (sourceId, targetId) => ipcRenderer.invoke('ssh-merge-tab', { sourceId, targetId }),
-  containerList: (sessionId, all) => ipcRenderer.invoke('container-list', { sessionId, all }),
+  containerList: (sessionId, all, sudo, password) => ipcRenderer.invoke('container-list', { sessionId, all, sudo, password }),
   containerLogOpen: (sessionId, sessionName, name) => ipcRenderer.invoke('container-log-open', { sessionId, sessionName, name }),
   onSshSplitData: (callback) => {
     const handler = (event, data) => callback(data);

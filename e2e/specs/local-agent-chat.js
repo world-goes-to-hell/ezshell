@@ -1083,10 +1083,14 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await send('Input.insertText', { text: numberedDraft })
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await send('Input.insertText', { text: '이어 쓰는 초안' })
   check('the numbered draft reaches the first Claude composer and is submitted', await waitFor(() => read('claude-1-chat-sent') === '2'), read('claude-1-chat-text'))
   check('it is exactly what was written', read('claude-1-chat-text') === numberedDraft, JSON.stringify(read('claude-1-chat-text')))
   check('the second agent got nothing', !read('manual-claude-chat-text'))
-  check('the box is cleared after sending', await until(`${cover(0)}.querySelector('.agent-chat-input').value === ''`, 3000))
+  check('Claude keeps the next draft typed during submission', await until(`${composer(0)}.value === '이어 쓰는 초안'`))
+  await js(`${composer(0)}.select()`)
+  await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
   const plain = fs.existsSync(file(String(firstShell).replace(':', '-') + '-input')) ? fs.readFileSync(file(String(firstShell).replace(':', '-') + '-input'), 'utf8') : ''
   check('the line did not go through the terminal\'s own input', !plain.includes(numberedLead))
   // Not in the transcript yet (Claude writes a slash command only when it is done): a look at the
@@ -1677,16 +1681,23 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 })
   await send('Input.insertText', { text: '코덱스 작업 중 질문' })
   await js(`${sendButton}.click()`)
+  await send('Input.insertText', { text: '연속 질문' })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
   check('a message sent while Codex works reaches it', await waitFor(() =>
     read(codexId + '-chat-sent') === '3' && read(codexId + '-chat-text') === '코덱스 작업 중 질문'),
     JSON.stringify([read(codexId + '-chat-sent'), read(codexId + '-chat-text'), await js(`[${codexInput}.value, ${sendButton}.disabled, document.querySelector('.toast')?.textContent ?? '']`)]))
   const codexBubbles = `[...${cover(0)}.querySelectorAll('.agent-chat-user')].filter(row => row.textContent.includes('코덱스 작업 중 질문'))`
   check('the Codex bubble says it waits', await until(`${codexBubbles}.length === 1 && !!${codexBubbles}[0].querySelector('.agent-chat-waiting')`, 5000))
   fs.appendFileSync(codexTranscript, codexItem({ id: 'busy-question', type: 'UserMessage', content: [{ type: 'text', text: '코덱스 작업 중 질문' }] }))
+  check('Codex submits the next Enter once after the first send', await waitFor(() =>
+    read(codexId + '-chat-sent') === '4' && read(codexId + '-chat-text') === '연속 질문'))
+  fs.appendFileSync(codexTranscript, codexItem({ id: 'followup-question', type: 'UserMessage', content: [{ type: 'text', text: '연속 질문' }] }))
   check('recorded is not read: the bubble still waits, once', await until(`
-    ${codexBubbles}.length === 1 && ${codexBubbles}[0].closest('[data-chat-row]')?.dataset.chatRow === 'item:UserMessage:busy-question'
-  `, 8000) && await js(`!!${codexBubbles}[0].querySelector('.agent-chat-waiting') &&
-    ${cover(0)}.querySelector('.agent-chat-reply-progress')?.textContent === '앞 작업 진행 중…'`), await js(`${codexBubbles}.map(row => row.outerHTML).join('|')`))
+    ${codexBubbles}.length === 1 && ${codexBubbles}[0].closest('[data-chat-row]')?.dataset.chatRow === 'item:UserMessage:busy-question' &&
+    !!${codexBubbles}[0].querySelector('.agent-chat-waiting') &&
+    ${cover(0)}.querySelector('.agent-chat-reply-progress')?.textContent === '앞 작업 진행 중…'
+  `, 8000), await js(`${codexBubbles}.map(row => row.outerHTML).join('|')`))
   fs.appendFileSync(codexTranscript, codexItem({ id: 'busy-answer', type: 'AgentMessage', content: [{ type: 'text', text: '작업 중 질문을 확인했습니다' }] }))
   check('once the model answers after it, the wait mark goes', await until(`
     ${cover(0)}.textContent.includes('작업 중 질문을 확인했습니다') && !${cover(0)}.querySelector('.agent-chat-waiting')
@@ -1727,11 +1738,11 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await until(`${loginButton}?.disabled === false`)
   await js(`${loginButton}?.click()`)
   check('MCP login sends the selected server command and keeps the draft', await waitFor(() =>
-    read(codexId + '-chat-sent') === '5' && read(codexId + '-chat-text') === '/mcp login msw-mcp') &&
+    read(codexId + '-chat-sent') === '6' && read(codexId + '-chat-text') === '/mcp login msw-mcp') &&
     await until(`${codexInput}.value === '작성하던 메시지' && ${detailsButton}?.disabled === false`))
   await js(`${detailsButton}?.click()`)
   check('MCP details sends /mcp verbose and displays plain verbose output', await waitFor(() =>
-    read(codexId + '-chat-sent') === '6' && read(codexId + '-chat-text') === '/mcp verbose') &&
+    read(codexId + '-chat-sent') === '7' && read(codexId + '-chat-text') === '/mcp verbose') &&
     await until(`[...${cover(0)}.querySelectorAll('.agent-chat-incoming > .agent-chat-output')].some(pre => pre.textContent.includes('test_tool'))`, 8000))
   await js(`${codexInput}.focus()`)
   await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 })
@@ -2089,7 +2100,8 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await pickProfile(workButton, personalProfile.name)
   const personalAgent = await waitFor(() => agentForProfile(personalProfile))
   if (!personalAgent) throw new Error('Personal Claude profile failed to start')
-  const privateButton = await showProfileChat(personalAgent)
+  const privateButton = `document.querySelector('[data-local-shell-id="${personalAgent.shellId}"]')?.querySelector('.agent-chat-profile')`
+  check('a new account opened from chat returns to chat when ready', await until(`!!${privateButton}`, 10000))
   for (const [account, agent] of [[workProfile, workAgent], [personalProfile, personalAgent]]) {
     const root = path.join(profile, 'claude-profiles', account.id)
     const actual = await inAgent(agent.id, 'echo %CLAUDE_CONFIG_DIR%')
@@ -2135,6 +2147,15 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await pickProfile(privateButton, workProfile.name, 'continue')
   const continued = await waitFor(() => js(`window.electronAPI.agentMessagesSnapshot().then(state => state.agents.find(agent =>
     agent.active && agent.claudeProfileId === ${JSON.stringify(workProfile.id)} && agent.shellId !== ${JSON.stringify(workAgent.shellId)}))`))
+  const accountScreen = path.join(profile, continued.id + '-screen')
+  fs.writeFileSync(accountScreen, ['Teach auto mode about your environment?', '❯ Also scan shell history     on',
+    '  Continue', '↑/↓ to navigate · Space to toggle · Esc to cancel'].join('\r\n'))
+  const switchedPane = `document.querySelector('[data-local-shell-id="${continued.shellId}"]')`
+  check('the terminal stays visible during account setup', await until(`
+    ${switchedPane}?.querySelector('.agent-screen-return')?.textContent.includes('계정 전환') &&
+    !${switchedPane}?.querySelector('.agent-chat-profile') &&
+    window.electronAPI.agentChatScreenState(${JSON.stringify(continued.shellId)}).then(screen => screen?.composer === null)
+  `, 5000))
   check('continuing under another account starts Claude with that account and the same session', !!continued &&
     await waitFor(() => read(continued.id + '-argv').includes(SESSIONS[0])) &&
     (await inAgent(continued.id, 'echo %CLAUDE_CONFIG_DIR%')).stdout.trim() === workRoot)
@@ -2148,7 +2169,8 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     document.querySelectorAll('.terminal-tab').length === ${tabsBefore}
   `, 8000) && !(await js(`window.electronAPI.agentMessagesSnapshot().then(state =>
     state.agents.some(agent => agent.active && agent.id === ${JSON.stringify(personalAgent.id)}))`)))
-  check('the pane stays a chat, now on the work account', continued && await until(`
+  fs.writeFileSync(accountScreen, '')
+  check('the pane returns to chat on the work account after setup', continued && await until(`
     (document.querySelector('[data-local-shell-id="${continued.shellId}"]')?.querySelector('.agent-chat-profile')?.textContent ?? '')
       .includes(${JSON.stringify(workProfile.name)})
   `, 10000))
