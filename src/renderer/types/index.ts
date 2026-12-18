@@ -1584,15 +1584,31 @@ export interface RemoteAccessDevice {
 export interface AssistantApiStatus {
   success: true
   enabled: boolean
+  /** `tailnet`: this PC's Tailscale address. `ngrok`: the public tunnel through the user's ngrok account */
+  mode: 'tailnet' | 'ngrok'
   port: number
   isRunning: boolean
   hasTailscale: boolean
-  /** The address the home server calls, when it is listening */
+  /** The address the home server (or the assistant, through ngrok) calls, when it is listening */
   url: string | null
+  openApiUrl: string | null
   hasToken: boolean
   tokenCreatedAt: number | null
   /** A new token: only in the answer that made it, shown this once */
   token?: string
+  ngrok: {
+    /** When the user agreed that ngrok can read what passes */
+    consentAt: number | null
+    hasAuthtoken: boolean
+    /** safeStorage can seal the authtoken on this PC */
+    canSeal: boolean
+    state: 'off' | 'connecting' | 'online' | 'reconnecting'
+    tunnelError: string | null
+    /** The SDK loads here (on Windows it needs the Visual C++ runtime) */
+    available: boolean
+    availabilityError: string | null
+    needsRuntime: boolean
+  }
   error: string | null
 }
 
@@ -2090,6 +2106,9 @@ declare global {
       assistantApiSetEnabled?: (isEnabled: boolean) => Promise<AssistantApiStatus | { success: false; error: string }>
       assistantApiSetPort?: (port: number) => Promise<AssistantApiStatus | { success: false; error: string }>
       assistantApiNewToken?: () => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiSetMode?: (mode: 'tailnet' | 'ngrok', agreed?: boolean) => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiSetNgrokAuthtoken?: (authtoken: string | null) => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiOpenPage?: (page: 'ngrok-signup' | 'ngrok-authtoken' | 'vc-redist') => Promise<{ success: boolean; error?: string }>
       onRemoteAccessChanged?: (callback: () => void) => () => void
       /** Saves an exported query result where the user picks (text, or the bytes of a spreadsheet file) */
       /** Where a File dropped from the OS is on this PC (webUtils.getPathForFile); '' when it cannot be told */

@@ -1934,14 +1934,18 @@ const remoteAccess = require('./src/remoteAccess/controller.js').registerRemoteA
   sealer
 });
 app.on('will-quit', () => remoteAccess.stop());
-// The AI assistant API (the user's assistant, through their home server on Tailscale): off unless switched on,
-// only while unlocked. Messages go to agents' inboxes only. docs/architecture/assistant-api.md
+// The AI assistant API (the user's assistant, through their home server on Tailscale or the user's own
+// ngrok tunnel): off unless switched on, only while unlocked. Messages go to agents' inboxes only.
+// docs/architecture/assistant-api.md
 const assistantApi = require('./src/assistantApi/controller.js').registerAssistantApi({
   ipcMain,
   userDataPath,
   isLocked: () => isAppLocked,
   messages: agentMessages,
-  fromMainWindow: (event) => fromMainWindow(event)
+  fromMainWindow: (event) => fromMainWindow(event),
+  sealer,
+  openExternal: url => shell.openExternal(url),
+  appVersion: app.getVersion()
 });
 app.on('will-quit', () => assistantApi.stop());
 remoteTabOutput = remoteAccess.tabOutput;

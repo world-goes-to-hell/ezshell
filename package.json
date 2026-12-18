@@ -1,6 +1,6 @@
 {
   "name": "ezshell",
-  "version": "2.45.0",
+  "version": "2.46.0",
   "description": "Simple SSH Client with Beautiful UI",
   "main": "./out/main/index.js",
   "scripts": {
@@ -72,6 +72,7 @@
     "@codemirror/view": "6.43.15",
     "@lezer/highlight": "1.2.5",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@ngrok/ngrok": "1.8.1",
     "@xmldom/xmldom": "0.8.15",
     "@xterm/headless": "5.5.0",
     "cfb": "1.2.2",
@@ -123,10 +124,11 @@
     ],
     "asarUnpack": [
       "node_modules/node-pty/**",
-      "node_modules/oracledb/build/**"
+      "node_modules/oracledb/build/**",
+      "node_modules/@ngrok/**"
     ],
     "npmRebuild": false,
-    "afterPack": "scripts/mac-adhoc-sign.cjs",
+    "afterPack": "scripts/after-pack.cjs",
     "directories": {
       "output": "release"
     },

@@ -1,8 +1,10 @@
 // The AI assistant API: a small JSON API through which the user's AI assistant (by way of the user's
 // home server on the same Tailscale network) lists the PC's agents, sends one a message and reads
 // its replies. Messages go into the agent's inbox the way the user's own do (agentMessages.js),
-// never into a shell. Listens only on this PC's Tailscale address, answers only Tailscale addresses,
-// and every request carries the token made in the settings. Design: docs/architecture/assistant-api.md
+// never into a shell. Listens either on this PC's Tailscale address, answering only Tailscale
+// addresses, or (the public tunnel: ngrok, ngrokTunnel.js) on 127.0.0.1, answering only what the
+// tunnel hands on. Every request carries the token made in the settings.
+// Design: docs/architecture/assistant-api.md
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS.
 const http = require('http')
 const path = require('path')
@@ -11,6 +13,8 @@ const { isTailnetAddress } = require('../remoteAccess/tailnet.js')
 const MAX_BODY_BYTES = 32 * 1024
 /** Longest a reply is waited for in one request (proxies in between often cut at 100 seconds) */
 const MAX_WAIT_SECONDS = 90
+/** The same through the public tunnel: the assistant's side often cuts at about a minute */
+const TUNNEL_MAX_WAIT_SECONDS = 50
 const POLL_MS = 500
 /** Requests waiting for a reply at once, all callers together */
 const MAX_WAITS = 16
@@ -18,6 +22,10 @@ const MAX_WAITS = 16
 const MAX_FAILURES = 10
 const FAILURE_WINDOW_MS = 5 * 60_000
 const BLOCK_MS = 5 * 60_000
+/** Callers whose wrong tokens are remembered at once: through the public tunnel there is no end to new addresses */
+const MAX_TRACKED_CALLERS = 1000
+/** Wrong-token lines written to the log in one minute, all callers together */
+const MAX_UNAUTHORIZED_LOGS_PER_MINUTE = 30
 /** Messages sent in one minute, all callers together */
 const MAX_SENDS_PER_MINUTE = 30
 const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -29,6 +37,79 @@ function folderName(cwd) {
   const trimmed = cwd.replace(/[\\/]+$/, '')
   const name = path.win32.basename(trimmed) || path.posix.basename(trimmed)
   return name ? name.slice(0, 120) : null
+}
+
+const isLoopback = address => /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/i.test(String(address ?? ''))
+
+/**
+ * The caller's address as the tunnel hands it on (the last X-Forwarded-For entry: the tunnel adds
+ * the real one after any the caller sent), or null: a request without it did not come through the tunnel
+ */
+function forwardedAddress(header) {
+  const value = Array.isArray(header) ? header[header.length - 1] : header
+  const last = String(value ?? '').split(',').pop().trim()
+  return /^[0-9a-f.:]{2,45}$/i.test(last) ? last.replace(/^::ffff:/i, '') : null
+}
+
+/** OpenAPI description of the three paths, for an assistant that imports one (ChatGPT Actions and the like) */
+function openApi(serverUrl, maxWait) {
+  const messageId = { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'ezShell agents',
+      version: '1.0.0',
+      description: "Message the coding agents (Claude Code, Codex) running in ezShell on the user's PC. List agents, send one a message, then read its replies. An agent may first reply with status \"deferred\" and later again with \"completed\"."
+    },
+    servers: [{ url: serverUrl }],
+    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+    security: [{ bearer: [] }],
+    paths: {
+      '/v1/agents': {
+        get: {
+          operationId: 'listAgents',
+          summary: 'Agents that can take a message now: id, kind, role, status, sleeping, folder name',
+          responses: { 200: { description: '{ ok, agents: [...] }' } }
+        }
+      },
+      '/v1/messages': {
+        post: {
+          operationId: 'sendMessage',
+          summary: 'Send a message to one agent. Returns the message id.',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['to', 'text'],
+                  properties: {
+                    to: { type: 'string', description: 'Agent id from listAgents, e.g. claude-1' },
+                    text: { type: 'string', minLength: 1, maxLength: 8000 },
+                    requestId: { type: 'string', maxLength: 100, description: 'Optional. Retrying with the same id never sends twice.' },
+                    urgent: { type: 'boolean', description: 'Interrupt the agent while it works' }
+                  }
+                }
+              }
+            }
+          },
+          responses: { 201: { description: '{ ok, id }' } }
+        }
+      },
+      '/v1/messages/{id}': {
+        get: {
+          operationId: 'getMessage',
+          summary: 'Read state (unread, read, acknowledged, answered) and the replies of a sent message',
+          parameters: [
+            messageId,
+            { name: 'wait', in: 'query', schema: { type: 'integer', minimum: 0, maximum: maxWait }, description: `Seconds to wait for a new reply (at most ${maxWait})` },
+            { name: 'since', in: 'query', schema: { type: 'integer', minimum: 0 }, description: 'Number of replies already seen: wait for the next one' }
+          ],
+          responses: { 200: { description: '{ ok, message: { status, replies: [{ text, status }] } }' } }
+        }
+      }
+    }
+  }
 }
 
 function bearerOf(header) {
@@ -87,11 +168,16 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
   let server = null
   /** The server while it is starting to listen: stop() closes this one too */
   let pending = null
-  /** `<address>:<port>` it listens on: another Host is a name pointed at it (DNS rebinding), not the home server */
-  let ownHost = null
+  /**
+   * How it was started. `hosts`: the Host names it answers, `<address>:<port>` it listens on or the
+   * tunnel's public name: another Host is a name pointed at it (DNS rebinding), not the home server
+   * or the tunnel. `tunnel`: behind the tunnel on 127.0.0.1, the caller known from X-Forwarded-For.
+   */
+  let listening = null
   const failures = new Map()
   const waits = new Set()
   let sends = []
+  let unauthorizedLogs = []
 
   const send = (res, status, body) => {
     if (res.headersSent || res.destroyed) return
@@ -108,6 +194,12 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
   }
 
   function countFailure(address) {
+    if (!failures.has(address) && failures.size >= MAX_TRACKED_CALLERS) {
+      const at = now()
+      for (const [key, entry] of failures) if (!(entry.blockedUntil > at) && at - entry.firstAt > FAILURE_WINDOW_MS) failures.delete(key)
+      // Still full: the caller is refused all the same (401), just not remembered
+      if (failures.size >= MAX_TRACKED_CALLERS) return
+    }
     const entry = failures.get(address) ?? { count: 0, firstAt: now(), blockedUntil: 0 }
     entry.count += 1
     if (entry.count >= MAX_FAILURES) entry.blockedUntil = now() + BLOCK_MS
@@ -152,7 +244,7 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
     if (!MESSAGE_ID.test(id)) throw new HttpError(404, '메시지를 찾을 수 없습니다.')
     const first = messages.assistantMessageResult(id)
     if (!first) throw new HttpError(404, '메시지를 찾을 수 없습니다.')
-    const wait = Math.min(MAX_WAIT_SECONDS, Math.max(0, Number.parseInt(query.get('wait') ?? '0', 10) || 0))
+    const wait = Math.min(maxWait(), Math.max(0, Number.parseInt(query.get('wait') ?? '0', 10) || 0))
     const since = Math.max(0, Number.parseInt(query.get('since') ?? '0', 10) || 0)
     const isDone = result => result.replies.length > since || result.status === 'acknowledged'
     if (!wait || isDone(first)) return send(res, 200, { ok: true, message: first })
@@ -181,8 +273,9 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
     })
   }
 
-  async function route(req, res, address) {
-    const url = new URL(req.url || '/', 'http://localhost')
+  const maxWait = () => (listening?.tunnel ? TUNNEL_MAX_WAIT_SECONDS : MAX_WAIT_SECONDS)
+
+  async function route(req, res, address, url) {
     const parts = url.pathname.split('/').filter(Boolean)
     if (parts[0] !== 'v1') throw new HttpError(404, '없는 주소입니다.')
     if (parts.length === 2 && parts[1] === 'agents') {
@@ -203,24 +296,41 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
   }
 
   async function handle(req, res) {
-    const address = String(req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '')
-    // Anything not from Tailscale gets nothing, not even an error
-    if (!isAllowedAddress(req.socket.remoteAddress)) {
+    const current = listening
+    if (!current) return send(res, 503, { ok: false, error: '닫히는 중입니다.' })
+    // Through the tunnel every caller arrives on 127.0.0.1: it is told apart by the address the
+    // tunnel forwards, so that wrong tokens from one caller do not lock out the others
+    const address = current.tunnel
+      ? (isLoopback(req.socket.remoteAddress) ? forwardedAddress(req.headers['x-forwarded-for']) : null)
+      : (isAllowedAddress(req.socket.remoteAddress) ? String(req.socket.remoteAddress ?? '').replace(/^::ffff:/i, '') : null)
+    // Anything not from Tailscale (or, on the tunnel, not handed on by it) gets nothing, not even an error
+    if (!address) {
       req.socket.destroy()
       return
     }
     // A page in a browser has no business here: the token would be the only thing between it and the agents
-    if (req.headers.origin !== undefined || req.headers.host !== ownHost) return send(res, 403, { ok: false, error: '브라우저 요청이나 다른 이름으로 온 요청은 받지 않습니다.' })
+    if (req.headers.origin !== undefined || !current.hosts.has(String(req.headers.host ?? '').toLowerCase())) return send(res, 403, { ok: false, error: '브라우저 요청이나 다른 이름으로 온 요청은 받지 않습니다.' })
+    const url = new URL(req.url || '/', 'http://localhost')
+    // Read without the token, so an assistant can import it; it tells nothing about the PC but the address
+    if (url.pathname === '/openapi.json' && req.method === 'GET') {
+      if (isLocked() || !isEnabled()) return send(res, 423, { ok: false, error: 'PC 의 ezShell 이 잠겨 있거나 AI 비서 API 가 꺼져 있습니다.' })
+      return send(res, 200, openApi(current.url, maxWait()))
+    }
     if (isBlocked(address)) return send(res, 429, { ok: false, error: '토큰을 여러 번 틀려 잠시 막았습니다.' })
     if (!config.tokenMatches(bearerOf(req.headers.authorization))) {
       countFailure(address)
-      log('unauthorized', { address })
+      const at = now()
+      unauthorizedLogs = unauthorizedLogs.filter(time => at - time < 60_000)
+      if (unauthorizedLogs.length < MAX_UNAUTHORIZED_LOGS_PER_MINUTE) {
+        unauthorizedLogs.push(at)
+        log('unauthorized', { address })
+      }
       return send(res, 401, { ok: false, error: '토큰이 맞지 않습니다.' })
     }
     failures.delete(address)
     if (isLocked() || !isEnabled()) return send(res, 423, { ok: false, error: 'PC 의 ezShell 이 잠겨 있거나 AI 비서 API 가 꺼져 있습니다.' })
     try {
-      await route(req, res, address)
+      await route(req, res, address, url)
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500
       if (status === 413) res.once('finish', () => setTimeout(() => { if (!req.readableEnded) req.destroy() }, 1000).unref())
@@ -228,8 +338,15 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
     }
   }
 
-  function start({ host, port }) {
+  /**
+   * `publicHost`: the tunnel's public name as callers send it in Host (`<name>.ngrok-free.dev`, with
+   * `:<port>` unless 443). Given, it listens behind the tunnel: on 127.0.0.1 only, never anywhere else.
+   * Resolves with the port it listens on (port 0 picks a free one), or null if stopped while starting.
+   */
+  function start({ host, port, publicHost = null }) {
     if (server) return Promise.resolve()
+    const tunnel = typeof publicHost === 'string' && publicHost.length > 0
+    if (tunnel && host !== '127.0.0.1') return Promise.reject(new Error('공개 터널은 127.0.0.1 에서만 엽니다.'))
     return new Promise((resolve, reject) => {
       const created = http.createServer((req, res) => {
         handle(req, res).catch(() => send(res, 500, { ok: false, error: '요청을 처리하지 못했습니다.' }))
@@ -247,13 +364,21 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
         // Stopped while it was starting: it stays closed
         if (pending !== created) {
           created.close()
-          resolve()
+          resolve(null)
           return
         }
         pending = null
         server = created
-        ownHost = `${host.includes(':') ? `[${host}]` : host}:${port}`
-        resolve()
+        if (tunnel) {
+          const name = publicHost.toLowerCase()
+          // On 443 a caller may name the port or leave it out
+          const hosts = name.endsWith(':443') ? [name, name.slice(0, -4)] : name.includes(':') ? [name] : [name, `${name}:443`]
+          listening = { tunnel: true, hosts: new Set(hosts), url: `https://${hosts.find(item => !item.endsWith(':443'))}` }
+        } else {
+          const own = `${host.includes(':') ? `[${host}]` : host}:${port}`
+          listening = { tunnel: false, hosts: new Set([own.toLowerCase()]), url: `http://${own}` }
+        }
+        resolve(created.address().port)
       })
     })
   }
@@ -265,7 +390,7 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
     if (!server) return
     const closing = server
     server = null
-    ownHost = null
+    listening = null
     closing.close()
     closing.closeAllConnections()
   }
@@ -273,4 +398,4 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
   return { start, stop, isRunning: () => server !== null }
 }
 
-module.exports = { createAssistantApiServer, folderName, MAX_WAIT_SECONDS }
+module.exports = { createAssistantApiServer, folderName, forwardedAddress, MAX_WAIT_SECONDS, TUNNEL_MAX_WAIT_SECONDS }

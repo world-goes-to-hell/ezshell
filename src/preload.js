@@ -628,6 +628,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   assistantApiSetEnabled: (isEnabled) => ipcRenderer.invoke('assistant-api-set-enabled', isEnabled),
   assistantApiSetPort: (port) => ipcRenderer.invoke('assistant-api-set-port', port),
   assistantApiNewToken: () => ipcRenderer.invoke('assistant-api-new-token'),
+  assistantApiSetMode: (mode, agreed) => ipcRenderer.invoke('assistant-api-set-mode', mode, agreed),
+  assistantApiSetNgrokAuthtoken: (authtoken) => ipcRenderer.invoke('assistant-api-set-ngrok-authtoken', authtoken),
+  assistantApiOpenPage: (page) => ipcRenderer.invoke('assistant-api-open-page', page),
   onRemoteAccessChanged: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('remote-access-changed', handler);

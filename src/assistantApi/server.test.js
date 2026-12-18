@@ -4,7 +4,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createAssistantApiServer, folderName } from './server.js'
+import { createAssistantApiServer, folderName, forwardedAddress } from './server.js'
 import { createAssistantApiConfig } from './config.js'
 
 const ID = '11111111-2222-3333-4444-555555555555'
@@ -207,6 +207,113 @@ describe('messages', () => {
     expect((await call('GET', '/v1/messages')).status).toBe(405)
   })
 })
+
+it('gives the OpenAPI description on the Tailscale address too, with its own address and full wait', async () => {
+  const response = await call('GET', '/openapi.json', { auth: null })
+  expect(response.body.servers).toEqual([{ url: `http://127.0.0.1:${port}` }])
+  expect(response.body.paths['/v1/messages/{id}'].get.parameters.find(item => item.name === 'wait').schema.maximum).toBe(90)
+})
+
+describe('through the public tunnel (ngrok, on 127.0.0.1)', () => {
+  const PUBLIC = 'quiet-otter-12.ngrok-free.app'
+  // As the tunnel hands a request on: the public name in Host, the caller in X-Forwarded-For
+  const viaTunnel = (method, pathname, { from = '203.0.113.7', headers = {}, ...rest } = {}) =>
+    call(method, pathname, { ...rest, headers: { Host: PUBLIC, ...(from ? { 'X-Forwarded-For': from } : {}), ...headers } })
+
+  beforeEach(async () => {
+    server.stop()
+    // The Tailscale address check is not what lets these in
+    server = createAssistantApiServer({ config, messages, isLocked: () => locked, isEnabled: () => enabled, isAllowedAddress: () => false, pollMs: 20, log: (event, detail) => logged.push({ event, ...detail }) })
+    port = await freePort()
+    await server.start({ host: '127.0.0.1', port, publicHost: PUBLIC })
+  })
+
+  it('answers what the tunnel hands on under the public name, and nothing else', async () => {
+    expect((await viaTunnel('GET', '/v1/agents')).status).toBe(200)
+    // Not through the tunnel: no forwarded caller
+    await expect(viaTunnel('GET', '/v1/agents', { from: null })).rejects.toThrow()
+    expect((await viaTunnel('GET', '/v1/agents', { headers: { Host: `127.0.0.1:${port}` } })).status).toBe(403)
+    expect((await viaTunnel('GET', '/v1/agents', { headers: { Origin: 'https://evil.example' } })).status).toBe(403)
+  })
+
+  it('blocks wrong tokens by the forwarded caller, not the whole tunnel', async () => {
+    for (let i = 0; i < 10; i++) await viaTunnel('GET', '/v1/agents', { auth: 'wrong', from: '198.51.100.1' })
+    expect((await viaTunnel('GET', '/v1/agents', { from: '198.51.100.1' })).status).toBe(429)
+    expect((await viaTunnel('GET', '/v1/agents', { from: '203.0.113.7' })).status).toBe(200)
+    expect(logged.filter(item => item.event === 'unauthorized').every(item => item.address === '198.51.100.1')).toBe(true)
+  })
+
+  it('gives the OpenAPI description without the token, with the public address and the shorter wait', async () => {
+    const response = await viaTunnel('GET', '/openapi.json', { auth: null })
+    expect(response.status).toBe(200)
+    expect(response.body.servers).toEqual([{ url: `https://${PUBLIC}` }])
+    expect(Object.keys(response.body.paths)).toEqual(['/v1/agents', '/v1/messages', '/v1/messages/{id}'])
+    const wait = response.body.paths['/v1/messages/{id}'].get.parameters.find(item => item.name === 'wait')
+    expect(wait.schema.maximum).toBe(50)
+    locked = true
+    expect((await viaTunnel('GET', '/openapi.json', { auth: null })).status).toBe(423)
+  })
+
+  it('opens on 127.0.0.1 only', async () => {
+    const other = createAssistantApiServer({ config, messages, isLocked: () => false })
+    await expect(other.start({ host: '0.0.0.0', port: await freePort(), publicHost: PUBLIC })).rejects.toThrow()
+    expect(other.isRunning()).toBe(false)
+  })
+
+  it('takes either form of the name on 443', async () => {
+    server.stop()
+    port = await freePort()
+    await server.start({ host: '127.0.0.1', port, publicHost: 'quiet-otter-12.ngrok-free.app:443' })
+    expect((await viaTunnel('GET', '/v1/agents', { headers: { Host: 'quiet-otter-12.ngrok-free.app' } })).status).toBe(200)
+    expect((await viaTunnel('GET', '/v1/agents', { headers: { Host: 'QUIET-OTTER-12.ngrok-free.app:443' } })).status).toBe(200)
+    expect((await viaTunnel('GET', '/openapi.json', { auth: null })).body.servers).toEqual([{ url: 'https://quiet-otter-12.ngrok-free.app' }])
+  })
+})
+
+it('reads the forwarded caller as the tunnel puts it, and nothing that is not an address', () => {
+  expect(forwardedAddress('100.84.246.105')).toBe('100.84.246.105')
+  // A proxy appends: the last entry is the one the nearest (the tunnel) put
+  expect(forwardedAddress('6.6.6.6, 203.0.113.7')).toBe('203.0.113.7')
+  expect(forwardedAddress('2001:db8::1')).toBe('2001:db8::1')
+  expect(forwardedAddress(undefined)).toBeNull()
+  expect(forwardedAddress('<script>')).toBeNull()
+})
+
+it('picks a free port when given port 0 and says which', async () => {
+  const other = createAssistantApiServer({ config, messages, isLocked: () => false })
+  const picked = await other.start({ host: '127.0.0.1', port: 0, publicHost: 'quiet-otter-12.ngrok-free.app' })
+  try {
+    expect(picked).toBeGreaterThan(0)
+    // fetch() will not set Host
+    const status = await new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: picked, path: '/openapi.json', headers: { Host: 'quiet-otter-12.ngrok-free.app', 'X-Forwarded-For': '203.0.113.9' } }, res => {
+        res.resume()
+        resolve(res.statusCode)
+      }).on('error', reject)
+    })
+    expect(status).toBe(200)
+  } finally {
+    other.stop()
+  }
+})
+
+it('remembers at most so many callers with wrong tokens, and keeps refusing the rest', async () => {
+  const at = { now: 0 }
+  const other = createAssistantApiServer({ config, messages, isLocked: () => false, isAllowedAddress: () => false, now: () => at.now })
+  const picked = await other.start({ host: '127.0.0.1', port: 0, publicHost: 'quiet-otter-12.ngrok-free.app' })
+  const ask = from => new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: picked, path: '/v1/agents', agent: false, headers: { Host: 'quiet-otter-12.ngrok-free.app', 'X-Forwarded-For': from, Authorization: 'Bearer wrong' } }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    }).on('error', reject)
+  })
+  try {
+    for (let i = 0; i < 1005; i++) await ask(`10.${Math.floor(i / 256)}.${i % 256}.1`)
+    expect(await ask('203.0.113.200')).toBe(401)
+  } finally {
+    other.stop()
+  }
+}, 30_000)
 
 it('keeps only the last folder name', () => {
   expect(folderName('C:\\Users\\me\\project\\')).toBe('project')

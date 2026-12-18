@@ -99,4 +99,4 @@ function removeCertificate(dir, fileSystem = fs) {
   }
 }
 
-module.exports = { tailnetName, ensureCertificate, removeCertificate, isGoodFor, TAILNET_NAME }
+module.exports = { tailnetName, ensureCertificate, removeCertificate, isGoodFor, runTailscale, tailscalePrograms: programs, TAILNET_NAME }
