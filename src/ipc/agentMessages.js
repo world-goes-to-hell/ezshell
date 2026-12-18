@@ -23,6 +23,7 @@ const RECONNECT_TOKEN = /^[a-z0-9_-]{43}$/i
 const reconnectDigest = token => createHash('sha256').update(token).digest()
 const USER = 'user'
 const EZSHELL = 'ezShell'
+const ASSISTANT_VIA = 'assistant'
 const { sanitizeUsage, sameUsage } = require('./agentUsage.js')
 const { antigravityStatusFromInput, antigravityStatusSettings } = require('./antigravityStatusReport.js')
 const { CLAUDE_HOOK_EVENTS, validateAgentHookEvent } = require('./agentHookEvent.js')
@@ -554,12 +555,14 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (from === to || (to !== USER && !isConnected(to) && (!startingAgent || agents.get(to) !== startingAgent))) {
       throw new Error('메시지를 받을 실행 중인 에이전트를 찾을 수 없습니다.')
     }
-    if (!makeRoom()) throw new Error('이번 실행의 메시지 한도에 도달했습니다.')
+    if (!makeRoom()) throw Object.assign(new Error('이번 실행의 메시지 한도에 도달했습니다.'), { code: 'LIMIT' })
     const message = { id: randomUUID(), from, to, text, replyTo, requestId, sentAt: Date.now(), read: false, seenAt: null, runId }
     if (replyStatus) message.replyStatus = replyStatus
     if (urgent) message.urgent = true
     if (from === USER && request.reviewRequest) message.reviewRequest = request.reviewRequest
     if (from === USER && request.attachments?.length) message.attachments = request.attachments
+    // Sent by the user's AI assistant through the assistant API (src/assistantApi/): the agent sees where it came from
+    if (from === USER && request.via === ASSISTANT_VIA) message.via = ASSISTANT_VIA
     // The roles at the time of sending, for the history of a later run (agent ids are numbered again)
     const fromRole = from === USER || from === EZSHELL ? null : activeRole(from).role
     const toRole = to === USER ? null : activeRole(to).role
@@ -716,6 +719,16 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
 
   // A sleeping agent (agentIdle.js: its CLI was closed to save memory, it comes back on its next message)
   // still takes messages: they wait in its inbox and wake it
+  /**
+   * The AI assistant reaches Claude Code and Codex opened in ezShell's own terminals only: not Aside
+   * (it drives the user's signed-in browser), not a CLI registered from a terminal outside the app
+   */
+  const ASSISTANT_KINDS = new Set(['claude', 'codex'])
+  function assistantCanReach(id) {
+    const agent = agents.get(id)
+    return id !== USER && id !== EZSHELL && ASSISTANT_KINDS.has(agent?.kind) && Boolean(agent?.shellId) && isConnected(id)
+  }
+
   function isConnected(id) {
     const agent = agents.get(id)
     if (agent?.active === true && agent.sleeping) return true
@@ -1545,6 +1558,33 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     exportHandoff, importHandoff, discardHandoff, retireLostShells, awaitingHandoff: () => awaitingHandoff, agentsOfShell, adoptAgent, adopt, adoptShell,
     sendAsUser: request => deliver(USER, request),
     canReceiveUserMessage: id => id !== USER && isConnected(id),
+    /** The user's AI assistant (src/assistantApi/): the user's own inbox path, marked where it came from */
+    // `admit`: asked only for a new message (a retry with the same requestId is not counted against a limit)
+    sendFromAssistant({ to, text, requestId, urgent }, { admit = () => true } = {}) {
+      if (isLocked()) throw Object.assign(new Error('먼저 앱 잠금을 해제해 주세요.'), { code: 'LOCKED' })
+      if (typeof to !== 'string' || !assistantCanReach(to)) throw new Error('메시지를 받을 실행 중인 에이전트를 찾을 수 없습니다.')
+      const duplicate = typeof requestId === 'string' && messages.some(item => item.from === USER && item.requestId === requestId)
+      if (!duplicate && !admit()) throw Object.assign(new Error('1분에 보낼 수 있는 메시지 수를 넘었습니다. 잠시 뒤 다시 보내 주세요.'), { code: 'RATE' })
+      return { ...deliver(USER, { to, text, requestId, urgent, via: ASSISTANT_VIA }), duplicate }
+    },
+    /** The agents the assistant may message, with no message data (src/assistantApi/server.js) */
+    assistantAgents: () => Array.from(agents.values()).filter(agent => assistantCanReach(agent.id))
+      .map(agent => ({ ...agent, ...activeRole(agent.id) })),
+    /** What became of a message the assistant sent: read or not, and the agent's replies to it. Null if not one of its own. */
+    assistantMessageResult(id) {
+      const message = messages.find(item => item.id === id && item.from === USER && item.via === ASSISTANT_VIA)
+      if (!message) return null
+      const replies = messages.filter(item => item.replyTo === message.id && item.from === message.to)
+        .map(reply => ({ id: reply.id, text: reply.text, sentAt: reply.sentAt, status: reply.replyStatus ?? null }))
+      return {
+        id: message.id,
+        to: message.to,
+        sentAt: message.sentAt,
+        readAt: message.seenAt ?? null,
+        status: replies.length ? 'answered' : message.read ? 'acknowledged' : message.seenAt ? 'read' : 'unread',
+        replies
+      }
+    },
     sendAsUserWithAttachments,
     sendBrowserHelpNotice(request) {
       if (isLocked()) throw new Error('먼저 앱 잠금을 해제해 주세요.')

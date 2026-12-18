@@ -1934,6 +1934,16 @@ const remoteAccess = require('./src/remoteAccess/controller.js').registerRemoteA
   sealer
 });
 app.on('will-quit', () => remoteAccess.stop());
+// The AI assistant API (the user's assistant, through their home server on Tailscale): off unless switched on,
+// only while unlocked. Messages go to agents' inboxes only. docs/architecture/assistant-api.md
+const assistantApi = require('./src/assistantApi/controller.js').registerAssistantApi({
+  ipcMain,
+  userDataPath,
+  isLocked: () => isAppLocked,
+  messages: agentMessages,
+  fromMainWindow: (event) => fromMainWindow(event)
+});
+app.on('will-quit', () => assistantApi.stop());
 remoteTabOutput = remoteAccess.tabOutput;
 ipcMain.on('quick-capture-theme', (event, theme) => {
   if (!fromMainWindow(event) || event.senderFrame !== event.sender.mainFrame) return;
@@ -2035,6 +2045,7 @@ ipcMain.handle('setup-master-password', async (event, { password }) => {
   runPresets.resumeReloads();
   localShells?.wakeInboxes();
   void remoteAccess.start();
+  void assistantApi.start();
   void openExplorerFiles();
 
   return { success: true };
@@ -2063,6 +2074,7 @@ ipcMain.handle('unlock-app', async (event, { password }) => {
     localShells?.wakeInboxes();
     resealSessionsFile();
     void remoteAccess.start();
+    void assistantApi.start();
     void openExplorerFiles();
     return { success: true };
   }
@@ -2112,6 +2124,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   dbIpc.closeAll();
   // Remote devices are dropped and the port is closed until the app is unlocked again
   remoteAccess.stop({ wasLocked: true });
+  assistantApi.stop();
   return { success: true };
 });
 
@@ -2214,6 +2227,7 @@ ipcMain.handle('reset-master-password', async () => {
   dbIpc.closeAll();
   // Remote devices are dropped and the port is closed until the app is unlocked again
   remoteAccess.stop({ wasLocked: true });
+  assistantApi.stop();
   masterPasswordVerification = null;
   await browserReview.resetLogins();
 

@@ -688,6 +688,8 @@ export interface AgentMessage {
   replyStatus?: 'completed' | 'deferred'
   /** Sent with urgent: true: also typed into the recipient's chat while it works */
   urgent?: boolean
+  /** Sent by the user's AI assistant through the AI assistant API (src/assistantApi/) */
+  via?: 'assistant'
   /** Browser request as entered in the app, apart from the element context sent to the agent. */
   reviewRequest?: { text: string; url: string; selector: string; imageCount?: number }
   sentAt: number
@@ -1578,6 +1580,22 @@ export interface RemoteAccessDevice {
   lastSeenAt?: number | null
 }
 
+/** The AI assistant API (src/assistantApi/): settings and whether it listens */
+export interface AssistantApiStatus {
+  success: true
+  enabled: boolean
+  port: number
+  isRunning: boolean
+  hasTailscale: boolean
+  /** The address the home server calls, when it is listening */
+  url: string | null
+  hasToken: boolean
+  tokenCreatedAt: number | null
+  /** A new token: only in the answer that made it, shown this once */
+  token?: string
+  error: string | null
+}
+
 export interface RemoteAccessStatus {
   success: true
   enabled: boolean
@@ -2068,6 +2086,10 @@ declare global {
       remoteAccessPairing?: () => Promise<{ success: true; url: string; expiresAt: number; qr: QrMatrix } | { success: false; error: string }>
       remoteAccessAuthenticator?: () => Promise<{ success: true; secret: string; qr: QrMatrix } | { success: false; error: string }>
       remoteAccessRevoke?: (deviceId: string) => Promise<RemoteAccessStatus | { success: false; error: string }>
+      assistantApiStatus?: () => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiSetEnabled?: (isEnabled: boolean) => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiSetPort?: (port: number) => Promise<AssistantApiStatus | { success: false; error: string }>
+      assistantApiNewToken?: () => Promise<AssistantApiStatus | { success: false; error: string }>
       onRemoteAccessChanged?: (callback: () => void) => () => void
       /** Saves an exported query result where the user picks (text, or the bytes of a spreadsheet file) */
       /** Where a File dropped from the OS is on this PC (webUtils.getPathForFile); '' when it cannot be told */

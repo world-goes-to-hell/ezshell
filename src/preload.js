@@ -624,6 +624,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   remoteAccessPairing: () => ipcRenderer.invoke('remote-access-pairing'),
   remoteAccessAuthenticator: () => ipcRenderer.invoke('remote-access-authenticator'),
   remoteAccessRevoke: (deviceId) => ipcRenderer.invoke('remote-access-revoke', deviceId),
+  assistantApiStatus: () => ipcRenderer.invoke('assistant-api-status'),
+  assistantApiSetEnabled: (isEnabled) => ipcRenderer.invoke('assistant-api-set-enabled', isEnabled),
+  assistantApiSetPort: (port) => ipcRenderer.invoke('assistant-api-set-port', port),
+  assistantApiNewToken: () => ipcRenderer.invoke('assistant-api-new-token'),
   onRemoteAccessChanged: (callback) => {
     const handler = () => callback();
     ipcRenderer.on('remote-access-changed', handler);

@@ -43,6 +43,7 @@ function cleanRecord(raw) {
   if (text(raw.requestId, 100)) record.requestId = raw.requestId
   if (raw.replyStatus === 'completed' || raw.replyStatus === 'deferred') record.replyStatus = raw.replyStatus
   if (raw.urgent === true) record.urgent = true
+  if (raw.via === 'assistant') record.via = 'assistant'
   if (text(raw.fromRole, 40)) record.fromRole = raw.fromRole
   if (text(raw.toRole, 40)) record.toRole = raw.toRole
   if (text(raw.runId, 64)) record.runId = raw.runId
