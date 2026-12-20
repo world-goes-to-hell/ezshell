@@ -85,17 +85,11 @@ macOS 빌드는 GitHub Actions 가 만듭니다 (`.github/workflows/mac-build.ym
 - 자동 업데이트 (Windows), 새 버전 안내 (macOS)
 
 ## 주의사항
-- 개인 비상업 용도로만 사용할 수 있습니다 (아래 라이선스 참고)
 - 저장된 세션 정보는 마스터 비밀번호로 암호화됩니다
 - 이전 이름(My SSH Client)으로 쓰던 세션과 설정은 그대로 이어서 사용합니다
 
 ## 라이선스
-[PolyForm Noncommercial License 1.0.0](LICENSE)
+[MIT License](LICENSE)
 
-- 허용: 개인 공부, 취미, 테스트 같은 개인 비상업 용도
-- 허용: 비상업 목적의 수정과 무료 재배포 (LICENSE 파일과 저작권 표시를 함께 포함)
-- 허용: 학교, 공공연구기관, 비영리단체, 정부기관의 사용
-- 금지: 회사(영리 기업)의 업무 사용
-- 금지: 유료 판매, 유료 제품이나 서비스에 포함하는 것
-
-기업 또는 상업적 이용이 필요하면 [Issues](https://github.com/world-goes-to-hell/ezshell/issues)로 문의해 주세요.
+- 허용: 개인, 기업, 상업적 이용을 포함한 자유로운 사용·수정·배포·판매
+- 조건: LICENSE 파일과 저작권 표시를 함께 포함해야 합니다

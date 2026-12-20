@@ -25,7 +25,7 @@
     "build:indexer": "node scripts/build-indexer.cjs"
   },
   "author": "SungKwan",
-  "license": "PolyForm-Noncommercial-1.0.0",
+  "license": "MIT",
   "devDependencies": {
     "@radix-ui/react-dialog": "^1.1.15",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
