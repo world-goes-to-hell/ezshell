@@ -44,6 +44,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // The work overview shortcut, for the helper that hears it while another program is in front
   setWorkOverviewKey: (keys) => ipcRenderer.send('work-overview-key', keys),
+  setProjectDiskKey: keys => ipcRenderer.send('project-disk-key', keys),
+  onGlobalProjectSearch: callback => {
+    const listener = (_event, mode) => callback(mode);
+    ipcRenderer.on('global-project-search', listener);
+    return () => ipcRenderer.removeListener('global-project-search', listener);
+  },
   setQuickCaptureKeys: (keys) => ipcRenderer.send('quick-capture-keys', keys),
   startQuickCapture: () => ipcRenderer.send('quick-capture-start'),
   // The app's pointer set in other programs (Windows): PNGs per state, checked by main (src/globalPointer.js)
@@ -536,6 +542,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('local-shell-exit', handler);
   },
   // A local shell's agent as a chat (src/agentChat): the window names the shell, main picks the file
+  agentChatCompletion: (shellId) => ipcRenderer.invoke('agent-chat-completion', shellId),
   agentChatOpen: (shellId) => ipcRenderer.invoke('agent-chat-open', shellId),
   agentChatOlder: (shellId) => ipcRenderer.invoke('agent-chat-older', shellId),
   agentChatQuestions: (shellId) => ipcRenderer.invoke('agent-chat-questions', shellId),

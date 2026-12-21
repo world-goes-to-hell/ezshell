@@ -20,6 +20,13 @@ if (path.basename(profile).startsWith('ezshell-e2e-local-work-overview-')) {
   const createGlobalShortcut = globalShortcut.createGlobalDoubleTab
   globalShortcut.createGlobalDoubleTab = options => {
     const watcher = fs.watch(profile, (_event, name) => {
+      if (name === 'test-search-file' || name === 'test-search-disk') {
+        const trigger = path.join(profile, name)
+        if (!fs.existsSync(trigger)) return
+        fs.unlinkSync(trigger)
+        options.onSearch(name === 'test-search-file' ? 'file' : 'disk')
+        return
+      }
       if (name !== 'test-external-work-overview') return
       const trigger = path.join(profile, name)
       if (!fs.existsSync(trigger)) return

@@ -5,10 +5,10 @@ import type { HotswapAgentStatus, JdkBuild, JdkProgress, JdkRuntime, JdkVendor, 
 import { RiCupLine, RiDownloadLine, RiFlashlightLine } from 'react-icons/ri'
 import { toast } from '../../stores/toastStore'
 import { ApacheToolSettings } from './ApacheToolSettings'
+import JBR_FEATURES from '../../../runtimes/jbrFeatures.json'
 import './JdkSettings.css'
 
 const FEATURES = Array.from({ length: 20 }, (_, index) => 25 - index)
-const JBR_FEATURES = [21, 17]
 const AGENT = 'hotswap-agent'
 const TOOL_NAMES: Record<string, string> = { tomcat: 'Tomcat', maven: 'Maven', ant: 'Ant', gradle: 'Gradle', node: 'Node.js' }
 const VENDOR_NAMES: Record<JdkVendor, string> = { temurin: 'Eclipse Temurin', zulu: 'Azul Zulu', jbr: 'JetBrains Runtime' }
@@ -251,7 +251,7 @@ export function JdkSettings({ tomcatDownload = false }: { tomcatDownload?: boole
       <div className="devtools-card-head">
         <div className="devtools-card-title">
           <h3 className="settings-section-title">확장 바로 반영</h3>
-          <p className="settings-section-desc">JetBrains Runtime 17·21과 HotswapAgent가 있으면, 메서드·필드 추가도 재기동 없이 반영합니다.</p>
+          <p className="settings-section-desc">JetBrains Runtime 17·21·25과 HotswapAgent가 있으면, 메서드·필드 추가도 재기동 없이 반영합니다.</p>
         </div>
       </div>
       <ul className="devtools-list">

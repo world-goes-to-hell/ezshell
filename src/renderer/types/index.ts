@@ -1663,6 +1663,8 @@ declare global {
       onProjectHudOpenChanged: (callback: (open: boolean) => void) => () => void
       onProjectHudNavigated: (callback: (target: import('./projectHud').ProjectHudNavigation) => void) => () => void
       setWorkOverviewKey?: (keys: string[]) => void
+      setProjectDiskKey?: (keys: string[]) => void
+      onGlobalProjectSearch?: (callback: (mode: 'file' | 'disk') => void) => () => void
       setQuickCaptureKeys?: (keys: [string[], string[]]) => void
       startQuickCapture?: () => void
       /** The app's pointer set in other programs (Windows only; main checks each PNG). false: refused */
@@ -1967,6 +1969,7 @@ declare global {
       localShellWake?: (id: string) => Promise<{ ok: boolean; reason?: string }>
       localShellStayAwake?: (id: string) => Promise<boolean>
       onLocalShellSleep?: (callback: (data: { id: string; sleeping: AgentSleep | null; failed?: boolean }) => void) => () => void
+      agentChatCompletion?: (shellId: string) => Promise<{ id: string; time: number; text: string } | null>
       agentChatOpen?: (shellId: string) => Promise<{ ok: true } | { ok: false; error: string }>
       agentChatCopy?: (shellId: string) => Promise<{ ok: true; items: AgentChatItem[] } | { ok: false; error: string }>
       agentChatSubagentPreview?: (shellId: string, agentId: string) => Promise<AgentChatSubagentActivity[]>

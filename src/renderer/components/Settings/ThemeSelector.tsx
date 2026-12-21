@@ -114,6 +114,11 @@ export function ThemeSelector() {
   return (
     <div className="theme-selector">
       <div className="theme-toolbar">
+        <div className="theme-current" role="status">
+          <RiCheckFill size={16} aria-hidden="true" />
+          현재 테마 <strong>{allThemes.find(theme => theme.id === currentThemeId)?.name}</strong>
+          <span>카드를 선택하면 즉시 적용됩니다.</span>
+        </div>
         <div className="theme-filter-tabs" role="group" aria-label="테마 필터">
           {tabs.map(tab => (
             <button
@@ -157,19 +162,17 @@ export function ThemeSelector() {
                 onClick={() => setTheme(theme.id)}
               >
                 {/* Preview Thumbnail */}
-                <div className="theme-preview">
-                  <div
-                    className="theme-preview-bg"
-                    style={{ background: theme.preview.primary }}
-                  >
-                    <div
-                      className="theme-preview-secondary"
-                      style={{ background: theme.preview.secondary }}
-                    />
-                    <div
-                      className="theme-preview-accent"
-                      style={{ background: theme.preview.accent }}
-                    />
+                <div className="theme-preview" aria-hidden="true" style={{ background: theme.colors.bgSecondary, color: theme.colors.textPrimary }}>
+                  <div className="theme-preview-sidebar">
+                    연결 목록
+                    <span style={{ background: theme.colors.bgActive, borderLeft: '3px solid ' + theme.colors.accent }}>개발</span>
+                    <span>운영</span>
+                  </div>
+                  <div className="theme-preview-work">
+                    <span style={{ background: theme.colors.bgPrimary, borderBottom: '2px solid ' + theme.colors.accent }}>터미널</span>
+                    <div style={{ background: theme.terminal.background, color: theme.terminal.foreground }}>
+                      <b style={{ color: theme.terminal.green }}>$</b> pwd<br />/home/dev
+                    </div>
                   </div>
                   {/* Selection indicator */}
                   {isSelected && (

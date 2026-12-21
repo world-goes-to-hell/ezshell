@@ -19,8 +19,8 @@ const compact = text => String(text ?? '').replace(/\s/g, '')
 const POINTER = '[❯›>▶]'
 const OPTION_ROW = new RegExp(`^\\s*(${POINTER})?\\s*(\\d{1,2})\\.\\s+(?:\\[([ ✔xX✓])\\]\\s+)?(.*?)\\s*$`, 'u')
 const MOVE_ROW = new RegExp(`^\\s*(${POINTER})?\\s+(Next|Submit)\\s*$`, 'u')
-const HINT = /^\s*Enter to (?:select|submit)\b.*\bEsc to cancel\s*$/i
-const TAB_STRIP = /^\s*(?:←\s+)?[☐☒✔]\s+\S/u
+const HINT = /^\s*(?:Enter to (?:select|submit|chat)|Space to toggle)\b.*\bEsc to cancel\s*$/i
+const TAB_STRIP = /^\s*(?:←\s+)?[☐□☒✔]\s+\S/u
 const RULE = /^\s*─{8,}/u
 const REVIEW = /^\s*Review your answers\s*$/i
 const UNANSWERED = /Some questions are unanswered/i

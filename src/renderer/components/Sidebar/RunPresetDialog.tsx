@@ -21,7 +21,7 @@ import type { ApacheToolRuntime, HotswapAgentStatus, JdkRuntime, LogEncoding, Ru
 const HOT_RELOAD_OPTIONS: Array<{ value: HotReload; label: string; detail?: string }> = [
   { value: 'off', label: '끄기' },
   { value: 'standard', label: '표준', detail: '메서드 안의 코드 수정 · 모든 JDK' },
-  { value: 'enhanced', label: '확장', detail: '메서드·필드 추가, Spring 빈 다시 읽기 · JBR 17·21 필요' }
+  { value: 'enhanced', label: '확장', detail: '메서드·필드 추가, Spring 빈 다시 읽기 · JBR 17·21·25 필요' }
 ]
 
 // The store's vendor ids by the names Settings > 개발 도구 shows (a JDK found on the PC keeps its own)

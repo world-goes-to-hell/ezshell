@@ -147,6 +147,13 @@ describe('a narrow pane', () => {
     expect(screen.options.map(option => option.number)).toEqual([1, 2, 3, 4, 5])
   })
 
+  it('keeps the typed answer row available with the checklist keyboard hint', () => {
+    const screen = readQuestionScreen(['←  □ 과일  ✔ Submit  →', '과일은?', '  1. [ ] 사과',
+      '❯ 2. [ ] Type something', '    Next', 'Space to toggle · Enter to select · Esc to cancel'])
+    expect(screen).toMatchObject({ question: '과일은?', pointer: 2 })
+    expect(screen.options[1].text).toBe('Type something')
+  })
+
   it('reads the hint folded anywhere, also right after "Esc"', () => {
     const rows = ['←  ☐ 과일  ✔ Submit  →', '', 'Q?', '', '❯ 1. [ ] Apple', '  2. [ ] Type something',
       'Enter to select · Tab/Arrow keys to navigate · ctrl+g to edit in Notepad · Esc ', 'to cancel']

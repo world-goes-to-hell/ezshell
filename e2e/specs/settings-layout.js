@@ -1,7 +1,7 @@
 // The settings window's layout (2026-11-27 user request): the categories in a column on the left of a wider
 // dialog, only the content scrolling; a narrow window picks the category from a list at the top instead.
 // Run by e2e/run.js (fresh profile, no server needed).
-const { createChecks, connect, unlock, pageProblems } = require('../support/driver')
+const { createChecks, connect, unlock, pageProblems, sleep } = require('../support/driver')
 const { check, finish } = createChecks()
 
 ;(async () => {
@@ -9,6 +9,12 @@ const { check, finish } = createChecks()
   const { send, js, until, shot } = driver
   await send('Page.bringToFront')
   await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await unlock(driver)
+  await js(`window.electronAPI.saveSessions(Array.from({length: 47}, (_, i) => ({
+    id: 'layout-' + i, name: '서버 ' + i, host: 'test.invalid', username: 'tester', port: 22, authType: 'password'
+  })))`)
+  await send('Page.reload')
+  await sleep(1200)
   await unlock(driver)
 
   const openSettings = async () => {
@@ -52,6 +58,10 @@ const { check, finish } = createChecks()
     JSON.stringify(wide))
   check('the column is a vertical tab list and the narrow list is hidden', wide.orientation === 'vertical' && !(await js(visible('.settings-category-picker'))))
   await shot('settings-layout-wide')
+  check('theme summary names the selected preview', await js(`
+    !!document.querySelector('.theme-preview-work') &&
+    document.querySelector('.theme-current strong')?.textContent === document.querySelector('.theme-card.selected .theme-name')?.textContent
+  `))
 
   const filter = `document.querySelector('[role=group][aria-label="테마 필터"]')`
   const selectedFilter = `${filter}?.querySelector('[aria-pressed=true]')`
@@ -65,6 +75,33 @@ const { check, finish } = createChecks()
 
   // Only the content scrolls: the column stays where it is (a lower window, so a long category overflows)
   await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 620, deviceScaleFactor: 1, mobile: false })
+  await selectTab('백업')
+  check('all sessions share the outer scroller and export stays in view', await until(`(() => {
+    const list = document.querySelector('.session-backup .session-list')
+    const scroll = list?.closest('.settings-content')
+    if (!scroll || list.querySelectorAll('.is-session').length !== 47) return false
+    const button = scroll.querySelector('.backup-btn-primary')
+    const visible = () => button.getBoundingClientRect().bottom <= scroll.getBoundingClientRect().bottom + 1
+    if (!visible() || list.scrollHeight > list.clientHeight + 1) return false
+    scroll.scrollTop = scroll.scrollHeight
+    const result = scroll.scrollTop > 0 && visible()
+    scroll.scrollTop = 0
+    return result
+  })()`))
+  await shot('settings-backup')
+  await js("document.querySelector('.backup-search').focus()")
+  await send('Input.insertText', { text: '서버 46' })
+  check('search narrows the export selection', await until("document.querySelectorAll('.backup-tree .is-session').length === 1"))
+  for (const [key, code, windowsVirtualKeyCode] of [['Tab','Tab',9], [' ','Space',32]]) {
+    for (const type of ['rawKeyDown','keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode })
+  }
+  check('Space selects just the matching session', await until("document.querySelector('.backup-btn-primary')?.textContent.includes('(1)')"))
+  await selectTab('로켓챗')
+  check('Rocket.Chat save is visible before scrolling', await until(`(() => {
+    const save = document.querySelector('.rocketchat-fields button[type=submit]')
+    return save && save.getBoundingClientRect().bottom <= save.closest('.settings-content').getBoundingClientRect().bottom + 1
+  })()`))
+  await shot('settings-rocketchat')
   let scrolled = null
   for (const label of ['원격 접속', '개발 도구', '백업', '터미널']) {
     await selectTab(label)

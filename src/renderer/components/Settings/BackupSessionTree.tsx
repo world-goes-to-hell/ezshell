@@ -18,6 +18,7 @@ interface TreeSession {
 }
 
 interface BackupSessionTreeProps {
+  filtering?: boolean
   folders: readonly TreeFolder[]
   sessions: readonly TreeSession[]
   selected: ReadonlySet<string>
@@ -43,7 +44,7 @@ function TriCheckbox({ state, onToggle, label }: { state: CheckState; onToggle: 
 }
 
 /** The sessions to export, grouped by folder: one checkbox picks a whole folder */
-export function BackupSessionTree({ folders, sessions, selected, onChange }: BackupSessionTreeProps) {
+export function BackupSessionTree({ folders, sessions, selected, onChange, filtering }: BackupSessionTreeProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const rows = useMemo(() => buildBackupRows(folders, sessions, collapsed), [folders, sessions, collapsed])
 
@@ -61,6 +62,7 @@ export function BackupSessionTree({ folders, sessions, selected, onChange }: Bac
       {rows.map(row => {
         const indent = { paddingLeft: 8 + row.depth * 18 }
         if (row.kind === 'folder') {
+          if (filtering && !row.sessionIds.length) return null
           const state = checkState(row.sessionIds, selected)
           const picked = row.sessionIds.filter(id => selected.has(id)).length
           const isCollapsed = collapsed.has(row.id)

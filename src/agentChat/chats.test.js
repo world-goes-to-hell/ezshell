@@ -47,6 +47,29 @@ afterEach(() => {
 
 const texts = frame => frame.items.map(item => item.text)
 
+it('previews a terminal reply without opening a chat and drops it after a new question', async () => {
+  const entry = JSON.parse(answer('last', ' 완료 \n  확인 ' + 'x'.repeat(200)))
+  fs.writeFileSync(file, JSON.stringify({ ...entry, timestamp: new Date().toISOString() }) + '\n')
+  const preview = await chats.completion('shell')
+  expect(preview.text).toMatch(/^완료 확인 x+…$/)
+  expect(preview.text).toHaveLength(160)
+  fs.appendFileSync(file, prompt('next', '다음 질문'))
+  expect(await chats.completion('shell')).toBeNull()
+  expect(frames).toEqual([])
+})
+
+it('ignores Codex commentary, usage updates and interrupted turns', async () => {
+  target = { kind: 'codex', file }
+  const event = payload => JSON.stringify({ type: 'event_msg', timestamp: new Date().toISOString(), payload }) + '\n'
+  const message = phase => event({ type: 'item_completed', item: { type: 'AgentMessage', phase, content: [{ type: 'Text', text: phase }] } })
+  fs.writeFileSync(file, event({ type: 'item_completed', item: { type: 'UserMessage', content: [{ type: 'text', text: 'test' }] } }) + message('commentary'))
+  expect(await chats.completion('shell')).toBeNull()
+  fs.appendFileSync(file, message('final_answer') + event({ type: 'task_complete', duration_ms: 5000 }))
+  expect(await chats.completion('shell')).toMatchObject({ text: 'final_answer' })
+  fs.appendFileSync(file, event({ type: 'turn_aborted' }))
+  expect(await chats.completion('shell')).toBeNull()
+})
+
 it('reads a named Claude profile transcript and its usage even if the default has the same session ID', async () => {
   const claudeProfileId = '11111111-2222-4333-8444-555555555555'
   const claudeRoot = path.join(root, 'work-claude')

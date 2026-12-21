@@ -827,6 +827,13 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
 // The external shortcut reports the foreground program's position to the overview overlay.
 const globalDoubleTab = require('./src/globalDoubleTab.js').createGlobalDoubleTab({
   allowNativeHook: !hiddenTestWindows,
+  onSearch: mode => {
+    if (isAppLocked || shortcutRecorder || !mainWindow || mainWindow.isDestroyed()) return;
+    revealMainWindow();
+    globalDoubleTab.focusOverview(mainWindow.getNativeWindowHandle());
+    mainWindow.webContents.focus();
+    mainWindow.webContents.send('global-project-search', mode);
+  },
   onCapture: released => { void quickCapture.start({ released }).finally(() => globalDoubleTab.endCapture()); },
   // Esc right after the hotkey drops only this capture: earlier ones of the run stay with their strip
   onCaptureCancel: () => quickCapture.cancelCapture(),
@@ -837,6 +844,9 @@ setInterval(() => globalDoubleTab.setEnabled(!isAppLocked && Boolean(mainWindow)
 // The binding from settings > 키보드 단축키: key names only, checked by overviewKeySpec before the helper sees numbers
 ipcMain.on('work-overview-key', (event, keys) => {
   if (fromMainWindow(event) && event.senderFrame === event.sender.mainFrame) globalDoubleTab.setOverviewKey(keys);
+});
+ipcMain.on('project-disk-key', (event, keys) => {
+  if (!isAppLocked && fromMainWindow(event) && event.senderFrame === event.sender.mainFrame) globalDoubleTab.setDiskKey(keys);
 });
 ipcMain.on('quick-capture-keys', (event, keys) => {
   if (!isAppLocked && fromMainWindow(event) && event.senderFrame === event.sender.mainFrame) globalDoubleTab.setCaptureKeys(keys);

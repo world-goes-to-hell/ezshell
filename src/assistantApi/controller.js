@@ -322,8 +322,9 @@ function registerAssistantApi({ ipcMain, userDataPath, isLocked, messages, fromM
     if (isLocked()) return APP_LOCKED
     const token = config.newToken()
     log('token-renewed')
-    // A waiting assistant holding the old token is refused and cut off with the rest
-    await restart({ revoked: true })
+    // The API token is independent of ngrok. Reopening the same endpoint can race its release.
+    server.revokeToken()
+    if (!server.isRunning()) await start()
     return { ...status(), token }
   })
 

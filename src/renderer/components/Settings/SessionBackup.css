@@ -2,8 +2,36 @@
 .session-backup {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  height: 100%;
+  gap: 12px;
+}
+
+.backup-search {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.settings-content:has(.backup-export-actions) {
+  scroll-padding-bottom: 100px;
+}
+
+.backup-export-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+  padding-block: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 /* Backup Section */
@@ -38,6 +66,10 @@
 }
 
 .session-select-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 12px;
   background: var(--bg-tertiary);
   border-radius: var(--radius-sm);
@@ -65,8 +97,8 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 280px;
-  overflow-y: auto;
+  max-height: none;
+  overflow: visible;
   padding: 4px;
 }
 
@@ -307,9 +339,6 @@
     padding: 16px;
   }
 
-  .session-backup .session-list {
-    max-height: 200px;
-  }
 
   .session-backup .session-details {
     flex-direction: column;

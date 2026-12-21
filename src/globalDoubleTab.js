@@ -20,6 +20,7 @@
 // Windows only: elsewhere a global key watch needs a permission the user grants by hand.
 
 const { spawn: spawnProcess } = require('child_process')
+const { gzipSync } = require('node:zlib')
 
 const MAX_RESTARTS = 3
 // "overview", or "overview <x> <y>": where the window in front was (screen pixels)
@@ -100,6 +101,10 @@ public static class EzShellDoubleTab {
   static volatile bool enabled = false;
   // The overview binding: modifier bits (Ctrl 1, Alt 4, Shift 8) and a virtual key; 0 is off
   static volatile int overviewBinding = 0;
+  static volatile int diskBinding;
+  static long shiftStart = -1, lastTap = -1;
+  static uint shiftKey;
+  static IntPtr shiftWindow;
   static volatile int[] captureBindings = new int[2];
   // The binding's key is down in another program: its repeats and its release are kept from it too
   static uint overviewHeld;
@@ -130,6 +135,10 @@ public static class EzShellDoubleTab {
         else if (line == "off") { enabled = false; ResetBindings(); EndCapture(); }
         else if (line == "capture-end") EndCapture();
         else if (line.StartsWith("overview ", StringComparison.Ordinal)) SetOverview(line.Substring(9));
+        else if (line.StartsWith("disk ", StringComparison.Ordinal)) {
+          string[] parts = line.Substring(5).Split(' ');
+          diskBinding = parts.Length == 2 ? ReadBinding(parts, 0, false) : 0;
+        }
         else if (line.StartsWith("bindings ", StringComparison.Ordinal)) SetCapture(line.Substring(9));
         else if (line.StartsWith("capture-focus ", StringComparison.Ordinal)) {
           long handle;
@@ -196,6 +205,7 @@ public static class EzShellDoubleTab {
   }
 
   static void ResetBindings() {
+    shiftStart = lastTap = -1;
     overviewHeld = 0;
     Interlocked.Exchange(ref overviewFront, 0);
     captureArmed = false;
@@ -247,6 +257,22 @@ public static class EzShellDoubleTab {
     return pid == appPid;
   }
 
+  // Shift is never swallowed. Only two short, unaccompanied taps in one window count.
+  static bool ShiftTap(uint vk, bool down, int held, long now, IntPtr window) {
+    if (window != shiftWindow) { shiftStart = lastTap = -1; shiftWindow = window; }
+    if (down && held == 8 && shiftStart < 0) {
+      shiftStart = now;
+      shiftKey = vk;
+      if (now - lastTap > 400) lastTap = -1;
+      return false;
+    }
+    bool tap = !down && held == 0 && vk == shiftKey && shiftStart >= 0 && now - shiftStart <= 400;
+    shiftStart = -1;
+    bool fire = tap && lastTap >= 0;
+    lastTap = tap && !fire ? now : -1;
+    return fire;
+  }
+
   static bool CaptureEscape(bool down, bool up, IntPtr foreground) {
     long window = Interlocked.Read(ref captureWindow);
     if (down && enabled && modifiers == 0 && (window == 0 || foreground.ToInt64() != window)
@@ -271,12 +297,17 @@ public static class EzShellDoubleTab {
       bool modifierKey = key.vk == 0x5B || key.vk == 0x5C || (key.vk >= 0xA0 && key.vk <= 0xA5);
       // A secure desktop may have consumed a modifier's release before this key down.
       if (modifierKey || down) modifiers = ModifierMask(key.vk, down);
+      if (enabled && (key.vk == 0xA0 || key.vk == 0xA1)) {
+        if (ShiftTap(key.vk, down, modifiers, clock.ElapsedMilliseconds, GetForegroundWindow())
+            && !AppInFront() && Volatile.Read(ref captureState) == 0) captureMessages.Add("file");
+      } else if (down) shiftStart = lastTap = -1;
       if (CaptureGesture(modifiers, modifierKey, down)) StartCapture("capture");
       // Every modifier is up again: now the overview may come forward
       if (modifierKey && modifiers == 0) {
         long front = Interlocked.Exchange(ref overviewFront, 0);
         if (front != 0 && FrontStillWaiting(clock.ElapsedMilliseconds)) {
           if (front == -1) captureMessages.Add("capture-release");
+          else if (front == -2) captureMessages.Add("disk");
           else ThreadPool.QueueUserWorkItem(_ => {
             if (enabled) captureMessages.Add("overview" + Where(new IntPtr(front)));
           });
@@ -287,13 +318,16 @@ public static class EzShellDoubleTab {
     if (overviewHeld != 0 && key.vk == overviewHeld && KeepHeldKey(down, up, clock.ElapsedMilliseconds)) return new IntPtr(1);
     if (!down || !enabled) return CallNextHookEx(hook, code, wParam, lParam);
     bool capture = IsCaptureChord(key.vk, modifiers);
-    if (!capture && (!IsOverviewChord(key.vk, modifiers) || AppInFront())) return CallNextHookEx(hook, code, wParam, lParam);
+    bool overview = IsOverviewChord(key.vk, modifiers);
+    bool disk = !capture && !overview && modifiers != 0 && (((int)key.vk << 4) | modifiers) == diskBinding
+      && Volatile.Read(ref captureState) == 0;
+    if (!capture && ((!overview && !disk) || AppInFront())) return CallNextHookEx(hook, code, wParam, lParam);
     long now = clock.ElapsedMilliseconds;
     overviewHeld = key.vk;
     overviewHeldAt = now;
     // Keep the program in front from opening its menu bar when Alt is released
     if ((modifiers & 4) != 0 && !dryRun) { keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero); }
-    if (Interlocked.CompareExchange(ref overviewFront, capture ? -1 : Math.Max(1, GetForegroundWindow().ToInt64()), 0) == 0) {
+    if (Interlocked.CompareExchange(ref overviewFront, capture ? -1 : disk ? -2 : Math.Max(1, GetForegroundWindow().ToInt64()), 0) == 0) {
       Interlocked.Exchange(ref overviewFrontAt, now);
       if (capture) StartCapture("capture-press");
     }
@@ -350,11 +384,15 @@ public static class EzShellDoubleTab {
 /** The helper's PowerShell script and the process that owns the windows it can focus. */
 function helperScript(pid, windowHandle) {
   if (![pid, windowHandle].every(value => Number.isSafeInteger(value) && value > 0)) throw new Error('bad helper arguments')
-  // The script goes on PowerShell's command line (-EncodedCommand, UTF-16 in base64), which Windows cuts at
-  // 32767 characters. Strip comments, indentation and spaces around punctuation, leaving string literals intact.
-  const source = HOOK_SOURCE.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('//')).join('\n')
-    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'| *([(),{};]) */g, (match, punctuation) => punctuation ?? match)
-  return `$ErrorActionPreference = 'Stop'\nAdd-Type -TypeDefinition @'\n${source}\n'@\n[EzShellDoubleTab]::Run(${pid})\n`
+  // Keep -EncodedCommand below Windows' 32767 character limit. Only the static C# source is compressed.
+  const source = gzipSync(HOOK_SOURCE).toString('base64')
+  return `$ErrorActionPreference = 'Stop'
+$bytes = [Convert]::FromBase64String('${source}')
+$stream = [IO.Compression.GZipStream]::new([IO.MemoryStream]::new($bytes), [IO.Compression.CompressionMode]::Decompress)
+$reader = [IO.StreamReader]::new($stream)
+try { Add-Type -TypeDefinition $reader.ReadToEnd() } finally { $reader.Dispose() }
+[EzShellDoubleTab]::Run(${pid})
+`
 }
 
 /** The native window handle Electron gives (a pointer-sized buffer) as a number */
@@ -372,10 +410,11 @@ function handleNumber(buffer) {
  * @param {(point: { x: number, y: number } | null) => void} deps.onOverview the overview shortcut while another
  *   program was in front, with the middle of that program's window in screen pixels
  */
-function createGlobalDoubleTab({ onOverview, onCapture = () => {}, onCaptureCancel = () => {}, platform = process.platform, allowNativeHook = true, spawn = spawnProcess, env = process.env }) {
+function createGlobalDoubleTab({ onOverview, onSearch = () => {}, onCapture = () => {}, onCaptureCancel = () => {}, platform = process.platform, allowNativeHook = true, spawn = spawnProcess, env = process.env }) {
   let child = null
   let enabled = false
   let overview = overviewKeySpec(DEFAULT_OVERVIEW_KEYS)
+  let disk = null
   let captureKeys = DEFAULT_CAPTURE_KEYS.map(captureKeySpec)
   let captureLine = captureLineOf()
   let releaseCapture = null
@@ -403,8 +442,13 @@ function createGlobalDoubleTab({ onOverview, onCapture = () => {}, onCaptureCanc
           restarts = 0
           send(`overview ${bindingNumbers(overview)}`)
           send(captureLine)
+          if (disk) send(`disk ${bindingNumbers(disk)}`)
           send(enabled ? 'on' : 'off')
         } else if (enabled) {
+          if (line === 'file' || (line === 'disk' && disk)) {
+            onSearch(line)
+            continue
+          }
           if (line === 'capture-press') {
             finishCaptureRelease(false)
             const released = new Promise(resolve => {
@@ -494,6 +538,10 @@ function createGlobalDoubleTab({ onOverview, onCapture = () => {}, onCaptureCanc
       overview = overviewKeySpec(keys)
       send(`overview ${bindingNumbers(overview)}`)
       sendCaptureBindings()
+    },
+    setDiskKey(keys) {
+      disk = overviewKeySpec(keys)
+      send(`disk ${bindingNumbers(disk)}`)
     },
     setCaptureKeys(keys) {
       if (!Array.isArray(keys) || keys.length !== 2 || !Array.isArray(keys[0]) || !Array.isArray(keys[1])) return

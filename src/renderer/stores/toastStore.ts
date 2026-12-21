@@ -13,6 +13,7 @@ export interface Toast {
   action?: { label: string; run: () => void }
   copiedText?: string
   browserOverlay?: boolean
+  agentCompletion?: boolean
 }
 
 interface ToastState {

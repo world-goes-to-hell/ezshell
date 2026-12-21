@@ -37,8 +37,9 @@ function explain(errorOrText) {
     case 'ERR_NGROK_4018':
       return { code: 'BAD_AUTHTOKEN', message: 'ngrok authtoken 이 맞지 않습니다. ngrok 사이트에서 authtoken 을 다시 복사해 넣으세요.' }
     case 'ERR_NGROK_108':
+      return { code, message: 'ngrok 계정의 동시 접속 한도에 도달했습니다. ngrok 대시보드에서 실행 중인 에이전트를 확인하세요. (ERR_NGROK_108)' }
     case 'ERR_NGROK_334':
-      return { code: 'IN_USE', message: '같은 ngrok 계정이 다른 곳(다른 PC 나 ngrok 프로그램)에서 터널을 열고 있습니다. 그쪽을 끈 뒤 다시 켜세요.' }
+      return { code, message: 'ngrok 공개 주소가 이미 사용 중입니다. 방금 연결을 끊었다면 잠시 후 AI 비서 API를 껐다 켜세요. 계속되면 ngrok 대시보드에서 해당 주소를 확인하세요. (ERR_NGROK_334)' }
     default: {
       const text = typeof errorOrText === 'string' ? errorOrText : errorOrText?.message ?? ''
       if (/dns|resolve|connect|timed? ?out|network|unreachable|refused/i.test(text)) {

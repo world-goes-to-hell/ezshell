@@ -2,6 +2,8 @@
 // the types of the IPC contract and the words and buttons a preset row shows. Kept free of React so the
 // rules are tested on their own.
 
+import JBR_FEATURES from '../../runtimes/jbrFeatures.json'
+
 import type { EclipseImportDraft, HotReload, HotswapAgentStatus, JdkRuntime, LogEncoding, RunAction, RunCandidate, RunPrepare, RunPreset, RunState, WorkspaceServer } from '../types'
 export type { HotReload, RunAction, RunCandidate, RunErrorGroup, RunPrepare, RunPreset, RunReload, RunState, RunStatus } from '../types'
 
@@ -547,7 +549,7 @@ export interface HotReloadChoice {
 
 /**
  * What the 바로 반영 field allows for a preset (main checks again): Spring Boot tasks only; 확장 needs the
- * chosen JDK to be a JBR 17 or 21 fetched into the store (vendor `jbr`) and HotswapAgent fetched.
+ * chosen JDK to be a supported JBR fetched into the store (vendor `jbr`) and HotswapAgent fetched.
  * `system` cannot be told apart.
  */
 export function hotReloadChoice({ kind, taskId, jdk, jdks, hotswapAgent }: {
@@ -556,16 +558,16 @@ export function hotReloadChoice({ kind, taskId, jdk, jdks, hotswapAgent }: {
 }): HotReloadChoice {
   if (kind !== 'tomcat' && !isSpringBootTask(kind, taskId)) return { usable: false, reason: HOT_RELOAD_SPRING_ONLY, enhanced: false }
   const isJbr = (item: Pick<JdkRuntime, 'feature' | 'vendor' | 'managed'> | undefined) =>
-    item?.vendor === 'jbr' && item.managed && (item.feature === 17 || item.feature === 21)
+    item?.vendor === 'jbr' && item.managed && JBR_FEATURES.includes(item.feature)
   const chosen = isJbr(jdks.find(item => item.id === jdk))
   const agent = !!hotswapAgent?.installed
   if (chosen && agent) return { usable: true, enhanced: true }
   const inStore = jdks.some(isJbr)
   // What to fetch from Settings > 개발 도구, or only which JDK to pick here
-  const enhancedMissing = !inStore && !agent ? '확장에는 JBR 17·21 과 HotswapAgent 가 필요합니다.'
-    : !inStore ? '확장에는 JBR 17·21 이 필요합니다.'
-    : !agent ? (chosen ? '확장에는 HotswapAgent 가 필요합니다.' : '확장에는 HotswapAgent 가 필요하고, JDK 를 JBR 17·21 로 골라야 합니다.')
-    : '확장은 JDK 를 JBR 17·21 로 고르면 쓸 수 있습니다.'
+  const enhancedMissing = !inStore && !agent ? '확장에는 JBR 17·21·25 과 HotswapAgent 가 필요합니다.'
+    : !inStore ? '확장에는 JBR 17·21·25 이 필요합니다.'
+    : !agent ? (chosen ? '확장에는 HotswapAgent 가 필요합니다.' : '확장에는 HotswapAgent 가 필요하고, JDK 를 JBR 17·21·25 로 골라야 합니다.')
+    : '확장은 JDK 를 JBR 17·21·25 로 고르면 쓸 수 있습니다.'
   return { usable: true, enhanced: false, enhancedMissing, needsDownload: !inStore || !agent }
 }
 

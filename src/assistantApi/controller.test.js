@@ -42,9 +42,11 @@ const sealer = {
   unseal: sealed => Buffer.from(sealed, 'base64').toString().replace(/^sealed:/, '')
 }
 
-function getOpenApi(port) {
+function getViaTunnel(port, token) {
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port, path: '/openapi.json', headers: { Host: PUBLIC_HOST, 'X-Forwarded-For': '203.0.113.9' } }, res => {
+    const headers = { Host: PUBLIC_HOST, 'X-Forwarded-For': '203.0.113.9' }
+    if (token) headers.Authorization = `Bearer ${token}`
+    http.get({ host: '127.0.0.1', port, path: token ? '/v1/agents' : '/openapi.json', headers }, res => {
       let body = ''
       res.on('data', chunk => { body += chunk })
       res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }))
@@ -121,7 +123,7 @@ describe('the ngrok tunnel mode', () => {
     const [target] = tunnel.forwarded
     expect(target).toMatch(/^127\.0\.0\.1:\d+$/)
     const local = Number(target.split(':')[1])
-    const described = await getOpenApi(local)
+    const described = await getViaTunnel(local)
     expect(described.status).toBe(200)
     expect(described.body.servers).toEqual([{ url: PUBLIC_URL }])
 
@@ -129,10 +131,24 @@ describe('the ngrok tunnel mode', () => {
     const closesBefore = tunnel.closes
     api.stop()
     expect(tunnel.closes).toBeGreaterThan(closesBefore)
-    await expect(getOpenApi(local)).rejects.toThrow()
+    await expect(getViaTunnel(local)).rejects.toThrow()
     locked = false
     await api.start()
     expect(tunnel.opened).toEqual([AUTHTOKEN, AUTHTOKEN])
+  })
+
+  it('rotates the API token without closing or reopening the ngrok endpoint', async () => {
+    await invoke('assistant-api-set-mode', 'ngrok', true)
+    await invoke('assistant-api-set-ngrok-authtoken', AUTHTOKEN)
+    const on = await invoke('assistant-api-set-enabled', true)
+    const closes = tunnel.closes
+    const port = Number(tunnel.forwarded[0].split(':')[1])
+    const renewed = await invoke('assistant-api-new-token')
+    expect(renewed).toMatchObject({ isRunning: true, url: PUBLIC_URL })
+    expect(tunnel.closes).toBe(closes)
+    expect(tunnel.opened).toEqual([AUTHTOKEN])
+    expect((await getViaTunnel(port, on.token)).status).toBe(401)
+    expect((await getViaTunnel(port, renewed.token)).status).toBe(200)
   })
 
   it('says what is missing instead of opening', async () => {

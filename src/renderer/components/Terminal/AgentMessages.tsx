@@ -13,8 +13,10 @@ import { AGENT_MESSAGE_VIEW_KEY, agentMessageMap, parseAgentMessageView } from '
 import { AGENT_MAP_LARGE_KEY, parseLargeView } from '../../lib/agentMapLayout'
 import { historyInScope, type HistoryScope } from '../../lib/agentMessagePages'
 import { useAgentMessagePages } from '../../hooks/useAgentMessagePages'
-import { agentIdentityTooltip, agentMessageMatches, agentSearchTerm, type AgentPaneLocation } from '../../lib/agentIdentity'
-import { focusTabPane } from '../../lib/paneFocus'
+import { agentIdentityTooltip, agentMessageMatches, agentSearchTerm, localAgentName, type AgentPaneLocation } from '../../lib/agentIdentity'
+import { focusedPaneOf, focusTabPane } from '../../lib/paneFocus'
+import { agentCompletionWatcher } from '../../lib/agentCompletion'
+import { useToastStore } from '../../stores/toastStore'
 import { localAgentPaneLocation } from '../../lib/localPaneShells'
 import { dismissThemedTooltipWithin } from '../../lib/themedTooltip'
 import { shellAgentOf } from '../../lib/agentChatItems'
@@ -245,6 +247,7 @@ interface WorkspaceSelection {
 }
 
 export function AgentMessagesHost({ currentGroup, projects }: WorkspaceSelection) {
+  useEffect(watchCompletions, [])
   const panel = useMessages(state => state.panel)
   const [delivery, setDelivery] = useState<ShownDelivery | null>(null)
   const [flight, setFlight] = useState<DeliveryFlightState | null>(null)
@@ -355,6 +358,40 @@ interface DialogProps extends WorkspaceSelection {
 
 function locationOf(agent: AgentMessageSession, terminals: ReadonlyMap<string, TerminalInfo>, paneTabs: Record<string, string>) {
   return localAgentPaneLocation(terminals.get(paneTabs[agent.shellId]), agent)
+}
+
+function watchCompletions() {
+  const read = window.electronAPI.agentChatCompletion
+  if (!read) return
+  const locate = (agent: AgentMessageSession) => {
+    const latest = useMessages.getState()
+    const current = latest.snapshot.agents.find(a => a.id === agent.id && a.shellId === agent.shellId)
+    return current && locationOf(current, useTerminalStore.getState().terminals, latest.panes)
+  }
+  const update = agentCompletionWatcher(read, agent => {
+    const location = locate(agent)
+    if (!location) return true
+    const store = useTerminalStore.getState()
+    if (!document.hasFocus() || visibleTerminalId(store.layout, store.activeTerminalId) !== location.tabId) return false
+    return !store.terminals.get(location.tabId)?.splitTree || focusedPaneOf(location.tabId) === location.pane
+  }, (agent, message) => {
+    useToastStore.getState().addToast({
+      type: 'success', title: localAgentName(agent) + ' · 작업 완료', message,
+      duration: 10000, agentCompletion: true,
+      action: { label: '에이전트로 이동', run: () => {
+        const location = locate(agent)
+        if (location) focusTabPane(useTerminalStore.getState().focusTerminal, location.tabId, location.pane)
+      } },
+    })
+  })
+  const unsubscribe = useMessages.subscribe((state, previous) => {
+    if (state.snapshot !== previous.snapshot) update(state.snapshot.agents)
+  })
+  return () => {
+    unsubscribe()
+    update([])
+    useToastStore.setState(state => ({ toasts: state.toasts.filter(t => !t.agentCompletion) }))
+  }
 }
 
 function AgentMessagesDialog({ initialAgent, sourceTabId, currentGroup, projects, onClose }: DialogProps) {

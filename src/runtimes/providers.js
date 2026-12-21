@@ -1,4 +1,5 @@
 const { approvedUrl, readJson, SHA256 } = require('./download.js')
+const JBR_FEATURES = require('./jbrFeatures.json')
 const { findJbrBuild, AGENT_LICENSE_URL, JBR_LICENSE_URL } = require('./enhancedProviders.js')
 
 const LICENSE_URLS = {
@@ -23,7 +24,7 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const VERSION = /^\d[\da-z._+-]{0,79}$/i
 const featureOf = (version) => Number(/^(?:1\.)?(\d+)(?:[._+-]|$)/.exec(version ?? '')?.[1]) || null
 const validSelection = (vendor, feature) => typeof vendor === 'string' && vendor !== 'hotswap-agent' && Object.hasOwn(LICENSE_URLS, vendor)
-  && Number.isInteger(feature) && feature >= 6 && feature <= 25 && (vendor !== 'jbr' || feature === 17 || feature === 21)
+  && Number.isInteger(feature) && feature >= 6 && feature <= 25 && (vendor !== 'jbr' || JBR_FEATURES.includes(feature))
 
 function buildOf({ vendor, feature, arch, version, archive, url, sha256, size }) {
   const link = approvedUrl(url)

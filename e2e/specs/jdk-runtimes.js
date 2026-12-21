@@ -132,14 +132,16 @@ async function run() {
         bounds.top >= scroller.top - 1 && bounds.bottom <= scroller.bottom + 1;
     })()`))
     await js(`${settings}.style.removeProperty('height')`)
-    check('offers only JetBrains Runtime 21 and 17', await until(`
-      [...${version}.options].map(option => option.value).join(',') === '21,17' &&
+    check('offers JetBrains Runtime 25, 21 and 17', await until(`
+      [...${version}.options].map(option => option.value).join(',') === '25,21,17' &&
       (${button('받아 두기')})?.disabled === false
     `))
+    await js(`((select) => { select.value = '25'; select.dispatchEvent(new Event('change', { bubbles: true })) })(${version})`)
+    if (!await until(`${version}.value === '25' && (${button('받아 두기')})?.disabled === false`)) throw new Error('JBR 25 unavailable')
     await click('받아 두기')
-    const jbrRow = `document.querySelector('.jdk-list [aria-label="21.0.11+1163.125 지우기"]')`
+    const jbrRow = `document.querySelector('.jdk-list [aria-label="25.0.5.1+1163.125 지우기"]')`
     check('shows the installed SDK in the managed list', await until(`
-      ${jbrRow}?.closest('li').textContent.includes('JetBrains Runtime 21.0.11+1163.125')
+      ${jbrRow}?.closest('li').textContent.includes('JetBrains Runtime 25.0.5.1+1163.125')
     `))
     check('shows the HotswapAgent license before installation', await js(`!!(${button('HotswapAgent 라이선스')})`))
     await click('HotswapAgent 받기')

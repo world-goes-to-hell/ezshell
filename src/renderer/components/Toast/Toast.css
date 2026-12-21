@@ -145,6 +145,22 @@
   flex-shrink: 0;
 }
 
+.toast[data-agent-completion] {
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+.toast[data-agent-completion] .toast-action::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.toast[data-agent-completion] .toast-close {
+  position: relative;
+  z-index: 1;
+}
+
 .toast-close:hover {
   background: var(--bg-hover);
   color: var(--text-primary);

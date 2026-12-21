@@ -5,6 +5,7 @@ import { useToastStore } from '../../stores/toastStore'
 import './SessionBackup.css'
 import { ExternalImportDialog } from './ExternalImportDialog'
 import { BackupSessionTree } from './BackupSessionTree'
+import { checkState, toggleMany } from '../../lib/backupTree'
 import { UiSettingsBackup } from './UiSettingsBackup'
 
 type BackupSection = 'export' | 'import' | 'external' | 'ui'
@@ -28,13 +29,15 @@ export function SessionBackup() {
   // The three jobs of this tab, one at a time (all on one page was a long scroll)
   const [section, setSection] = useState<BackupSection>('export')
 
-  const toggleSelectAll = () => {
-    if (selectedSessions.size === sessions.length) {
-      setSelectedSessions(new Set())
-    } else {
-      setSelectedSessions(new Set(sessions.map(s => s.id)))
-    }
-  }
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLowerCase()
+  const matches = query ? sessions.filter(s =>
+    [s.name, s.username, s.host].some(value => value?.toLowerCase().includes(query))) : sessions
+  const ids = matches.map(s => s.id)
+  const checked = checkState(ids, selectedSessions)
+  const selectedCount = ids.filter(id => selectedSessions.has(id)).length
+  const hiddenCount = selectedSessions.size - selectedCount
+  const toggleSelectAll = () => setSelectedSessions(toggleMany(ids, selectedSessions))
 
   const handleExport = async () => {
     if (selectedSessions.size === 0) {
@@ -108,42 +111,49 @@ export function SessionBackup() {
       <div className="backup-section">
         <div className="backup-section-header">
           <h4>세션 내보내기</h4>
-          <p>선택한 세션을 JSON 파일로 내보냅니다</p>
+          <p>폴더 정보와 비밀번호가 포함된 JSON 파일입니다. 안전하게 보관하세요.</p>
         </div>
 
         <div className="session-selection">
           <div className="session-select-header">
+            <input type="search" className="backup-search" aria-label="세션 검색" placeholder="세션 이름, 호스트, 계정 검색"
+              value={search} onChange={event => setSearch(event.target.value)} />
             <label className="session-checkbox-label">
               <input
                 type="checkbox"
-                checked={selectedSessions.size === sessions.length && sessions.length > 0}
+                ref={node => { if (node) node.indeterminate = checked === 'some' }}
+                checked={checked === 'all'}
+                disabled={!ids.length}
                 onChange={toggleSelectAll}
                 className="session-checkbox"
               />
-              <span>모두 선택 ({selectedSessions.size}/{sessions.length})</span>
+              <span>{query ? '검색 결과 선택' : '모두 선택'} ({selectedCount}/{ids.length})</span>
             </label>
           </div>
 
           <div className="session-list">
-            {sessions.length === 0 ? (
+            {matches.length === 0 ? (
               <div className="session-list-empty">
                 <RiFileTextLine size={32} />
-                <p>저장된 세션이 없습니다</p>
+                <p>{query ? '검색 결과가 없습니다' : '저장된 세션이 없습니다'}</p>
               </div>
             ) : (
-              <BackupSessionTree folders={folders} sessions={sessions} selected={selectedSessions} onChange={setSelectedSessions} />
+              <BackupSessionTree key={query || undefined} filtering={!!query} folders={folders} sessions={matches} selected={selectedSessions} onChange={setSelectedSessions} />
             )}
           </div>
         </div>
 
-        <button
-          className="backup-btn backup-btn-primary"
-          onClick={handleExport}
-          disabled={selectedSessions.size === 0 || isExporting}
-        >
-          <RiDownload2Line size={20} />
-          {isExporting ? '내보내는 중...' : `선택한 세션 내보내기 (${selectedSessions.size})`}
-        </button>
+        <div className="backup-export-actions">
+          {query && hiddenCount > 0 && <span role="status">검색 결과 밖에서 선택한 {hiddenCount}개도 포함됩니다.</span>}
+          <button
+            className="backup-btn backup-btn-primary"
+            onClick={handleExport}
+            disabled={selectedSessions.size === 0 || isExporting}
+          >
+            <RiDownload2Line size={20} />
+            {isExporting ? '내보내는 중...' : `선택한 세션 내보내기 (${selectedSessions.size})`}
+          </button>
+        </div>
       </div>
       )}
 
@@ -215,13 +225,12 @@ export function SessionBackup() {
       {/* Theme, shortcuts, panel sizes (its own notes) */}
       {section === 'ui' && <UiSettingsBackup />}
 
-      {section !== 'external' && section !== 'ui' && (
+      {section === 'import' && (
       <div className="backup-info">
         <h5>주의사항</h5>
         <ul>
-          {section === 'export' && <li>내보낸 파일에는 비밀번호가 포함되어 있습니다. 안전하게 보관하세요.</li>}
-          {section === 'import' && <li>교체 모드는 기존 세션을 모두 삭제합니다. 신중하게 선택하세요.</li>}
-          <li>폴더 정보도 함께 {section === 'export' ? '내보내집니다' : '가져와집니다'}.</li>
+          <li>교체 모드는 기존 세션을 모두 삭제합니다. 신중하게 선택하세요.</li>
+          <li>폴더 정보도 함께 가져와집니다.</li>
         </ul>
       </div>
       )}

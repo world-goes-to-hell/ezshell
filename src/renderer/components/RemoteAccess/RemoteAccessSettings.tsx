@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { RiDeleteBinLine, RiFileCopyLine, RiQrCodeLine, RiShieldKeyholeLine, RiSmartphoneLine } from 'react-icons/ri'
 import { toast } from '../../stores/toastStore'
 import type { QrMatrix, RemoteAccessStatus } from '../../types'
+import { connectionSummary } from '../../lib/remoteConnection'
 import { QR_QUIET_ZONE, qrPath, remainingLabel } from '../../lib/qrSvg'
 import '../Mcp/Mcp.css'
 import './RemoteAccess.css'
@@ -133,7 +134,7 @@ export function RemoteAccessSettings() {
   if (!status) return <p className="mcp-state">불러오는 중…</p>
 
   const connectedIds = new Set(status.connected.map((device) => device.id))
-  const stateText = !status.enabled ? '꺼짐' : status.isRunning ? '켜짐' : '대기 중'
+  const { stateText, problem } = connectionSummary(status)
 
   return (
     <div className="mcp-settings remote-access">
@@ -141,8 +142,8 @@ export function RemoteAccessSettings() {
         <div className="mcp-group-heading">
           <h3 className="settings-section-title"><RiSmartphoneLine size={18} />원격 접속 (휴대폰 브라우저)</h3>
           <div className="remote-access-summary">
-            <span className={`mcp-state mcp-state-badge${status.isRunning ? ' running' : ''}`}>{stateText}</span>
-            {status.url && (
+            <span role="status" className={`mcp-state mcp-state-badge${status.isRunning ? ' running' : ''}`}>{stateText}</span>
+            {status.isRunning && status.url && (
               <span className="remote-access-address">
                 <code>{status.url}</code>
                 <button type="button" className="mcp-icon-btn" onClick={() => copyText(status.url!, '주소')} aria-label="주소 복사" title="주소 복사">
@@ -157,14 +158,16 @@ export function RemoteAccessSettings() {
         </p>
         <label className="mcp-toggle">
           <input type="checkbox" checked={status.enabled} disabled={isBusy} onChange={(event) => setEnabled(event.target.checked)} />
-          <span>휴대폰에서 접속 허용</span>
+          <span>휴대폰 접속 사용</span>
         </label>
-        {!status.hasTailscale && (
-          <div className="mcp-setup-result warning">
-            이 PC 에서 Tailscale 주소를 찾지 못했습니다. Tailscale 을 켜고 로그인한 뒤 다시 켜세요. 원격 접속은 Tailscale 주소로만 열립니다.
+        {problem && (
+          <div className="mcp-setup-result warning remote-retry">
+            <span role="alert">{problem}</span>
+            <button type="button" className="mcp-setup-btn" disabled={isBusy} onClick={() => setEnabled(true)}>
+              {isBusy ? '확인 중…' : '다시 시도'}
+            </button>
           </div>
         )}
-        {status.error && <p className="mcp-error">{status.error}</p>}
       </section>
 
       {status.enabled && (

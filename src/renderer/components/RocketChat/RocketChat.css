@@ -1,3 +1,20 @@
+.settings-content:has(.rocketchat-fields) {
+  scroll-padding-bottom: 88px;
+}
+
+.rocketchat-fields > .modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border);
+  padding-block: 10px;
+}
+
+.rocketchat-fields > .form-group {
+  margin-bottom: 12px;
+}
+
 .rocketchat-fields {
   min-width: 0;
   margin: 0;

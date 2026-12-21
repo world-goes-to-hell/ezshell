@@ -71,22 +71,21 @@ function fakeEnhanced({ badJbrChecksum = false, badAgentDigest = false } = {}) {
   const temurin = fakeTemurin()
   const json = value => ({ body: Buffer.from(JSON.stringify(value)) })
   const jbr = feature => {
-    const version = `${feature}.0.11`
+    const version = feature === 25 ? '25.0.5.1' : `${feature}.0.11`
     const tag = `jbr-release-${version}b1163.125`
     const filename = `jbrsdk-${version}-windows-x64-b1163.125.zip`
     const url = `https://cache-redirector.jetbrains.com/intellij-jbr/${filename}`
     const bytes = zipOf({ ...jdkFiles, 'jdk/release':
       `JAVA_VERSION="${version}"\nJAVA_RUNTIME_VERSION="${version}+1163.125"\nIMPLEMENTOR="JetBrains"\nOS_ARCH="amd64"\n` })
-    return { tag, filename, url, bytes }
+    return { feature, tag, filename, url, bytes }
   }
-  const packages = [jbr(17), jbr(21)]
+  const packages = [jbr(17), jbr(21), jbr(25)]
   const agent = Buffer.from('agent-fixture')
   const tag = 'RELEASE-2.0.5'
   const name = 'hotswap-agent-2.0.5.jar'
   const agentUrl = `https://github.com/HotswapProjects/HotswapAgent/releases/download/${tag}/${name}`
   const enhanced = fixtureRequest(url => {
-    for (const [index, { tag, filename, bytes, url: archive }] of packages.entries()) {
-      const feature = index === 0 ? 17 : 21
+    for (const { feature, tag, filename, bytes, url: archive } of packages) {
       if (url.pathname.endsWith(`/git/matching-refs/tags/jbr-release-${feature}.`)) return json([{ ref: `refs/tags/${tag}` }])
       if (url.pathname.endsWith(`/releases/tags/${tag}`)) {
         return json({ tag_name: tag, draft: false, prerelease: false, body: `[SDK](${archive}) [sum](${archive}.checksum)` })

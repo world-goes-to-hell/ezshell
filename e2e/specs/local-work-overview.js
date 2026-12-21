@@ -48,6 +48,14 @@ const { check, finish } = createChecks()
   await openLocalAgent(driver, 'claude', tools)
   if (!(await until(`${pane('claude-2')}?.dataset.localTabId === ${activeTab} && !!${activeTab}`))) throw new Error('Claude fixture did not open')
   const claudeTab = await js(activeTab)
+  for (const [mode, label] of [['file', '파일'], ['disk', '이 PC']]) {
+    fs.writeFileSync(path.join(profile, 'test-search-' + mode), '')
+    check('external search focuses ' + mode, await until(`
+      document.querySelector('.project-search-mode[aria-selected=true]')?.textContent.startsWith('${label}') &&
+      document.activeElement.matches('.project-search-input input') && ${activeTab} === ${JSON.stringify(claudeTab)}`, 5000))
+    await esc()
+    await until(`!document.querySelector('.project-search')`, 3000)
+  }
   const originalSize = await js('[outerWidth, outerHeight, screenX, screenY].join()')
   const originalBounds = `[outerWidth, outerHeight, screenX, screenY].join() === ${JSON.stringify(originalSize)}`
   await js(`window.overviewResizeCount = 0; window.addEventListener('resize', () => { window.overviewResizeCount++ })`)

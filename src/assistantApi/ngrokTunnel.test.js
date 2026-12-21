@@ -135,8 +135,8 @@ describe('ngrok tunnel', () => {
 })
 
 it('explains the ngrok errors a user can do something about', () => {
-  expect(explain({ errorCode: 'ERR_NGROK_108' }).code).toBe('IN_USE')
-  expect(explain({ message: 'endpoint is already online ERR_NGROK_334' }).code).toBe('IN_USE')
+  expect(explain({ errorCode: 'ERR_NGROK_108' })).toMatchObject({ code: 'ERR_NGROK_108', message: expect.stringContaining('동시 접속') })
+  expect(explain({ message: 'endpoint is already online ERR_NGROK_334' })).toMatchObject({ code: 'ERR_NGROK_334', message: expect.stringContaining('공개 주소') })
   expect(explain({ message: 'failed to resolve connect.ngrok-agent.com' }).code).toBe('NETWORK')
   expect(explain({ message: 'something else ERR_NGROK_999' })).toEqual({ code: 'ERR_NGROK_999', message: 'ngrok 터널을 열지 못했습니다 (ERR_NGROK_999).' })
 })

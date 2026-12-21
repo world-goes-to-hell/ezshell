@@ -72,7 +72,8 @@ const check = (n, ok, d = '') => { if (!ok) failures++; console.log(`${ok ? 'PAS
   check('with the default keys', (await keysOf('명령 팔레트 열기')) === 'Ctrl+P', await keysOf('명령 팔레트 열기'))
   if (process.platform === 'win32') check('area capture shows two independently editable default combinations',
     await js(`(() => {
-      const rows = [...document.querySelectorAll('.shortcut-item')].filter(r => r.querySelector('.shortcut-description')?.textContent === '영역 캡처')
+      const rows = [...document.querySelectorAll('.shortcut-item')].filter(r => r.querySelector('.shortcut-description')?.textContent.startsWith('영역 캡처'))
+      if (rows.length !== 2 || !rows.every(r => r.querySelector('.shortcut-description').textContent.includes('모두 떼기'))) return false
       const keys = rows.map(r => [...r.querySelectorAll('.shortcut-key')].map(k => k.textContent).join('+')).sort().join(',')
       return keys === 'Ctrl+Alt+Shift,Ctrl+Win+Alt' && rows.every(r => r.querySelector('.shortcut-change-btn'))
     })()`))

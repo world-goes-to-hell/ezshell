@@ -1,4 +1,12 @@
 /* Settings > 원격 접속. Shares the rows and buttons of the MCP tab (Mcp.css). */
+.remote-access .remote-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
 .remote-access-desc {
   margin: 0;
   font-size: 13px;

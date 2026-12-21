@@ -4,7 +4,8 @@ const GITHUB_API = 'https://api.github.com/repos'
 const JBR_API = `${GITHUB_API}/JetBrains/JetBrainsRuntime`
 const JBR_DOWNLOAD = 'https://cache-redirector.jetbrains.com/intellij-jbr'
 const AGENT_REPO = 'HotswapProjects/HotswapAgent'
-const JBR_TAG = /^jbr-release-((17|21)\.[0-9.]+)b(\d+\.\d+)$/
+const JBR_FEATURES = require('./jbrFeatures.json')
+const JBR_TAG = /^jbr-release-((\d+)(?:\.\d+)+)b(\d+\.\d+)$/
 const JBR_OS = { win32: 'windows', darwin: 'osx', linux: 'linux' }
 const JBR_ARCH = { x64: 'x64', arm64: 'aarch64' }
 const AGENT_VERSION = /^2\.\d{1,5}\.\d{1,5}$/
@@ -35,7 +36,7 @@ function jbrPackage(release, tag, { platform, arch }) {
 }
 
 async function findJbrBuild(feature, { platform, arch, request, signal }) {
-  if ((feature !== 17 && feature !== 21) || !Object.hasOwn(JBR_OS, platform) || !Object.hasOwn(JBR_ARCH, arch)) return null
+  if (!JBR_FEATURES.includes(feature) || !Object.hasOwn(JBR_OS, platform) || !Object.hasOwn(JBR_ARCH, arch)) return null
   const options = { request, signal }
   const refs = await readJson(`${JBR_API}/git/matching-refs/tags/jbr-release-${feature}.`, options)
   for (const tag of jbrTags(refs, feature)) {

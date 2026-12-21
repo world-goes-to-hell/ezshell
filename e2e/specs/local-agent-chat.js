@@ -603,6 +603,8 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
     ${cover(0)}.querySelector('.agent-chat-send').disabled
   `) && !read('claude-1-ask-submitted'))
   await shot('local-agent-chat-ask-card')
+  const directInput = `${askCard}?.querySelector('.agent-ask-input')`
+  check('the direct answer field is visible before choosing an option', await js(`!!${directInput}?.offsetWidth`))
   await clickAskOption('Apple')
   await clickAskOption('Cherry')
   await clickAskOption('직접 입력')
@@ -610,16 +612,22 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await send('Input.insertText', { text: '빨간사과' })
   await driver.enter()
   check('Enter in a focused free-text answer advances to the next question', await until(`${askCard}?.textContent.includes('어떤 색으로 할까요?')`, 3000))
-  await clickAskOption('Green')
+  await click(...await center(directInput))
+  await send('Input.insertText', { text: '초록색 2' })
+  check('typing selects the direct answer and keeps the chat draft separate', await until(`
+    ${directInput}?.value === '초록색 2' && ${composer(0)}.value === '질문 전 초안' &&
+    ${askCard}.querySelector('.agent-ask-send')?.disabled === false
+  `))
+  await clickAsk('.agent-ask-send')
   check('the review lists every answer before sending', await until(`
-    ${askCard}?.querySelector('.agent-ask-review')?.textContent.includes('Apple, Cherry, 빨간사과') && ${askCard}.textContent.includes('Green')
+    ${askCard}?.querySelector('.agent-ask-review')?.textContent.includes('Apple, Cherry, 빨간사과') && ${askCard}.textContent.includes('초록색 2')
   `, 3000))
   await shot('local-agent-chat-ask-review')
   await clickAsk('.agent-ask-review .agent-ask-send')
   const submitted = await waitFor(() => read('claude-1-ask-submitted'))
-  check('main answered Claude’s dialog with the chosen answers', submitted === JSON.stringify(['Apple, Cherry, 빨간사과', 'Green']))
+  check('main answered Claude’s dialog with the chosen answers', submitted === JSON.stringify(['Apple, Cherry, 빨간사과', '초록색 2']))
   fs.appendFileSync(firstTranscript, line({
-    type: 'user', uuid: 'u-ask', timestamp: '2026-11-19T10:05:30Z', toolUseResult: { questions: askQuestions, answers: { '어떤 과일을 넣을까요?': 'Apple, Cherry, 빨간사과', '어떤 색으로 할까요?': 'Green' } },
+    type: 'user', uuid: 'u-ask', timestamp: '2026-11-19T10:05:30Z', toolUseResult: { questions: askQuestions, answers: { '어떤 과일을 넣을까요?': 'Apple, Cherry, 빨간사과', '어떤 색으로 할까요?': '초록색 2' } },
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_ask', content: 'Your questions have been answered' }] }
   }))
   fs.writeFileSync(file('claude-1-program-status'), 'state=idle:app=claude')
@@ -629,9 +637,29 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   `, 8000))
   await setChatDraft('')
 
-  // The card's own way out: the same dialog in the terminal under the chat, as before
   fs.unlinkSync(file('claude-1-ask-submitted'))
   const colorOnly = [askQuestions[1]]
+  fs.appendFileSync(firstTranscript, askTool('a-typed', 'toolu_typed', colorOnly))
+  fs.writeFileSync(file('claude-1-program-status'), 'state=working:app=claude')
+  fs.writeFileSync(file('claude-1-ask-dialog'), JSON.stringify(colorOnly))
+  if (!await until(`${directInput}?.disabled === false`, 8000)) throw new Error('typed answer input missing')
+  await js(`${askCard}.focus()`)
+  await pressQuestionKey('3', 51, 'Digit3')
+  check('the number of the free-text choice focuses its input', await until(`document.activeElement === ${directInput}`))
+  await send('Input.insertText', { text: '파란색' })
+  await js(`${directInput}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))`)
+  check('IME confirmation keeps the answer editable', await js(`${directInput}?.value === '파란색'`))
+  await clickAsk('.agent-ask-send')
+  check('a single typed answer is submitted from chat', await waitFor(() => read('claude-1-ask-submitted')) === JSON.stringify(['파란색']))
+  fs.appendFileSync(firstTranscript, line({
+    type: 'user', uuid: 'u-typed', toolUseResult: { answers: { '어떤 색으로 할까요?': '파란색' } },
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_typed', content: 'answered' }] }
+  }))
+  fs.writeFileSync(file('claude-1-program-status'), 'state=idle:app=claude')
+  await until(`!${askCard} && ${composer(0)}.readOnly === false`, 8000)
+
+  // The card's own way out: the same dialog in the terminal under the chat, as before
+  fs.unlinkSync(file('claude-1-ask-submitted'))
   fs.appendFileSync(firstTranscript, askTool('a-ask-2', 'toolu_ask_2', colorOnly))
   fs.writeFileSync(file('claude-1-program-status'), 'state=working:app=claude')
   fs.writeFileSync(file('claude-1-ask-dialog'), JSON.stringify(colorOnly))

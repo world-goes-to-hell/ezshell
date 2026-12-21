@@ -547,6 +547,40 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
   }
 
   return {
+    // One bounded read at the end of a turn, even for terminal-only panes.
+    async completion(shellId) {
+      let source
+      try {
+        const target = await resolve(shellId)
+        const parser = parserFor(target?.kind)
+        if (!parser || target.approval) return null
+        let lines
+        if (target.kind === 'antigravity') {
+          source = await openAntigravityTranscript(antigravityRoot, antigravitySessionId(target.sessionId))
+          if (!source) return null
+          const start = Math.max(0, source.stat.size - 256 * 1024)
+          const buffer = await readRange(source.file, start, source.stat.size, source.handle)
+          lines = completeLines(start ? buffer.subarray(buffer.indexOf(10) + 1) : buffer).lines
+        } else {
+          const file = await fileFor({}, target)
+          if (!file) return null
+          lines = await readLinesFromEnd(file)
+        }
+        let reply = null
+        for (const line of lines ?? []) {
+          if (line.payload?.type === 'task_started') reply = null
+          for (const item of parser.feed(line).items) {
+            if (item.kind === 'assistant') {
+              reply = line.payload?.item?.phase === 'commentary' || line.message?.stop_reason === 'tool_use' ? null : item
+            } else if ((item.kind === 'user' && !item.usage) || item.kind === 'tool' || item.interrupted) reply = null
+          }
+        }
+        if (!reply?.time || isGone(shellId)) return null
+        const text = reply.text.replace(/\s+/g, ' ').trim()
+        return text ? { id: reply.id, time: reply.time, text: text.length > 160 ? text.slice(0, 159) + '…' : text } : null
+      } catch { return null }
+      finally { await source?.handle.close() }
+    },
     /**
      * Starts following; what is read comes as frames. Opening a shell's view again starts it over.
      * A remote device passes its `viewer` key and `onFrame`: its frames go there, not to the window.

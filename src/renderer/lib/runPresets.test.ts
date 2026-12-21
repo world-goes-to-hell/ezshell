@@ -198,19 +198,21 @@ describe('hot reload (stage 3)', () => {
     }
   })
 
-  it('allows 확장 only with a JBR 17 or 21 chosen and HotswapAgent fetched', () => {
+  it('allows 확장 only with a supported JBR chosen and HotswapAgent fetched', () => {
     const spring = { kind: 'task' as const, taskId: 'backend:maven' }
     expect(hotReloadChoice({ ...spring, jdk: 'jbr-17', jdks: [jbr17], hotswapAgent: agent })).toEqual({ usable: true, enhanced: true })
+    const jbr25 = { ...jbr17, id: 'jbr-25', feature: 25 }
+    expect(hotReloadChoice({ ...spring, jdk: jbr25.id, jdks: [jbr25], hotswapAgent: agent })).toEqual({ usable: true, enhanced: true })
     expect(hotReloadToSave('enhanced', hotReloadChoice({ ...spring, jdk: 'jbr-17', jdks: [jbr17], hotswapAgent: agent }))).toBe('enhanced')
     // Nothing fetched: both, with the link to the settings
     expect(hotReloadChoice({ ...spring, jdk: 'system', jdks: [zulu17], hotswapAgent: noAgent }))
-      .toEqual({ usable: true, enhanced: false, needsDownload: true, enhancedMissing: '확장에는 JBR 17·21 과 HotswapAgent 가 필요합니다.' })
+      .toEqual({ usable: true, enhanced: false, needsDownload: true, enhancedMissing: '확장에는 JBR 17·21·25 과 HotswapAgent 가 필요합니다.' })
     // A JBR 11 is not one (JDK 8·11 projects get the standard grade only)
     expect(hotReloadChoice({ ...spring, jdk: 'jbr-11', jdks: [jbr11], hotswapAgent: agent }))
-      .toMatchObject({ enhanced: false, needsDownload: true, enhancedMissing: '확장에는 JBR 17·21 이 필요합니다.' })
+      .toMatchObject({ enhanced: false, needsDownload: true, enhancedMissing: '확장에는 JBR 17·21·25 이 필요합니다.' })
     // In the store but another JDK picked: only which JDK to pick, nothing to fetch
     expect(hotReloadChoice({ ...spring, jdk: 'zulu-17', jdks: [zulu17, jbr17], hotswapAgent: agent }))
-      .toEqual({ usable: true, enhanced: false, needsDownload: false, enhancedMissing: '확장은 JDK 를 JBR 17·21 로 고르면 쓸 수 있습니다.' })
+      .toEqual({ usable: true, enhanced: false, needsDownload: false, enhancedMissing: '확장은 JDK 를 JBR 17·21·25 로 고르면 쓸 수 있습니다.' })
     expect(hotReloadChoice({ ...spring, jdk: 'jbr-17', jdks: [jbr17], hotswapAgent: noAgent }))
       .toMatchObject({ enhanced: false, needsDownload: true, enhancedMissing: '확장에는 HotswapAgent 가 필요합니다.' })
     // The standard grade works with any JDK

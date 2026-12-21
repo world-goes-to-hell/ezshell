@@ -117,6 +117,23 @@ async function run() {
     check('the jump button reflects the remaining distance even when only the viewport changes', await until(`
       ${log}.clientHeight === ${height} && !${bottom} && ${log}.scrollHeight - ${log}.clientHeight - ${log}.scrollTop > 2
     `, 3000))
+    // A background answer should take the reader back to this exact conversation.
+    await openLocalAgent(driver, 'claude', profile)
+    if (!await until("document.body.textContent.includes('fixture ready: claude-2')", 20000)) throw new Error('Second Claude did not open')
+    const status = path.join(profile, 'claude-1-program-status')
+    fs.writeFileSync(status, 'state=working:app=claude')
+    const state = "window.electronAPI.agentMessagesSnapshot().then(s => s.agents.find(a => a.id === 'claude-1')?.status)"
+    if (!await until(state + ".then(value => value === 'working')", 8000)) throw new Error('Claude did not start working')
+    fs.appendFileSync(transcript, answer('background', '백그라운드 답변입니다'))
+    fs.writeFileSync(status, 'state=idle:app=claude')
+    const toast = "document.querySelector('.toast-bottom-right [data-agent-completion]')"
+    const shown = await until(toast + "?.textContent.includes('백그라운드 답변입니다')", 8000)
+    check('a background completion previews the reply at bottom right', shown, await js(state))
+    if (shown) {
+      await sleep(300)
+      await click(...await center(toast + ".querySelector('.toast-message')"))
+      check('clicking the reply focuses its original chat', await until("document.activeElement.matches('.agent-chat-input') && document.activeElement.closest('.agent-chat-cover')?.textContent.includes('백그라운드 답변입니다')"))
+    }
   } finally { driver.close() }
 }
 

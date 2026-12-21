@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { RiDeleteBinLine, RiExternalLinkLine, RiFileCopyLine, RiKey2Line, RiRobot2Line } from 'react-icons/ri'
 import { toast } from '../../stores/toastStore'
 import type { AssistantApiStatus } from '../../types'
+import { connectionSummary } from '../../lib/remoteConnection'
 import '../Mcp/Mcp.css'
 import '../RemoteAccess/RemoteAccess.css'
 
@@ -119,10 +120,7 @@ export function AssistantApiSettings() {
 
   const isNgrok = status.mode === 'ngrok'
   const tunnelState = status.ngrok.state
-  const stateText = !status.enabled
-    ? '꺼짐'
-    : isNgrok && tunnelState === 'reconnecting' ? '다시 연결 중'
-      : status.isRunning ? (isNgrok ? '인터넷 공개' : '켜짐') : '대기 중'
+  const { stateText, problem } = connectionSummary(status, tunnelState === 'reconnecting')
   const base = status.url ?? (isNgrok ? 'https://<ngrok 주소>' : `http://<이 PC 의 Tailscale 주소>:${status.port}`)
   const maxWait = isNgrok ? 50 : 90
 
@@ -132,7 +130,7 @@ export function AssistantApiSettings() {
         <div className="mcp-group-heading">
           <h3 className="settings-section-title"><RiRobot2Line size={18} />AI 비서 API</h3>
           <div className="remote-access-summary">
-            <span className={`mcp-state mcp-state-badge${status.isRunning ? ' running' : ''}`}>{stateText}</span>
+            <span role="status" className={`mcp-state mcp-state-badge${status.isRunning && tunnelState !== 'reconnecting' ? ' running' : ''}`}>{stateText}</span>
             {status.url && (
               <span className="remote-access-address">
                 <code>{status.url}</code>
@@ -149,15 +147,17 @@ export function AssistantApiSettings() {
           <input type="checkbox" checked={status.enabled} disabled={isBusy} onChange={(event) => setEnabled(event.target.checked)} />
           <span>AI 비서 API 켜기</span>
         </label>
-        {!isNgrok && !status.hasTailscale && (
-          <div className="mcp-setup-result warning">
-            이 PC 에서 Tailscale 주소를 찾지 못했습니다. Tailscale 을 켜고 로그인한 뒤 다시 켜거나, 연결 방식을 ngrok 으로 바꾸세요.
+        {problem && (
+          <div className="mcp-setup-result warning remote-retry">
+            <span role="alert">{problem}</span>
+            <button type="button" className="mcp-setup-btn" disabled={isBusy} onClick={() => setEnabled(true)}>
+              {isBusy ? '확인 중…' : '다시 시도'}
+            </button>
           </div>
         )}
         {isNgrok && status.enabled && tunnelState === 'reconnecting' && (
           <div className="mcp-setup-result warning">ngrok 연결이 끊겨 다시 잇는 중입니다. 주소는 그대로입니다.{status.ngrok.tunnelError ? ` ${status.ngrok.tunnelError}` : ''}</div>
         )}
-        {status.error && <p className="mcp-error">{status.error}</p>}
       </section>
 
       <section className="mcp-field settings-section mcp-settings-group">

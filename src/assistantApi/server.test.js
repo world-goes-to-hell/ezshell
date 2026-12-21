@@ -197,8 +197,34 @@ describe('messages', () => {
   it('refuses the waiting requests when the token is replaced', async () => {
     const waiting = call('GET', `/v1/messages/${ID}?wait=5`)
     await new Promise(resolve => setTimeout(resolve, 100))
-    server.stop({ revoked: true })
+    const replacement = config.newToken()
+    server.revokeToken()
     expect((await waiting).status).toBe(401)
+    expect((await call('GET', '/v1/agents', { auth: replacement })).status).toBe(200)
+  })
+
+  it('rejects a message when the token changes between the headers and the body', async () => {
+    const matched = config.tokenMatches
+    let received
+    const authorized = new Promise(resolve => { received = resolve })
+    config.tokenMatches = value => {
+      const valid = matched(value)
+      received()
+      return valid
+    }
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/v1/messages',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } })
+    const status = new Promise((resolve, reject) => {
+      req.on('response', res => { res.resume(); resolve(res.statusCode) })
+      req.on('error', reject)
+    })
+    req.flushHeaders()
+    await authorized
+    config.newToken()
+    server.revokeToken()
+    req.end(JSON.stringify({ to: 'claude-1', text: 'old request' }))
+    expect(await status).toBe(401)
+    expect(sent).toEqual([])
   })
 
   it('refuses other paths and methods', async () => {

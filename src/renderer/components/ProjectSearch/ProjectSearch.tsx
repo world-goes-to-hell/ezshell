@@ -45,6 +45,13 @@ const selectedText = () => findQueryFromSelection(window.getSelection()?.toStrin
  * the element (capture), so xterm does not send them to the shell. Mounted while the app is unlocked.
  */
 export function ProjectSearchKeys({ editorSelection }: { editorSelection?: () => string } = {}) {
+  const diskKeys = useShortcutsStore(state => state.getEffectiveKeys('project-disk-search'))
+  useEffect(() => {
+    if (editorSelection) return
+    window.electronAPI.setProjectDiskKey?.(diskKeys)
+    return window.electronAPI.onGlobalProjectSearch?.(mode => useProjectSearchStore.getState().show(mode))
+  }, [editorSelection, diskKeys])
+
   useEffect(() => {
     const doubleShift = createDoubleShift()
     const query = () => findQueryFromSelection(editorSelection?.() ?? '', 200) || selectedText()

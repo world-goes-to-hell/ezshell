@@ -74,7 +74,7 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!isApprovalShortcut(event) || !canActivate() || busy) return
     if (event.target instanceof HTMLInputElement) {
-      if (event.key !== 'Enter') return
+      if (event.key !== 'Enter' || event.nativeEvent.keyCode === 229) return
       event.preventDefault()
       next()
       return
@@ -87,7 +87,10 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
       return
     }
     // Number keys pick, as in the terminal
-    if (/^[1-9]$/.test(event.key) && Number(event.key) <= question.options.length) {
+    if (!question.preview && /^[1-9]$/.test(event.key) && Number(event.key) === question.options.length + 1) {
+      event.preventDefault()
+      event.currentTarget.querySelector<HTMLInputElement>('.agent-ask-input')?.focus()
+    } else if (/^[1-9]$/.test(event.key) && Number(event.key) <= question.options.length) {
       event.preventDefault()
       choose(Number(event.key) - 1)
     }
@@ -169,8 +172,6 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
                 </button>
               )
             })}
-            {/* The CLI has no "Type something" row beside previews */}
-            {!question.preview && <OtherAnswer question={question} draft={draft} onChange={update} problem={problem} armed={armed} canClick={canClick} />}
           </div>
           {question.preview && (
             // Every preview sits in the same place and the box takes the largest: with the box sized to the
@@ -186,15 +187,14 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
             </div>
           )}
           </div>
-          {!direct && (
-            <div className="agent-ask-footer">
+          <div className="agent-ask-footer agent-ask-actions">
+              {!question.preview && <OtherAnswer key={step} question={question} draft={draft} onChange={update} problem={problem} armed={armed} canClick={canClick} />}
               {step > 0 && <button type="button" className="agent-ask-nav" disabled={!armed}
                 onClick={event => { if (canClick(event)) setStep(step - 1) }}><RiArrowLeftLine aria-hidden />이전</button>}
               <button type="button" className="agent-ask-send" disabled={!armed || !complete} onClick={event => { if (canClick(event)) next() }}>
                 {questions.length === 1 ? <><RiSendPlane2Line aria-hidden />보내기</> : <>다음<RiArrowRightLine aria-hidden /></>}
               </button>
-            </div>
-          )}
+          </div>
         </>
       )}
     </div>
@@ -206,32 +206,24 @@ function OtherAnswer({ question, draft, onChange, problem, armed, canClick }: {
   armed: boolean; canClick: (event: MouseEvent<HTMLButtonElement>) => boolean
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
-  const focusNext = useRef(false)
-  useEffect(() => {
-    if (draft.otherOn && focusNext.current) {
-      focusNext.current = false
-      inputRef.current?.focus()
-    }
-  }, [draft.otherOn])
   return (
     <div className="agent-ask-other" data-on={draft.otherOn ? 'true' : undefined}>
-      <button type="button" className="agent-ask-option" role={question.multiSelect ? 'checkbox' : 'radio'} aria-checked={draft.otherOn}
+      <button type="button" className="agent-ask-option" aria-pressed={draft.otherOn}
         data-on={draft.otherOn ? 'true' : undefined} disabled={!armed} onClick={event => {
           if (!canClick(event)) return
-          focusNext.current = !draft.otherOn
+          if (!draft.otherOn) inputRef.current?.focus()
           onChange(toggleOther(question, draft, !draft.otherOn))
         }}>
-        <span className="agent-ask-mark" aria-hidden>{draft.otherOn ? <RiCheckLine /> : '…'}</span>
+        <span className="agent-ask-mark" aria-hidden>{draft.otherOn ? <RiCheckLine /> : question.options.length + 1}</span>
         <span className="agent-ask-text"><span className="agent-ask-label">직접 입력</span></span>
       </button>
-      {draft.otherOn && (
-        <>
-          <input ref={inputRef} className="agent-ask-input" value={draft.other} maxLength={500} placeholder="답을 한 줄로 적어 주세요"
-            aria-label="직접 입력한 답" aria-invalid={problem ? true : undefined}
-            onChange={event => onChange({ ...draft, other: event.target.value })} />
-          {problem && draft.other && <div className="agent-ask-problem" role="alert">{problem}</div>}
-        </>
-      )}
+      <input ref={inputRef} className="agent-ask-input" value={draft.otherOn ? draft.other : ''} maxLength={500} disabled={!armed}
+        placeholder="답을 입력하고 Enter" aria-label="직접 입력한 답" aria-invalid={problem ? true : undefined}
+        onChange={event => {
+          const other = event.target.value
+          onChange({ ...toggleOther(question, draft, !!other), other })
+        }} />
+      {problem && draft.other && <div className="agent-ask-problem" role="alert">{problem}</div>}
     </div>
   )
 }

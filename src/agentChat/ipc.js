@@ -218,6 +218,12 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
       : imageDrafts.pick(id, canUse, noChat, selectImages)
   }
 
+  ipcMain.handle('agent-chat-completion', async (event, shellId) => {
+    const id = shellIdOf(shellId)
+    if (!allowed(event) || !id || !CHAT_PROVIDERS.has(shells()?.agentOf(id)?.kind)) return null
+    const reply = await chats.completion(id)
+    return allowed(event) ? reply : null
+  })
   ipcMain.handle('agent-chat-open', (event, shellId) => {
     if (!allowed(event)) return locked
     const id = shellIdOf(shellId)

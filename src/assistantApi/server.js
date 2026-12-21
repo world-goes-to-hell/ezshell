@@ -220,6 +220,8 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
 
   async function sendMessage(req, address) {
     const body = await readJson(req)
+    // The API token may have been replaced while the client was uploading the body.
+    if (!config.tokenMatches(bearerOf(req.headers.authorization))) throw new HttpError(401, '토큰이 바뀌었습니다.')
     if (body.urgent !== undefined && typeof body.urgent !== 'boolean') throw new HttpError(400, 'urgent 는 true 또는 false 여야 합니다.')
     const at = now()
     sends = sends.filter(time => at - time < 60_000)
@@ -395,7 +397,11 @@ function createAssistantApiServer({ config, messages, isLocked, isEnabled = () =
     closing.closeAllConnections()
   }
 
-  return { start, stop, isRunning: () => server !== null }
+  function revokeToken() {
+    for (const entry of [...waits]) entry.finish({ revoked: true })
+  }
+
+  return { start, stop, revokeToken, isRunning: () => server !== null }
 }
 
 module.exports = { createAssistantApiServer, folderName, forwardedAddress, MAX_WAIT_SECONDS, TUNNEL_MAX_WAIT_SECONDS }

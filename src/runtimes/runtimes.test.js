@@ -422,6 +422,15 @@ describe('Gradle and Node.js in the runtime library', () => {
 describe('enhanced Java runtimes', () => {
   const manager = (request = fakeEnhanced()) => createRuntimes({ userData: root, platform, arch, home: root, env: {}, request })
 
+  it('keeps JBR 25 available as a project JDK after reopening the runtime store', async () => {
+    const jbr = await manager().install('jbr', 25)
+    expect(jbr).toMatchObject({ vendor: 'jbr', feature: 25, managed: true, version: '25.0.5.1+1163.125' })
+    const reopened = manager()
+    expect(reopened.isJbr(jbr.id)).toBe(true)
+    expect(reopened.javaHomeOf(jbr.id)).toBeTruthy()
+    await expect(reopened.available('jbr', 24)).rejects.toThrow()
+  })
+
   it('installs only eligible JBR SDKs and uses the separately managed agent for enhanced mode', async () => {
     const runtimes = manager()
     expect(await runtimes.available('jbr', 17)).toMatchObject({ feature: 17, version: '17.0.11+1163.125' })

@@ -27,6 +27,12 @@ const categoryLabels: Record<ShortcutCategory, string> = {
  * combination. Esc cancels. A combination another shortcut uses, or one the system needs, is refused
  * with the reason (lib/shortcutCapture.ts).
  */
+function captureName(id: string, keys: string[]) {
+  const slot = id === 'quick-capture' ? '기본' : '보조'
+  const trigger = keys.some(key => !['Ctrl', 'Win', 'Alt', 'Shift'].includes(key)) ? '주 키 누르기' : '모두 떼기'
+  return `영역 캡처 (${slot}) · ${keys.length ? keys.join('+') + ' ' + trigger : '사용 안 함'}`
+}
+
 export function ShortcutsPanel() {
   const { shortcuts, getEffectiveKeys, customBindings, setCustomBinding, resetCustomBinding } = useShortcutsStore()
   const [searchQuery, setSearchQuery] = useState('')
@@ -40,7 +46,9 @@ export function ShortcutsPanel() {
     const query = searchQuery.trim().toLowerCase()
     if (!query) return shortcuts
     return shortcuts.filter((shortcut) => {
-      const keys = shortcutKeyLabels(customBindings[shortcut.id] ?? shortcut.keys, onMac).join('+').toLowerCase()
+      const binding = customBindings[shortcut.id] ?? shortcut.keys
+      if (isCaptureShortcut(shortcut.id) && captureName(shortcut.id, binding).toLowerCase().includes(query)) return true
+      const keys = shortcutKeyLabels(binding, onMac).join('+').toLowerCase()
       return shortcut.description.toLowerCase().includes(query) || categoryLabels[shortcut.category].toLowerCase().includes(query) || keys.includes(query)
     })
   }, [shortcuts, searchQuery, customBindings, onMac])
@@ -203,7 +211,7 @@ export function ShortcutsPanel() {
                   const isCustom = customBindings[shortcut.id] !== undefined
                   const isRecording = recordingId === shortcut.id
                   const capture = isCaptureShortcut(shortcut.id)
-                  const captureNote = effectiveKeys.some(key => !['Ctrl', 'Win', 'Alt', 'Shift'].includes(key)) ? '주 키를 누르면 실행' : '수정키를 모두 떼면 실행'
+                  const name = capture ? captureName(shortcut.id, effectiveKeys) : shortcut.description
 
                   return (
                     <motion.div
@@ -213,8 +221,8 @@ export function ShortcutsPanel() {
                       layout={!reducedMotion}
                     >
                       <div className="shortcut-info">
-                        <div className="shortcut-description">{shortcut.description}</div>
-                        {capture ? <div className="shortcut-action">Windows 전역{effectiveKeys.length > 0 && ` · ${captureNote}`}</div>
+                        <div className="shortcut-description">{name}</div>
+                        {capture ? <div className="shortcut-action">Windows 전역</div>
                           : shortcut.note && <div className="shortcut-action">{shortcut.note}</div>}
                         {isCustom && <div className="shortcut-action">직접 바꿈 · 기본값 {shortcutKeyLabels(shortcut.keys, onMac).join('+')}</div>}
                         {problem?.id === shortcut.id && <div className="shortcut-problem" role="alert">{problem.text}</div>}
@@ -225,7 +233,7 @@ export function ShortcutsPanel() {
                           type="button"
                           className={`shortcut-change-btn${isRecording ? ' is-recording' : ''}`}
                           onClick={() => startRecording(shortcut.id)}
-                          aria-label={`${shortcut.description} 단축키 바꾸기`}
+                          aria-label={`${name} 단축키 바꾸기`}
                           title={isRecording ? '취소하려면 다시 누르거나 Esc' : '눌러서 단축키 바꾸기'}
                         >
                           {isRecording ? <span className="shortcut-recording">새 키를 누르세요…</span> : <>{effectiveKeys.length ? renderKeys(effectiveKeys) : '사용 안 함'}<RiEditLine size={14} className="shortcut-edit-icon" /></>}

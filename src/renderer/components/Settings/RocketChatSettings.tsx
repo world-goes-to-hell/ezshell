@@ -86,6 +86,7 @@ export function RocketChatSettings() {
   return (
     <section className="settings-section rocketchat-settings">
       <h3 className="settings-section-title"><RiChat3Line size={18} aria-hidden="true" />로켓챗</h3>
+      <p className="settings-section-desc">입력한 내용은 하단의 <strong>{form.enabled ? '연결 확인 및 저장' : '저장'}</strong>을 눌러야 적용됩니다. 사용 중인 로켓챗을 끄면 즉시 연결이 해제됩니다.</p>
       <p className="settings-section-desc">로켓챗 프로필의 Personal Access Tokens에서 토큰을 만드세요.</p>
       {needsToken && <p role="alert">토큰을 확인해 주세요.</p>}
       {error && <p role="alert">{error}</p>}

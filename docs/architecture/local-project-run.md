@@ -34,7 +34,7 @@
 
 ## JDK와 개발 도구 보관함
 
-설정의 **개발 도구**에서 Temurin·Zulu JDK, 확장 바로 반영용 JBR 17·21과 HotswapAgent, Tomcat·Maven·Ant·Gradle·Node를 관리한다. 관리 JDK는 `userData/runtimes/jdk/`와 `runtimes.json`에서 찾는다. PC에 설치된 JDK는 `JAVA_HOME`과 플랫폼별 등록 후보를 살피고 `release` 및 `bin` 실행 파일을 확인한다. Gradle·Node와 Apache 도구도 이미 설치된 도구를 찾는다. Tomcat 6은 사용자가 설치 폴더를 등록한다. 구성은 경로 대신 JDK·도구 ID를 저장한다. `system`은 해당 PTY의 `JAVA_HOME`·`PATH`를 사용하고, 선택한 JDK가 있으면 main이 ID를 확인해 그 PTY의 `JAVA_HOME`과 `PATH` 앞에 적용한다. 폴더에서 추정한 Java 버전은 구성 화면의 선택을 돕는다.
+설정의 **개발 도구**에서 Temurin·Zulu JDK, 확장 바로 반영용 JBR 17·21·25과 HotswapAgent, Tomcat·Maven·Ant·Gradle·Node를 관리한다. 관리 JDK는 `userData/runtimes/jdk/`와 `runtimes.json`에서 찾는다. PC에 설치된 JDK는 `JAVA_HOME`과 플랫폼별 등록 후보를 살피고 `release` 및 `bin` 실행 파일을 확인한다. Gradle·Node와 Apache 도구도 이미 설치된 도구를 찾는다. Tomcat 6은 사용자가 설치 폴더를 등록한다. 구성은 경로 대신 JDK·도구 ID를 저장한다. `system`은 해당 PTY의 `JAVA_HOME`·`PATH`를 사용하고, 선택한 JDK가 있으면 main이 ID를 확인해 그 PTY의 `JAVA_HOME`과 `PATH` 앞에 적용한다. 폴더에서 추정한 Java 버전은 구성 화면의 선택을 돕는다.
 
 **바꾸면 안 되는 것**
 
@@ -59,7 +59,7 @@
 
 ## 바로 반영
 
-- `hotReload`는 `off`·`standard`·`enhanced`이고 옛 구성에서 값이 없으면 `off`다. Spring Boot 후보와 Tomcat에서 사용할 수 있다. 표준은 실행에 붙은 JDWP로 이미 로드된 Java 클래스를 재정의한다. 필드·메서드 추가와 같은 변경을 JVM이 거부하면 카드에 재기동 필요를 표시한다. 바꾸면 안 되는 것: 거부되거나 컴파일되지 않았거나 반영 여부를 확인하지 못한 소스는 다음 저장 때 새 변경과 한 요청으로 다시 보낸다 (`hotReload.js`의 `carried`). 따로 보내면 메서드를 새로 부르는 클래스만 반영되어 `NoSuchMethodError`가 난다 (`docs/fix/2026-11-27-hot-reload-partial-apply.md`). 확장은 보관함의 JBR 17·21과 검증된 HotswapAgent로 더 많은 구조 변경을 처리한다. 클래스 구조에 따라 재기동이 필요할 수 있다. 바꾸면 안 되는 것: 확장 인자의 `--add-opens=java.base/sun.nio.ch`·`java.base/java.io` 는 빼지 않는다. HotswapAgent 의 MyBatis 플러그인이 매퍼 XML 을 읽을 때 JDK 내부 필드에 접근하고, 열려 있지 않으면 앱이 `sqlSessionFactory` 오류로 뜨지 않는다 (`docs/fix/2026-11-27-enhanced-reload-mybatis-add-opens.md`).
+- `hotReload`는 `off`·`standard`·`enhanced`이고 옛 구성에서 값이 없으면 `off`다. Spring Boot 후보와 Tomcat에서 사용할 수 있다. 표준은 실행에 붙은 JDWP로 이미 로드된 Java 클래스를 재정의한다. 필드·메서드 추가와 같은 변경을 JVM이 거부하면 카드에 재기동 필요를 표시한다. 바꾸면 안 되는 것: 거부되거나 컴파일되지 않았거나 반영 여부를 확인하지 못한 소스는 다음 저장 때 새 변경과 한 요청으로 다시 보낸다 (`hotReload.js`의 `carried`). 따로 보내면 메서드를 새로 부르는 클래스만 반영되어 `NoSuchMethodError`가 난다 (`docs/fix/2026-11-27-hot-reload-partial-apply.md`). 확장은 보관함의 JBR 17·21·25과 검증된 HotswapAgent로 더 많은 구조 변경을 처리한다. 클래스 구조에 따라 재기동이 필요할 수 있다. 바꾸면 안 되는 것: 확장 인자의 `--add-opens=java.base/sun.nio.ch`·`java.base/java.io` 는 빼지 않는다. HotswapAgent 의 MyBatis 플러그인이 매퍼 XML 을 읽을 때 JDK 내부 필드에 접근하고, 열려 있지 않으면 앱이 `sqlSessionFactory` 오류로 뜨지 않는다 (`docs/fix/2026-11-27-enhanced-reload-mybatis-add-opens.md`).
 - Spring Boot는 실행 중인 JVM의 클래스패스를 읽고 해당 워크트리의 출력 폴더와 `src/main/java`를 짝짓는다. 기존 DevTools 의존성이 있으면 `jcmd`로 그 JVM의 클래스패스를 확인하고 바뀐 Java 소스를 컴파일한다. 다시 로드하는 일은 DevTools가 처리한다. Tomcat은 웹 앱의 클래스 출력과 웹 앱·Tomcat 라이브러리, 웹 앱의 Java 소스를 사용한다. JSP·정적 파일은 Tomcat이 읽는다.
 - 소스 변경을 짧게 묶어 구성 JDK의 `javac`로 컴파일하고, 기존 클래스의 Java 버전과 빌드의 소스 인코딩을 따른다. Maven은 Spring Boot 플러그인의 JVM 인자 속성, Gradle은 앱 데이터의 `bootRun` 초기화 스크립트, Tomcat은 `CATALINA_OPTS`를 쓴다. 바로 반영 이벤트와 컴파일 오류가 카드와 `run_*` 결과로 간다.
 

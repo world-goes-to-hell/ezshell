@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { gunzipSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -55,9 +56,10 @@ describe('the work overview shortcut from any program', () => {
   it('builds the helper only from numbers', () => {
     const script = helperScript(4321, 987654)
     expect(script).toContain('[EzShellDoubleTab]::Run(4321)')
-    expect(script).toContain('SetWindowsHookEx(13')
+    const source = gunzipSync(Buffer.from(script.match(/FromBase64String\('([^']+)'\)/)[1], 'base64')).toString()
+    expect(source).toContain('SetWindowsHookEx(13')
     // The window in front is read before ezShell comes forward, in screen pixels
-    expect(script).toContain('SetThreadDpiAwarenessContext')
+    expect(source).toContain('SetThreadDpiAwarenessContext')
     expect(script).not.toContain('${')
     // It goes on the command line (UTF-16 in base64), which Windows cuts at 32767 characters: keep room to grow
     expect(Buffer.from(helperScript(2 ** 31, Number.MAX_SAFE_INTEGER), 'utf16le').toString('base64').length).toBeLessThan(28000)
@@ -65,6 +67,28 @@ describe('the work overview shortcut from any program', () => {
     expect(handleNumber(handle(987654))).toBe(987654)
     expect(handleNumber(Buffer.from([1, 0, 0, 0]))).toBe(1)
     expect(handleNumber('x')).toBe(0)
+  })
+
+  it('routes only recognized searches while unlocked and follows the disk search shortcut', () => {
+    const { spawn, children } = fakeSpawn()
+    const onSearch = vi.fn()
+    const watch = createGlobalDoubleTab({ platform: 'win32', spawn, onSearch })
+    watch.setDiskKey(['Ctrl', 'Shift', 'E'])
+    watch.start(handle(55))
+    const [child] = children
+    child.stdout.emit('data', 'ready\nfile\ndisk\n')
+    expect(child.written).toContain('disk 9 69\n')
+    expect(onSearch).not.toHaveBeenCalled()
+    watch.setEnabled(true)
+    child.stdout.emit('data', 'file\ncontent\ndisk text\ndi')
+    child.stdout.emit('data', 'sk\n')
+    watch.setDiskKey(['Ctrl', 'E'])
+    expect(child.written.at(-1)).toBe('disk 0 0\n')
+    child.stdout.emit('data', 'disk\n')
+    watch.setEnabled(false)
+    child.stdout.emit('data', 'file\n')
+    expect(onSearch.mock.calls).toEqual([['file'], ['disk']])
+    watch.stop()
   })
 
   it('runs only on Windows, for a window it can name', () => {
@@ -226,6 +250,19 @@ $flags = [Reflection.BindingFlags]'NonPublic,Static'
 [EzShellDoubleTab].GetField('dryRun', $flags).SetValue($null, $true)
 $set = [EzShellDoubleTab].GetMethod('SetOverview', $flags)
 $set.Invoke($null, @('5 32'))
+$tap = [EzShellDoubleTab].GetMethod('ShiftTap', $flags)
+function Test-ShiftTap([bool]$down,[long]$at,[int]$held,[int]$window=42) {
+  [bool]$tap.Invoke($null, @([uint32]160,$down,$held,$at,[IntPtr]$window))
+}
+if ((Test-ShiftTap $true 0 8) -or (Test-ShiftTap $false 50 0) -or (Test-ShiftTap $true 450 8) -or !(Test-ShiftTap $false 480 0)) { exit 40 }
+Test-ShiftTap $true 500 8
+Test-ShiftTap $false 901 0
+Test-ShiftTap $true 910 8
+if (Test-ShiftTap $false 930 0) { exit 41 }
+Test-ShiftTap $true 940 8 43
+if (Test-ShiftTap $false 950 0 43) { exit 42 }
+Test-ShiftTap $true 960 9 43
+if (Test-ShiftTap $false 970 0 43) { exit 43 }
 $setCapture = [EzShellDoubleTab].GetMethod('SetCapture', $flags)
 $setCapture.Invoke($null, @('13 0 7 0'))
 $gesture = [EzShellDoubleTab].GetMethod('CaptureGesture', $flags)

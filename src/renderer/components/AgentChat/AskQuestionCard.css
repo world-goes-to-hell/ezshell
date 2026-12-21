@@ -123,9 +123,14 @@
 .agent-ask-label { font-weight: 500; overflow-wrap: anywhere; }
 .agent-ask-description { color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
 
-.agent-ask-other { display: flex; flex-direction: column; gap: 5px; }
+.agent-ask-body:not([data-preview]) { min-height: 60px; overflow-y: auto; }
+.agent-ask-actions { flex-wrap: wrap; align-items: center; flex: none; }
+.agent-ask-other { display: flex; flex: 1 1 260px; min-width: 0; align-items: center; flex-wrap: wrap; gap: 5px; }
+.agent-ask-other .agent-ask-option { width: auto; align-items: center; padding: 5px 8px; }
+.agent-ask-other .agent-ask-problem { flex-basis: 100%; }
 .agent-ask-input {
-  width: 100%;
+  flex: 1 1 130px;
+  min-width: 0;
   padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md, 6px);
