@@ -2593,6 +2593,22 @@ describe('the agent\'s prompt with choices, answered from the chat view', () => 
     expect(prompt.options.map(option => option.key)).toEqual(['1', '2', '3'])
   })
 
+  it.each([
+    ['Ask  바탕색   목록 정렬   Submit', '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'],
+    ['Ask · 바탕색', '↑/↓ to navigate · enter to select · esc to cancel'],
+    ['Ask  바탕색   목록 정렬   Submit', '←/→ to switch · enter to select · esc to cancel'],
+    ['Ask  바탕색   목록 정렬   Submit', 'enter to select · esc to cancel']
+  ])('recognizes the Ask screen as a question, not a numbered permission prompt (%s, %s)', async (strip, hint) => {
+    promptSetup('claude')
+    wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[H' + [
+      '─'.repeat(70), strip, '', '  │ 바탕색을 어디서', '  │ 바꿀까요?',
+      '  > 1. 전부', '       첫 설명', '    2. 관리 화면만', '       두 번째 설명',
+      '    3. Type something else', '', hint
+    ].join('\r\n'))
+    await settle()
+    expect(wake.approvalPrompt()).toMatchObject({ usesTerminalInput: true, question: '바탕색을 어디서 바꿀까요?', options: [] })
+  })
+
   it('recognizes Claude’s tabbed checklist without sending any approval keys', async () => {
     const { rawWrite } = promptSetup('claude')
     wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[H' + [
@@ -2914,11 +2930,55 @@ describe('sending Antigravity chat text through the verified idle editor', () =>
     const rawWrite = vi.fn(() => true)
     wake = createAgentInboxWake({
       kind: 'antigravity', cols: 40, rows: 12, pendingMessages: () => ['unread'],
-      isWorking: () => state.working, isBlocked: () => state.blocked, isLive: () => state.live,
+      isWorking: () => state.working, isRunningTask: () => state.working, isBlocked: () => state.blocked, isLive: () => state.live,
       isUnknown: () => state.unknown, write, rawWrite
     })
     return { state, write, rawWrite }
   }
+
+  it.each([
+    ['/model', '/model', true],
+    ['/skills', '/skills', true],
+    ['/model', '/models', false],
+    ['/mo', '/model', false]
+  ])('only accepts an exact agy slash completion for %s with selection %s', async (command, selected, accepted) => {
+    const { rawWrite } = setupAntigravity()
+    wake.writeOutput(editor())
+    await vi.waitFor(() => expect(wake.composerState()).toBe('empty'))
+    const sent = wake.submitText(command)
+    wake.writeOutput(draw([
+      rule, '> ' + command + (command === '/skills' ? ' reload' : ''), rule,
+      '> ' + selected + '  Description', '  ↑/↓ Navigate · enter Select · tab Complete'.slice(0, 40), 'esc to cancel  Gemini Neon · high'
+    ], 1, command.length + 2))
+    await expect(sent).resolves.toMatchObject({ ok: accepted })
+    expect(rawWrite.mock.calls.filter(([key]) => key === '\r')).toHaveLength(accepted ? 1 : 0)
+  })
+
+  it('recognizes agy ghost text in a split pane but leaves a user draft at the same caret alone', async () => {
+    const { rawWrite } = setupAntigravity()
+    const shown = text => draw([rule, '> ' + text, rule, '? for shortcuts'], 1, 2)
+    wake.writeOutput(shown('Auto mode: my own message'))
+    await vi.waitFor(() => expect(wake.composerState()).toBe('draft'))
+    await expect(wake.submitText('Hi')).resolves.toMatchObject({ ok: false, reason: 'composer-not-empty' })
+    wake.writeOutput(shown('Auto mode: edits & safe commands a...'))
+    await vi.waitFor(() => expect(wake.composerState()).toBe('empty'))
+    const sent = wake.submitText('Hi')
+    wake.writeOutput(editor('Hi'))
+    await expect(sent).resolves.toEqual({ ok: true })
+    expect(rawWrite.mock.calls).toEqual([['\x1b[200~Hi\x1b[201~'], ['\r']])
+  })
+
+  it.each(['esc to cancel  Gemini · xhigh', '  Press up to edit queued messages'])('accepts a verified working turn with footer %s', async footer => {
+    const { rawWrite, state } = setupAntigravity()
+    state.working = true
+    const working = text => draw([rule, '> ' + text, rule, footer], 1, 2 + text.length)
+    wake.writeOutput(working(''))
+    await vi.waitFor(() => expect(wake.composerState()).toBe('empty'))
+    const sent = wake.submitText('follow', undefined, { allowWorking: true })
+    wake.writeOutput(working('follow'))
+    await expect(sent).resolves.toEqual({ ok: true })
+    expect(rawWrite.mock.calls).toEqual([['\x1b[200~follow\x1b[201~'], ['\r']])
+  })
 
   it('pastes into an empty bordered editor with historical PowerShell output, then submits the drawn text once', async () => {
     const { write, rawWrite } = setupAntigravity()

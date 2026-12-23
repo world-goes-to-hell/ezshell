@@ -1,4 +1,4 @@
-const { promptText } = require('../agentHistory/claude.js')
+const { promptText, unwrapPastes } = require('../agentHistory/claude.js')
 const { isInboxPrompt } = require('../ipc/agentInboxPrompts.js')
 const { createTurnUsage } = require('./turnUsage.js')
 const { isClaudeInboxTool } = require('./inboxQuestions.js')
@@ -45,9 +45,10 @@ function queuedPrompt(line) {
     body = content.filter(block => block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n')
     hasImage = content.some(block => block.type === 'image')
   } else return null
-  const prompt = body.replace(/\r\n?/g, '\n').trim()
+  const raw = body.replace(/\r\n?/g, '\n').trim()
   // Before `origin` existed, a notification still started with its tag
-  if (origin === undefined && prompt.startsWith('<')) return null
+  if (origin === undefined && raw.startsWith('<')) return null
+  const prompt = unwrapPastes(raw)
   return prompt || hasImage ? { prompt, hasImage } : null
 }
 

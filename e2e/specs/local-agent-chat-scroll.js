@@ -134,6 +134,34 @@ async function run() {
       await click(...await center(toast + ".querySelector('.toast-message')"))
       check('clicking the reply focuses its original chat', await until("document.activeElement.matches('.agent-chat-input') && document.activeElement.closest('.agent-chat-cover')?.textContent.includes('백그라운드 답변입니다')"))
     }
+    await openLocalAgent(driver, 'codex', profile)
+    const codex = "window.electronAPI.agentMessagesSnapshot().then(s => s.agents.find(a => a.active && a.kind === 'codex'))"
+    if (!await until(codex + '.then(Boolean)', 20000)) throw new Error('Codex fixture not found')
+    const { id, shellId } = await js(codex)
+    const pane = "[...document.querySelectorAll('.local-terminal-pane')].find(p => p.textContent.includes('fixture ready: " + id + "'))"
+    if (!await until('!!' + pane, 15000)) throw new Error('Codex did not open')
+    await js(pane + ".querySelector('.xterm-helper-textarea').focus()")
+    for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, ...toggle })
+    const inChat = "!!document.activeElement.closest('.agent-chat-cover')"
+    const bar = "document.querySelector('.agent-screen-return')"
+    const readScreen = 'window.electronAPI.agentChatScreenState(' + JSON.stringify(shellId) + ')'
+    if (!await until(inChat + ' && ' + readScreen + '.then(s => !!s?.composer)', 8000)) throw new Error('Codex composer missing')
+    const draw = text => fs.writeFileSync(path.join(profile, id + '-screen'), text)
+    const rule = '─'.repeat(40)
+    draw([rule, ' AAsk Codex to do anything', rule, '←←fforaagents··??fforsshortcuts   Main [default] · 52% context left'].join('\r\n'))
+    check('Codex damaged composer is recognized for display only', await until(readScreen + '.then(s => s?.composerVisible && !s.composer)'))
+    await sleep(3500)
+    check('a damaged Codex prompt stays in chat', await js(inChat + ' && !' + bar))
+    draw('A separate Codex screen')
+    if (!await until('!!' + bar, 12000)) throw new Error('Missing return bar')
+    await click(...await center(bar + ".querySelector('button')"))
+    if (!await until(inChat)) throw new Error('Manual return failed')
+    await sleep(11000)
+    check('manual return stays in chat beyond the unseen composer timeout', await js(inChat + ' && !' + bar))
+    draw('')
+    await sleep(2200)
+    draw('A new Codex screen')
+    check('normal screen switching resumes after the composer returns', await until('!!' + bar, 6500))
   } finally { driver.close() }
 }
 

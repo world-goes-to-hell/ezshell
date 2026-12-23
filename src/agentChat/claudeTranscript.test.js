@@ -76,6 +76,24 @@ describe('Claude transcript lines to chat items', () => {
     expect(items[1]).toMatchObject({ id: 'user:q1', time: Date.parse('2026-11-19T10:00:05Z') })
   })
 
+  // Claude Code wraps a long paste in tags, in a message read mid-turn too (2026-12-23: a quoted reply showed them)
+  it('takes the paste tags off a message Claude read in the middle of a turn', () => {
+    const pasted = (id, body) => `\n\n<pasted_content id="${id}">\n${body}\n</pasted_content id="${id}">\n`
+    const absorbed = (uuid, prompt) => ({
+      type: 'attachment', uuid, timestamp: '2026-11-19T10:00:05Z',
+      attachment: { type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' } }
+    })
+    const { items } = feedAll(createClaudeParser(), [
+      absorbed('q1', pasted('935a', '> 인용한 답변\n\n그런데 모바일은?')),
+      absorbed('q2', [{ type: 'text', text: pasted('1', '첫 조각') }, { type: 'text', text: pasted('2', '둘째 조각') }]),
+      absorbed('q3', pasted('935a', 'New ezShell message while you are busy: read it now with read_inbox; handle it after your current task.'))
+    ])
+    expect(items[0].text).toBe('> 인용한 답변\n\n그런데 모바일은?')
+    expect(items[1].text).not.toContain('pasted_content')
+    expect(items[1].text).toContain('둘째 조각')
+    expect(items[2].inboxNotice).toBe(true)
+  })
+
   it('marks an absorbed ezShell inbox note like a typed one', () => {
     const { items } = feedAll(createClaudeParser(), [{
       type: 'attachment', uuid: 'q1', timestamp: '2026-11-19T10:00:05Z',

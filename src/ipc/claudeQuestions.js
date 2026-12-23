@@ -17,9 +17,11 @@ const { splitOverlayBox, withoutOverlayBox, piecesInOrder } = require('./cliOver
 
 const compact = text => String(text ?? '').replace(/\s/g, '')
 const POINTER = '[❯›>▶]'
-const OPTION_ROW = new RegExp(`^\\s*(${POINTER})?\\s*(\\d{1,2})\\.\\s+(?:\\[([ ✔xX✓])\\]\\s+)?(.*?)\\s*$`, 'u')
+const OPTION_ROW = new RegExp(`^\\s*(${POINTER})?\\s*(\\d{1,2})\\.\\s+(?:\\[([ ✔xX✓√])\\]\\s+)?(.*?)\\s*$`, 'u')
 const MOVE_ROW = new RegExp(`^\\s*(${POINTER})?\\s+(Next|Submit)\\s*$`, 'u')
-const HINT = /^\s*(?:Enter to (?:select|submit|chat)|Space to toggle)\b.*\bEsc to cancel\s*$/i
+// Newer Claude versions put navigation first and drop parts of the hint in narrow panes.
+const HINT = /^\s*(?:↑\/↓ to navigate\s*·\s*)?(?:←\/→ to switch\s*·\s*)?(?:Enter to (?:select|submit|chat|confirm)|Space to toggle)\b.*\bEsc to cancel\s*$/i
+const ASK_STRIP = /^\s*Ask\s+(?:·\s+\S|.+\s+Submit\s*$)/u
 const TAB_STRIP = /^\s*(?:←\s+)?[☐□☒✔]\s+\S/u
 const RULE = /^\s*─{8,}/u
 const REVIEW = /^\s*Review your answers\s*$/i
@@ -52,11 +54,12 @@ function readQuestionScreen(lines) {
   // The dialog starts at its strip of tabs (shown even for one question: " ☐ Color "). A low pane scrolls
   // the strip and the question off once the selection goes down: then the choices start at the last "1."
   // (whose labels the caller compares; a numbered list of the conversation above comes earlier)
-  const strip = rows.slice(0, hint).findLastIndex(row => TAB_STRIP.test(row))
+  const strip = rows.slice(0, hint).findLastIndex(row => TAB_STRIP.test(row) || ASK_STRIP.test(row))
+  if (/\benter to confirm\b/i.test(rows[hint]) && !ASK_STRIP.test(rows[strip] ?? '')) return null
   const firstOption = strip >= 0
     ? rows.findIndex((row, index) => index > strip && index < hint && OPTION_ROW.test(row))
     : rows.slice(0, hint).findLastIndex(row => OPTION_ROW.exec(row)?.[2] === '1')
-  if (firstOption < 0) return null
+  if (firstOption < 0 || SUBMIT_ANSWERS.test(rows[firstOption])) return null
   const questionRows = strip >= 0 ? rows.slice(strip + 1, firstOption).filter(row => row.trim()) : null
   const question = questionRows ? questionRows.join('') : null
   const cut = strip >= 0 && covered.slice(strip + 1, firstOption).some(Boolean)
@@ -91,6 +94,23 @@ function readQuestionScreen(lines) {
  */
 function readReview(lines) {
   const rows = lines.map(bare)
+  // The Ask layout identifies each answer by its short header. Never submit a partial review.
+  const ask = rows.findLastIndex(row => ASK_STRIP.test(row))
+  if (ask >= 0) {
+    const submit = rows.findLastIndex(row => SUBMIT_ANSWERS.test(row))
+    if (submit <= ask || !/^\s*2\.\s+Cancel\s*$/i.test(rows[submit + 1] ?? '') ||
+        !HINT.test(rows.slice(submit + 2).map(row => row.trim()).join(' ').trim())) return null
+    const entries = []
+    for (const row of rows.slice(ask + 1, submit)) {
+      if (!row.trim()) continue
+      const pair = /^\s*(.+?):\s+(.+?)\s*$/u.exec(row)
+      if (pair) entries.push({ header: compact(pair[1]), answer: compact(pair[2]) })
+      else if (entries.length) entries.at(-1).answer += compact(row)
+      else return null
+    }
+    return { entries, byHeader: true, unanswered: rows.slice(ask).some(row => UNANSWERED.test(row)),
+      ready: Boolean(SUBMIT_ANSWERS.exec(rows[submit])[1]) }
+  }
   let start = rows.findLastIndex(row => REVIEW.test(row))
   if (start < 0) {
     // A low pane scrolled the heading off: the review fills the pane then, its "↑ N more lines" right above
@@ -131,7 +151,7 @@ function readReview(lines) {
 }
 
 // A review entry for a question: its text, or the pieces left showing by a notice box over it
-const reviewQuestionFits = (entry, question) => (entry.cut
+const reviewQuestionFits = (entry, question) => entry.header ? entry.header === compact(question.header) : (entry.cut
   ? piecesInOrder(entry.questionParts, compact(question.question)) : entry.question === compact(question.question))
 const reviewAnswerFits = (entry, expected) => (entry.cut
   ? entry.answer !== null && piecesInOrder(entry.answerParts, compact(expected)) : sameAnswer(entry.answer, expected))
@@ -276,7 +296,7 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
     if (!review) return 'stuck'
     await settle()
     const now = readReview(lines())
-    if (!now || now.unanswered || !now.ready) return 'mismatch'
+    if (!now || now.unanswered || !now.ready || (now.byHeader && now.entries.length !== questions.length)) return 'mismatch'
     for (const [index, question] of questions.entries()) {
       // One entry for the question, and (pieces of a covered one fitting several) for it alone
       const entries = now.entries.filter(item => reviewQuestionFits(item, question) && questions.filter(other => reviewQuestionFits(item, other)).length === 1)
@@ -316,4 +336,4 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
   return { answer }
 }
 
-module.exports = { createClaudeQuestionAnswerer, readQuestionScreen, readReview, reviewText }
+module.exports = { createClaudeQuestionAnswerer, readQuestionScreen, readReview, reviewText, ASK_STRIP, HINT }

@@ -25,6 +25,7 @@ import { AgentPaneMessages, isAgentWorking, useAgentMessagesStore } from './Agen
 import { agentNewlineFor } from '../../lib/agentNewline'
 import { AgentPaneUsage } from '../AgentUsage/AgentUsageMeters'
 import { AgentChatCover } from '../AgentChat/AgentChatCover'
+import { SdkChat } from '../AgentChat/SdkChat'
 import { AgentSleepCover } from '../AgentChat/AgentSleepCover'
 import { AgentRestartCover } from '../AgentChat/AgentRestartCover'
 import { AgentScreenReturnBar } from '../AgentChat/AgentScreenReturnBar'
@@ -135,9 +136,10 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
   const chatAgent = useAgentMessagesStore(() => chatAgentOf(shellId))
   const agentStatus = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.status)
   const browserAgentId = useAgentMessagesStore(state => shellAgentOf(state.snapshot.agents, shellId)?.id)
-  const canRestartSession = !exit && !development && (chatAgent === 'claude' || chatAgent === 'codex')
+  const canRestartSession = !exit && !development && !!chatAgent
   const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && canRestartSession, status: agentStatus })
-  const chatOpen = useAgentChatStore(state => state.chats.has(shellId))
+  const [sdk, setSdk] = useState(false)
+  const chatOpen = useAgentChatStore(state => state.chats.has(shellId)) || sdk
   const showingLogin = useAgentScreenReturnStore(state => state.returns.get(shellId)?.keepChat === true)
   const isChat = chatOpen && !showingLogin
   const chatThemeId = useThemeStore(state => chatOpen ? state.chatThemeId : undefined)
@@ -374,6 +376,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
         setExit({ code: null })
         return
       }
+      if (state.sdk) setSdk(true)
       if (state.backlogSize) {
         // ConPTY redraws use coordinates from the console that emitted them. Reflow only after replay.
         terminal.resize(state.backlogSize.cols, state.backlogSize.rows)
@@ -620,7 +623,8 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
           />
         )}
         {!exit && !isChat && !chatAgent && commandHistory.popup}
-        {chatOpen && (
+        {sdk && <SdkChat key={shellId} shellId={shellId} />}
+        {!sdk && chatOpen && (
           <AgentChatCover
             shellId={shellId}
             showingLogin={showingLogin}

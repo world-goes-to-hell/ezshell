@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { INITIAL_SCREEN_WATCH, readScreenWatch } from '../../lib/agentScreenWatch'
 import { useAgentScreenReturnStore } from '../../stores/agentScreenReturnStore'
+import { useAgentChatStore } from '../../stores/agentChatStore'
 
 const POLL_MS = 1000
 
@@ -24,7 +25,10 @@ export function useAgentScreenWatch(shellId: string, enabled: boolean, onShowTer
       try {
         const screen = await read(shellId)
         if (!active) return
-        const next = readScreenWatch(watch, screen)
+        const store = useAgentChatStore.getState()
+        const manual = store.chats.get(shellId)?.manualReturn
+        if (manual && screen && screen.composer !== null && !screen.approval && !screen.loginStage) store.composerSeen(shellId)
+        const next = readScreenWatch(watch, screen, manual)
         watch = next.watch
         if (next.open && !useAgentScreenReturnStore.getState().returns.has(shellId)) {
           const login = Boolean(screen?.loginStage)

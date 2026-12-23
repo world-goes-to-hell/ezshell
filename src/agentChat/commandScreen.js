@@ -124,6 +124,9 @@ async function watchCommand({ read, kind, before, command, sleep = ms => new Pro
     if (next !== signature) { signature = next; since = now() }
     const settled = now() - since >= SETTLE_MS
     const over = now() - start >= timeoutMs
+    // agy also marks native pickers as blocked. A slash command with no
+    // composer needs the interactive terminal, including for keyboard choices.
+    if (kind === 'antigravity' && screen.composer === null && (settled || over)) return { state: 'screen' }
     if (screen.approval && (settled || over)) return { state: 'approval' }
     if (screen.composer === 'empty' && (settled || over)) {
       const result = kind === 'codex' && before ? readCommandOutput(before, screen, command) : null

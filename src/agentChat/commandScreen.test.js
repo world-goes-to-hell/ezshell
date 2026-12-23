@@ -116,6 +116,11 @@ describe('watching the screen after a slash command', () => {
     expect(await run([shown(null, ['1. a', '2. b'], true)])).toEqual({ state: 'approval' })
   })
 
+  it('opens the native agy model screen even when the keyboard menu is blocked', async () => {
+    expect(await run([shown(null, ['Keyboard: ↑/↓ Navigate  enter Select'], true)],
+      { kind: 'antigravity', command: '/model' })).toEqual({ state: 'screen' })
+  })
+
   it('the agent went away', async () => {
     expect(await run([null])).toEqual({ state: 'gone' })
   })

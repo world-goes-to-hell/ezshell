@@ -200,6 +200,10 @@ describe('following a local Antigravity transcript', () => {
     chats.open('local:1')
     await vi.waitFor(() => expect(frames.at(-1)).toMatchObject({ reset: true, hasOlder: true }))
     expect(texts(frames.at(-1))).toEqual(['Tail question'])
+    const archive = await chats.questions('local:1')
+    expect(archive.questions.map(q => q.text)).toEqual(['Tail question', 'Older question'])
+    const context = await chats.questionContext('local:1', archive.scope, archive.questions[1].id)
+    expect(texts(context)).toContain('Older question')
     await chats.older('local:1')
     expect(texts(frames.at(-1))).toEqual(['Older question'])
 

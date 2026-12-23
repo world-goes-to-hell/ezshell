@@ -13,6 +13,7 @@ export interface ScreenWatch {
 
 export interface ScreenRead {
   composer: string | null
+  composerVisible?: boolean
   approval: unknown
   loginStage?: 'active' | 'continue'
 }
@@ -23,11 +24,11 @@ export const SCREEN_READS = 3
 /** Without ever seeing the composer the agent may still be starting, so this waits longer */
 export const UNSEEN_SCREEN_READS = 10
 
-export function readScreenWatch(watch: ScreenWatch, screen: ScreenRead | null): { watch: ScreenWatch; open: boolean } {
+export function readScreenWatch(watch: ScreenWatch, screen: ScreenRead | null, manualReturn = false): { watch: ScreenWatch; open: boolean } {
   if (!screen) return { watch: { ...watch, missing: 0 }, open: false }
   if (screen.loginStage) return { watch: { ...watch, missing: 0 }, open: true }
-  if (screen.composer !== null || screen.approval) {
-    return { watch: { seen: watch.seen || screen.composer !== null, missing: 0 }, open: false }
+  if (screen.composer !== null || screen.composerVisible || screen.approval || manualReturn) {
+    return { watch: { seen: watch.seen || screen.composer !== null || !!screen.composerVisible, missing: 0 }, open: false }
   }
   const missing = watch.missing + 1
   const open = missing >= (watch.seen ? SCREEN_READS : UNSEEN_SCREEN_READS)

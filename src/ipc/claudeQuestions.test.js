@@ -16,6 +16,28 @@ function answererFor(dialog, extra = {}) {
 }
 
 describe('reading the AskUserQuestion screen', () => {
+  it.each(['Red', 'Green'])('checks each short Ask header and selected answer before submitting (%s)', async shown => {
+    const hint = '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'
+    const screens = [
+      ['Ask  Color   목록 정렬   Submit', ' │ Which color?', '> 1. Red', '  2. Green', '  3. Blue', '  4. Type something else', hint],
+      ['Ask  Color √   목록 정렬   Submit', ' │ 어디에 둘까요?', '> 1. 왼쪽', '  2. 가운데', '  3. Type something else', hint],
+      ['Ask  Color √   목록 정렬 √   Submit', 'Color:    ' + shown, '목록 정렬:   가운데', '> 1. Submit answers', '  2. Cancel', '', hint],
+      []
+    ]
+    const keys = []
+    const { answerer } = answererFor({ lines: () => screens[keys.length], write: key => keys.push(key) })
+    const alignment = { header: '목록 정렬', question: '어디에 둘까요?', options: [{ label: '왼쪽' }, { label: '가운데' }] }
+    const result = await answerer.answer([color, alignment], [{ picks: [0] }, { picks: [1] }])
+    expect(result).toEqual(shown === 'Red' ? { ok: true } : { ok: false, reason: 'mismatch' })
+    expect(keys).toEqual(shown === 'Red' ? ['1', '2', '1'] : ['1', '2'])
+  })
+
+  it('reads the Ask checklist marks and the Next button hint', () => {
+    const rows = ['Ask  Fruits   Color   Submit', ' │ Which fruits?', '  1. [√] Apple', '  2. [ ] Banana', '>    Next']
+    const screen = readQuestionScreen([...rows, '↑/↓ to navigate · enter to confirm · esc to cancel'])
+    expect(screen).toMatchObject({ pointer: 'move', options: [{ checked: true }, { checked: false }] })
+  })
+
   it('reads the question below the tab strip, its choices, boxes and the selection, not the numbered lines above', () => {
     const dialog = fakeDialog([fruits, color])
     const screen = readQuestionScreen(dialog.lines())

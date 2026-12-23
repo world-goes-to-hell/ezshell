@@ -219,7 +219,7 @@ describe('Antigravity chat sessions', () => {
     check()
     vi.advanceTimersByTime(30_000)
     check()
-    expect(unconfirmed()).toEqual([])
+    expect(unconfirmed()).toEqual([id])
 
     store().applyFrame({ shellId, reset: true, kind: 'antigravity', state: 'waiting', transcriptId: 'second', status: 'starting' })
     expect(chat().items).toEqual([])

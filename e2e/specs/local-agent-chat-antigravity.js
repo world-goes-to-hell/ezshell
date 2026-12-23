@@ -66,19 +66,38 @@ async function run() {
 
     const input = `${chat(first)}?.querySelector('.agent-chat-input')`
     if (!await until(`!!${input}`)) throw new Error('The Antigravity composer did not open')
-    const question = '첫 번째 Antigravity 질문입니다.'
+    check('agy has the same image attachment control', await until("!!" + chat(first) + "?.querySelector('.agent-chat-add-image')"))
     await click(...await center(input))
+    await send('Input.insertText', { text: '/mo' })
+    check('agy offers its model command', await until(chat(first) + "?.querySelector('[role=listbox]')?.textContent.includes('/model')"))
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+    check('the selected /model completion opens the native agy picker', await until(`
+      !!${pane(first)}?.querySelector('.agent-screen-return') && ${rows(first)}.includes('Select a model')`))
+    await js(`window.electronAPI.localShellWrite(${literal(first)}, '\\x1b')`)
+    check('closing the model picker returns to the same agy composer', await until(`
+      !!${input} && !${input}.readOnly && !${input}.value && !${pane(first)}.querySelector('.agent-screen-return')`))
+    await click(...await center(input))
+    const question = '첫 번째 Antigravity 질문입니다.'
     await send('Input.insertText', { text: question })
     await click(...await center(`${chat(first)}?.querySelector('.agent-chat-send')`))
     const firstSent = await waitForFile(() => read(1, 'received') === literal(question) + '\n')
     check('the first text reaches the live CLI exactly once', firstSent, firstSent ? '' : read(1, 'keys'))
     check('the running turn is reported', await until(`${snapshot(first)}.then(agent => agent?.status === 'working')`))
-    const workingKeys = read(1, 'keys')
-    check('working Antigravity rejects a second prompt before any console write', (await sendText(first, 'hold')).ok === false && read(1, 'keys') === workingKeys)
+    check('working agy exposes stop', await until("!!" + chat(first) + "?.querySelector('.agent-chat-stop')", 12000))
+    const followup = await sendText(first, 'hold')
+    check('working agy accepts the next message once', followup.ok && await waitForFile(() =>
+      read(1, 'received') === literal(question) + '\n"hold"\n'), followup.reason)
+    check('the agy helper binds both turns to the same session', await waitForFile(() =>
+      (read(1, 'reports').match(/"state":"working","code":0/g) ?? []).length === 2))
     action(1, 'finish')
     check('the answer appears from the UUID transcript, ignoring the statusLine path', await until(`
       ${chat(first)}?.querySelector('.agent-chat-md')?.textContent.includes('Answer from Antigravity pane 1.') &&
       !${chat(first)}.textContent.includes('Decoy transcript')
+    `, 15000), await js(`${chat(first)}?.textContent.slice(-250)`))
+    check('the agy question list includes both messages', await until(`
+      window.electronAPI.agentChatQuestions(${literal(first)}).then(result =>
+        result.ok && result.questions.length === 2 && result.questions[0].text === 'hold')
     `))
 
     const previousIdleReports = idleReports(1)
@@ -88,6 +107,10 @@ async function run() {
     const handoff = `${chat(first)}?.querySelector('.agent-chat-approval button, .agent-chat-banner button')`
     check('the confirmation offers a terminal handoff without choice buttons',
       await until(`!!${handoff} && !${chat(first)}.querySelector('.agent-chat-approval-option')`))
+    check('the same terminal can receive a direct answer inside the chat', await until(`
+      !!${pane(first)}?.querySelector('[data-chat-question] [aria-label="Antigravity 터미널 입력"]') &&
+      ${chat(first)}?.textContent.includes('여기서 답하기')
+    `))
     const blockedKeys = read(1, 'keys')
     const blockedSend = await sendText(first, 'must never reach the prompt')
     const blockedReply = await js(`window.electronAPI.agentChatAnswer(${literal(first)}, '1', 'antigravity-terminal')`)
@@ -119,13 +142,19 @@ async function run() {
     await sleep(350)
     check('text goes to the manually started agy once its composer is empty',
       (await sendText(second, 'second pane')).ok && await waitForFile(() => read(2, 'received') === '"second pane"\n'))
+    if (!await waitForFile(() => read(2, 'reports').includes('working'))) throw new Error('Manual agy did not report working')
     action(2, 'finish')
-    check('the manual pane follows its own transcript', await until(`${chat(second)}?.textContent.includes('Answer from Antigravity pane 2.')`))
+    check('the manual pane follows its own transcript', await until(`${chat(second)}?.textContent.includes('Answer from Antigravity pane 2.')`, 15000))
 
     action(2, 'exit')
+    check('the manual agy process detaches', await until(`${snapshot(second)}.then(agent => !agent)`))
+    // The covered xterm stops painting. Reveal it before reading its rows.
+    if (await until(`!${chat(second)} || !!${chat(second)}.querySelector('.agent-chat-banner button')`)) {
+      await js(`${chat(second)}?.querySelector('.agent-chat-banner button')?.click()`)
+    }
     check('exit detaches Antigravity while PowerShell stays available', await until(`
       ${snapshot(second)}.then(agent => !agent && !!${pane(second)} && /PS [A-Z]:/.test(${rows(second)}))
-    `))
+    `, 12000))
     const afterExit = read(2, 'keys')
     check('the ended chat cannot send text into PowerShell', !(await sendText(second, 'never a shell command')).ok && read(2, 'keys') === afterExit)
 

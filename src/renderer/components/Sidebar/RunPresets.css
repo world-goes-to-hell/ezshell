@@ -305,6 +305,8 @@ button.run-preset-pill:focus-visible { outline: 2px solid var(--accent); outline
 .run-preset-folder-input { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .run-preset-folder-input input { flex: 1; min-width: 0; font-family: var(--font-mono, monospace); }
 .run-preset-choices { display: grid; gap: 4px; }
+/* A parent folder can hold a dozen projects: the list scrolls instead of pushing the form down */
+.run-preset-nested { max-height: 220px; overflow-y: auto; }
 .run-preset-choice {
   display: flex;
   align-items: center;

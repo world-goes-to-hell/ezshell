@@ -508,7 +508,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const status = chat?.state === 'ended' ? 'ended'
     : chat?.approval ? 'blocked'
       : (antigravity ? chat?.status : agent?.status) ?? 'unknown'
-  const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && !!interactiveKind,
+  const restartSession = useAgentSessionRestart({ tabId, pane, shellId, menuOpen: !!menu && !!kind,
     status, draftPending: !!draft || !!quotes.length || !!draftImages.images.length, sending: sending || pasting })
   // The same reply-wait status as the sidebar and pane indicator. Keep the CLI status for input decisions.
   const displayedStatus = agent ? agentIdentityStatus({ ...agent, status }).status : status
@@ -542,10 +542,11 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const [caret, setCaret] = useState(0)
   const [closedCompletion, setClosedCompletion] = useState<{ draft: string; caret: number } | null>(null)
   const customCommands = loadedCommands?.shellId === shellId ? loadedCommands.list : null
-  const slashTyping = Boolean(interactiveKind) && !composerBlocked && draft.startsWith('/') && !draftImages.images.length && !quotes.length
+  const commandKind = antigravity ? 'antigravity' : interactiveKind
+  const slashTyping = Boolean(commandKind) && !composerBlocked && draft.startsWith('/') && !draftImages.images.length && !quotes.length
   const skillToken = interactiveKind === 'codex' && !composerBlocked && !slashTyping ? skillTokenAt(draft, caret) : null
   // Read skills again each time the picker opens so an installation in another terminal appears here.
-  const shouldLoadCommands = Boolean(skillToken) || (slashTyping && !customCommands)
+  const shouldLoadCommands = Boolean(skillToken) || (slashTyping && !antigravity && !customCommands)
   useEffect(() => {
     if (!shouldLoadCommands || !window.electronAPI.agentChatSlashCommands) return
     let live = true
@@ -556,25 +557,25 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   }, [shellId, shouldLoadCommands])
   const skillQuery = skillToken?.query
   const completionMatches = useMemo(() => {
-    if (!interactiveKind || (closedCompletion?.draft === draft && closedCompletion.caret === caret)) return null
+    if (!commandKind || (closedCompletion?.draft === draft && closedCompletion.caret === caret)) return null
     const matches = skillQuery !== undefined ? matchSkillCommands(skillQuery, customCommands ?? [])
-      : slashTyping ? matchSlashCommands(draft, allSlashCommands(interactiveKind, customCommands ?? [])) : null
+      : slashTyping ? matchSlashCommands(draft, allSlashCommands(commandKind, antigravity ? [] : customCommands ?? [])) : null
     return matches?.length ? matches : null
-  }, [caret, closedCompletion, customCommands, draft, interactiveKind, skillQuery, slashTyping])
+  }, [caret, closedCompletion, customCommands, draft, commandKind, antigravity, skillQuery, slashTyping])
   const activeCompletion = completionMatches ? Math.min(completionIndex, completionMatches.length - 1) : 0
   useEffect(() => { setCompletionIndex(0) }, [draft, caret])
   const isOver = chat?.state === 'ended' || (!agent && !antigravity)
   // A screen of the CLI's own (not a question) took the composer's place: the terminal shows it. Not while
   // Claude's question waits or its answer is being keyed in (its dialog has its own card and terminal way
   // out), nor during a send or the folder trust screen (handled on their own)
-  useAgentScreenWatch(shellId, Boolean(chat) && !showingLogin && interactiveKind !== null && !isOver && !pendingAsk && !askSending
+  useAgentScreenWatch(shellId, Boolean(chat) && !showingLogin && commandKind !== null && !isOver && !pendingAsk && !askSending
     && !folderTrust && !sending, onShowTerminal)
   const replyId = chat?.reply?.sendId
   const idle = status === 'idle'
   const headerStatus = STATUS_LABELS[displayedStatus] || (antigravity && idle ? '입력 대기' : '')
-  const canReply = !isOver && !composerBlocked && status !== 'error' && (!antigravity || idle)
+  const canReply = !isOver && !composerBlocked && status !== 'error' && (!antigravity || idle || status === 'working')
   const canAddQuote = canReply && !subagent && !sending && !pasting && !stopping && !changingSpeed && quotes.length < CHAT_QUOTE_LIMIT
-  const canStop = !antigravity && canReply && (status === 'working' || Boolean(replyId))
+  const canStop = canReply && (status === 'working' || (!antigravity && Boolean(replyId)))
   const canToggleSpeed = canReply && !stopping && !replyId && status !== 'working' && status !== 'starting'
   const speed = chat?.codexSpeed?.speed ?? null
   // Sent while the agent was busy and not read yet: the CLI holds it (Claude reads it at its next step,
@@ -583,9 +584,8 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     [liveItems, chat?.echoes, chat?.held, status])
   const unconfirmed = useMemo(() => new Set(chat?.echoes.filter(echo => isUnconfirmedSend(chat, echo)).map(echo => echo.id)), [chat])
   useEffect(() => {
-    if (antigravity) return
     let timer: number | undefined
-    const isIdle = (agents: readonly AgentMessageSession[]) => shellAgentOf(agents, shellId)?.status === 'idle'
+    const isIdle = (agents: readonly AgentMessageSession[]) => antigravity ? idle : shellAgentOf(agents, shellId)?.status === 'idle'
     const check = () => {
       window.clearTimeout(timer)
       const store = useAgentChatStore.getState()
@@ -598,7 +598,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     })
     check()
     return () => { unsubscribe(); window.clearTimeout(timer) }
-  }, [antigravity, shellId, chat?.state, chat?.transcriptId, chat?.echoes, chat?.approval])
+  }, [antigravity, idle, shellId, chat?.state, chat?.transcriptId, chat?.echoes, chat?.approval])
   useEffect(() => () => { useAgentChatStore.getState().checkSendConfirmations(shellId, false) }, [shellId])
   // The reply waits on the echo first, then on the transcript item that replaced it
   const replyWaiting = Boolean(replyId && (waiting.has(replyId) || (chat?.reply && waiting.has(chat.reply.itemId))))
@@ -929,7 +929,6 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   }
 
   const readIntoDraft = async (box: HTMLTextAreaElement, source: 'clipboard' | 'files' | 'drop', dropped: string[] = []) => {
-    if (antigravity && source !== 'clipboard') return
     const dropImages = window.electronAPI.agentChatDropImages
     const read = source === 'clipboard'
       ? window.electronAPI.agentChatReadClipboard
@@ -1005,7 +1004,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
       toast.error('첨부하지 못했습니다', '지금은 입력칸에 넣을 수 없습니다.')
       return
     }
-    const images = antigravity || !window.electronAPI.agentChatDropImages ? [] : paths.filter(item => CHAT_IMAGE_FILE.test(item))
+    const images = !window.electronAPI.agentChatDropImages ? [] : paths.filter(item => CHAT_IMAGE_FILE.test(item))
     const text = terminalDropText(paths.filter(item => !images.includes(item)), dropPlatform())
     if (text) {
       const start = box.selectionStart
@@ -1017,7 +1016,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const fileDrop = useFileDrop(dropIntoDraft, !isOver)
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (antigravity || composerBlocked || !window.electronAPI.agentChatReadClipboard
+    if (composerBlocked || !window.electronAPI.agentChatReadClipboard
       || !Array.from(event.clipboardData.items).some(item => item.type.startsWith('image/'))) return
     event.preventDefault()
     void readIntoDraft(event.currentTarget, 'clipboard')
@@ -1048,7 +1047,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     override?: string; retryId?: string; mcpAction?: { summaryId: string; server?: string }; force?: string; login?: boolean
   } = {}) => {
     if (!chat || sendPending.current || stopPending.current || speedPending.current || pastePending.current || isOver || composerBlocked) return
-    if (antigravity && (!canReply || retryId)) return
+    if (antigravity && !canReply) return
     if ((mcpAction && !canRunOutputCommand) || (login && !canLogin)) return
     const keepDraft = Boolean(mcpAction) || login
     const current = useAgentChatStore.getState().chats.get(shellId)
@@ -1069,8 +1068,8 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     const text = retry?.text ?? withQuotes?.text ?? outgoing.text
     const imageIds = retry ? Array.from(retry.delivery?.imageIds ?? []) : outgoing.images.map(image => image.id)
     if (!text && !imageIds.length) return
-    if (antigravity && (imageIds.length || isSlashCommand(text))) {
-      toast.info('Antigravity 채팅은 일반 텍스트를 보냅니다', '슬래시 명령과 첨부는 터미널에서 사용해 주세요.')
+    if (antigravity && !idle && !imageIds.length && isSlashCommand(text)) {
+      toast.info('작업이 끝난 뒤 명령을 실행해 주세요.')
       return
     }
     sendPending.current = true
@@ -1080,7 +1079,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     setSending(true)
     // The PTY can take seconds to consume a paste. A plain send owns no
     // attachments or quotes, so the cleared editor can accept a new draft.
-    const allowNext = Boolean(interactiveKind && consumesDraft && !attachments.length && !quotes.length && !isSlashCommand(text))
+    const allowNext = Boolean(commandKind && consumesDraft && !attachments.length && !quotes.length && !isSlashCommand(text))
     setTypingAhead(allowNext)
     if (consumesDraft) setDraft('')
     const { echoSend, acceptSend, confirmSend, discardSend } = useAgentChatStore.getState()
@@ -1101,7 +1100,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
         : await api.agentChatSend?.(shellId, text, imageIds, retryContext, force)
       if (result?.ok) {
         acceptSend(shellId, sendId, retry ? queued : undefined)
-        if (!retry && interactiveKind && !imageIds.length && isSlashCommand(text)) {
+        if (!retry && commandKind && !imageIds.length && isSlashCommand(text)) {
           if (login) await watchCommand(sendId)
           else void watchCommand(sendId)
         }
@@ -1167,6 +1166,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     try {
       if (!await window.electronAPI.agentChatInterrupt?.(shellId)) return
       if (snapshot.reply) useAgentChatStore.getState().stopWaiting(shellId, snapshot.reply.sendId)
+      if (antigravity) return
       if (!candidates.length) return
       const takeBack = window.electronAPI.agentChatTakeBack
       const cleared = takeBack ? await takeBackQueued(
@@ -1329,7 +1329,9 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
           menuFocusOrigin.current = null
           openAgentMessages(mailAgent.id, tabId)
         }
-      },
+      }
+    )
+    navigation.push(
       {
         label: questionsOpen ? '질문 목록 닫기' : '질문 목록', icon: RiListUnordered,
         onSelect: () => {
@@ -1339,6 +1341,16 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
         }
       }
     )
+    if (antigravity) {
+      for (const command of allSlashCommands('antigravity').filter(item => item.screen)) {
+        navigation.push({
+          label: command.description + ' (' + command.name + ')',
+          icon: command.name === '/model' ? RiFlashlightLine : RiTerminalBoxLine,
+          disabled: !canEditDraft || !idle || !!draft || !!attachments.length || !!quotes.length,
+          onSelect: () => void send({ override: command.name })
+        })
+      }
+    }
     const split = getSplitMenu()
     const utilities: TerminalMenuGroup = {
       label: '편의',
@@ -1349,16 +1361,16 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
           icon: RiSave3Line, disabled: !canExport || !window.electronAPI.saveExportFile,
           onSelect: () => void exportConversation('save')
         },
-        ...(!antigravity ? [{
+        {
           label: '이미지 첨부…', icon: RiImageAddLine, disabled: !canEditDraft || !window.electronAPI.agentChatPickImages,
           onSelect: () => readDraftFromMenu('files')
-        }] : [])
+        }
       ]
     }
     contextItems = menuSections<TerminalMenuEntry>(
       clipboard,
       navigation,
-      interactiveKind ? [restartSession] : [],
+      commandKind ? [restartSession] : [],
       [...(split ? [split] : []), utilities],
       closePaneItem ? [closePaneItem] : []
     )
@@ -1370,7 +1382,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
       style={appearance?.style}
       onKeyDown={onCoverKeyDown} onContextMenu={onContextMenu} {...fileDrop.handlers}>
       {fileDrop.dropping && (
-        <div className="file-drop-overlay" aria-hidden="true">{antigravity ? '놓으면 파일 경로를 입력칸에 넣습니다' : '놓으면 첨부합니다 (이미지는 사진으로, 다른 파일은 경로로)'}</div>
+        <div className="file-drop-overlay" aria-hidden="true">놓으면 첨부합니다 (이미지는 사진으로, 다른 파일은 경로로)</div>
       )}
       <div className="agent-chat-parent" inert={Boolean(subagent)}>
       <header className="agent-chat-head">
@@ -1411,7 +1423,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
           )
         }), usageActions
       )}
-      {interactiveKind && questionsOpen && <AgentChatQuestions key={scope ?? 'waiting'} shellId={shellId} scope={scope}
+      {commandKind && questionsOpen && <AgentChatQuestions key={scope ?? 'waiting'} shellId={shellId} scope={scope}
         items={liveItems} onPick={question => void jumpToQuestion(question)} onDismiss={dismissQuestions} />}
       {highlighted && <div className="agent-chat-question-location">
         {history && <span>{chosenQuestion?.sender ? '받은 메시지 주변 대화' : '선택한 질문 주변 대화'}</span>}
@@ -1442,7 +1454,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               const item = entry.kind === 'item' ? entry.item : null
               const summaryId = item?.id === latestMcpOutputId ? item?.mcpSummary?.id : undefined
               const usage = item ? usageSpots.get(item.id) : undefined
-              const line = !antigravity && usage ? turnUsageText(usage) : null
+              const line = usage ? turnUsageText(usage) : null
               return (
                 <div className="agent-chat-row" key={entry.key} data-chat-row={entry.key} data-index={row.index}
                   data-question-target={highlighted !== null && item?.id === highlighted ? '' : undefined}
@@ -1511,6 +1523,9 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
         <div className="agent-chat-banner" role="status">
           {status === 'blocked' ? 'Antigravity가 터미널에서 확인을 기다리고 있습니다.' : '터미널에서 시작 또는 로그인 상태를 확인할 수 있습니다.'}
           <button type="button" onClick={onShowTerminal}>터미널 보기</button>
+          {status === 'blocked' && chat?.approval?.usesTerminalInput && (
+            <button type="button" onClick={onFocusQuestion}>여기서 답하기</button>
+          )}
         </div>
       )}
       {!antigravity && status === 'blocked' && !isOver && !chat?.approval && !askCard && (
@@ -1546,7 +1561,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               : quoteProblem === 'too-long' ? '본문을 줄이거나 인용을 제거하세요.'
                 : quoteProblem === 'empty' && draftImages.images.length ? '인용과 함께 보낼 내용을 입력해 주세요.'
                   : quotes.length === CHAT_QUOTE_LIMIT ? `인용은 최대 ${CHAT_QUOTE_LIMIT}개까지 추가할 수 있습니다.` : undefined} />
-          {!antigravity && !!draftImages.images.length && (
+          {!!draftImages.images.length && (
             <div className="agent-chat-attachments" role="group" aria-label="첨부 이미지">
               {draftImages.images.map(image => (
                 <div key={image.id} className="agent-chat-attachment">
@@ -1565,7 +1580,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               onPick={pickCommand} onHover={setCompletionIndex} skills={Boolean(skillToken)} />
           )}
           <div className="agent-chat-composer-row">
-            {!antigravity && window.electronAPI.agentChatPickImages && (
+            {window.electronAPI.agentChatPickImages && (
               <button type="button" className="agent-chat-add-image" aria-label="이미지 첨부" title="이미지 첨부" disabled={sending || pasting || composerBlocked}
                 onClick={() => { if (boxRef.current) void readIntoDraft(boxRef.current, 'files') }}>
                 <RiImageAddLine aria-hidden />
@@ -1590,11 +1605,11 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               onPaste={onPaste}
               onKeyDown={onKeyDown}
               aria-label="에이전트에게 보낼 글"
-              aria-autocomplete={interactiveKind ? 'list' : undefined}
+              aria-autocomplete={commandKind ? 'list' : undefined}
               aria-controls={completionMatches ? `agent-chat-slash-${shellId}` : undefined}
               aria-activedescendant={completionMatches ? `agent-chat-slash-${shellId}-${activeCompletion}` : undefined}
             />
-            {!antigravity && (canStop || stopping) && (
+            {(canStop || stopping) && (
               <button type="button" className="agent-chat-stop" onClick={() => void stop()} disabled={stopping} title="지금 작업 중지 (Esc)">
                 <RiStopCircleLine aria-hidden /> 중지
               </button>

@@ -516,6 +516,15 @@ printf "run:<%s><%s><%s><%s>\n" "$AGY_CLI_OSC7501" "$AGY_CLI_OSC7501_MESSAGES" "
     }
   })
 
+  it.each(['win32', 'linux'])('passes only a UUID to agy --resume on %s', platform => {
+    const { shells, spawn } = setup({ platform, agents: { registerShell: () => ({ EZSHELL_ANTIGRAVITY_SETTINGS: 'settings' }) } })
+    const resume = 'a1a729f9-0e10-4f7e-b510-8affbe1b2655'
+    expect(() => shells.open({ agent: 'antigravity', resume: resume + ';exit' })).toThrow()
+    const { id } = shells.open({ agent: 'antigravity', resume })
+    expect(spawn.mock.calls[0][1].join(' ')).toContain('--resume ' + resume)
+    shells.close(id)
+  })
+
   it('requires a brain directory created after agy started before changing its role conversation', async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'ezshell-agy-role-')))
     const session = '183a2d7a-c5d8-4d40-acd1-11c08bce7cde'

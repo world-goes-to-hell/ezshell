@@ -8,6 +8,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { RiArrowRightSLine, RiFolder3Line, RiPlayLine } from 'react-icons/ri'
 import { RunPresetTomcatAdvanced, RunPresetTomcatFields, useTomcatImports } from './RunPresetTomcatFields'
 import { RunPresetMavenFields } from './RunPresetMavenFields'
+import { RunPresetSpringImport } from './RunPresetSpringImport'
 import {
   draftOf, emptyDraft, hasAdvancedValues, hasRunContent, hotReloadChoice, hotReloadToSave, isSpringBootTask, LOG_ENCODINGS, presetFromDraft,
   PLAIN_TEXT_WARNING, secretCommandArgNames, secretEnvNames, secretVmArgNames, suggestCustomCommand, suggestPresetName, usesJdk, usesMaven,
@@ -50,6 +51,8 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
   const close = () => { dropDraft(keyOfDraft); onClose() }
   const [folders, setFolders] = useState<string[]>([])
   const [candidates, setCandidates] = useState<RunCandidate[] | null>(null)
+  // Ways found one folder down, offered when the chosen folder has none
+  const [nested, setNested] = useState<(RunCandidate & { relative: string })[]>([])
   const [pomRepository, setPomRepository] = useState<{
     folder: string; relative: string; notice: RunMavenRepositoryNotice; useMirror: boolean
   } | null>(null)
@@ -127,12 +130,14 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
     if (!ask) return
     let active = true
     setCandidates(null)
+    setNested([])
     setPomRepository(null)
     const timer = window.setTimeout(() => {
       void ask(folder, relative).then(result => {
         if (!active) return
         const list = Array.isArray(result?.candidates) ? result.candidates : []
         setCandidates(list)
+        setNested(Array.isArray(result?.nested) ? result.nested : [])
         if (result?.mavenRepository) setPomRepository({ folder, relative, notice: result.mavenRepository, useMirror: false })
         setDraft(current => current.kind === 'task' && !list.some(item => item.taskId === current.taskId)
           ? { ...current, taskId: list[0]?.taskId } : current)
@@ -302,7 +307,22 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
               <div className="form-group" role="radiogroup" aria-label="찾은 실행 방법">
                 <div className="run-preset-choices">
                   {candidates === null && <div className="run-preset-hint">찾는 중…</div>}
-                  {candidates?.length === 0 && <div className="run-preset-hint">이 폴더에서 찾은 실행 방법이 없습니다. 폴더를 바꾸거나 Tomcat·직접 입력을 고르세요.</div>}
+                  {candidates?.length === 0 && nested.length === 0 && <div className="run-preset-hint">이 폴더에서 찾은 실행 방법이 없습니다. 폴더를 바꾸거나 Tomcat·직접 입력을 고르세요.</div>}
+                  {candidates?.length === 0 && nested.length > 0 && <>
+                    <div className="run-preset-hint">하위 폴더에서 찾았습니다. 고르면 폴더 칸도 함께 바뀝니다.</div>
+                    <div className="run-preset-choices run-preset-nested">
+                      {nested.map(item => (
+                        <label key={`${item.relative}/${item.taskId}`} className="run-preset-choice">
+                          <input type="radio" name="run-preset-task" checked={false}
+                            onChange={() => { setFolderError(null); set({ kind: 'task', relative: item.relative, taskId: item.taskId }) }} />
+                          <span className="run-preset-choice-copy">
+                            <span>{item.name} · {item.relative}</span>
+                            <code title={item.command}>{item.command}</code>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </>}
                   {candidates?.map(item => (
                     <label key={item.taskId} className="run-preset-choice" data-on={draft.taskId === item.taskId || undefined}>
                       <input type="radio" name="run-preset-task" checked={draft.taskId === item.taskId}
@@ -316,6 +336,7 @@ export function RunPresetDialog({ folder, projectName, preset, seed, onClose }: 
                 </div>
               </div>
             )}
+            {spring && <RunPresetSpringImport key={`${folder}\n${relative}`} folder={folder} relative={relative} set={set} />}
             {spring && (
               <div className="run-preset-fields run-preset-spring-fields">
                 <div className="form-group">

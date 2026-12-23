@@ -3,6 +3,7 @@ const { constants } = require('node:fs')
 const path = require('node:path')
 const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
 const { featureOf } = require('./providers.js')
+const { catalogPluginVersions, readVersionCatalog } = require('../ipc/gradleVersionCatalog.js')
 
 const MAX_BUILD_FILE_BYTES = 1024 * 1024
 const READ_FLAGS = constants.O_RDONLY | (process.platform === 'win32' ? 0
@@ -53,10 +54,20 @@ async function readBuildFile(root, name) {
   return ''
 }
 
-/** The main window picks a local folder. Read only its top-level build descriptors and return a version number. */
+// Spring Boot 3 taken from the version catalog needs the same JDK as the one written in the script
+async function catalogVersion(root, script) {
+  const versions = await catalogPluginVersions(script, 'org.springframework.boot', () => readVersionCatalog(root))
+  return versions.some(version => /^\[?3\./.test(version)) ? 17 : 0
+}
+
+/**
+ * The main window picks a local folder. Read its top-level build descriptors (and the Gradle version
+ * catalog of the build they belong to) and return a version number.
+ */
 async function requiredFeature(root) {
   const [pom, groovy, kotlin] = await Promise.all(['pom.xml', 'build.gradle', 'build.gradle.kts'].map(name => readBuildFile(root, name)))
-  return Math.max(pomVersion(pom), gradleVersion(groovy), gradleVersion(kotlin)) || null
+  const boot = await catalogVersion(root, `${groovy}\n${kotlin}`)
+  return Math.max(pomVersion(pom), gradleVersion(groovy), gradleVersion(kotlin), boot) || null
 }
 
 module.exports = { requiredFeature }

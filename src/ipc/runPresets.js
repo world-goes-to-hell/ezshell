@@ -19,6 +19,7 @@ const { prepareHotReload, prepareTomcatReload, javaRunWithOptions, startHotReloa
 const { planTomcat, stageTomcat, webDirectory, antTargets, webappCandidates, validContextPath, vmOptionTokens, workspaceVmArguments, tomcatJars, bundledTomcatDtd } = require('./tomcatRun.js')
 const { createWorkspaceAccess, workspaceServers } = require('./workspaceServers.js')
 const { importTomcatIde, inspectMavenRepository } = require('./tomcatIdeImport.js')
+const { importSpringLaunches } = require('./springIdeImport.js')
 const { javaVersionProbe, javaLogOptions } = require('./developmentEncoding.js')
 const { loadEclipseProject } = require('./eclipseProject.js')
 const { buildEclipse } = require('./eclipseBuild.js')
@@ -91,6 +92,18 @@ class RunConfirmation extends Error {
     this.command = command
     this.key = JSON.stringify([id, command, cwd, binding])
   }
+}
+
+// Nothing at the chosen folder: the ways found one folder down, each with the folder to pick
+async function nestedCandidates(worktree, cwd) {
+  const found = await inspectDevelopmentTasks(cwd).catch(() => null)
+  const base = path.relative(worktree, cwd)
+  return (found?.tasks ?? []).flatMap(({ id, name, command, relative, includeSource }) => {
+    // A folder sparse checkout left out is not on disk, so a saved preset could not use it
+    if (includeSource || relative === '.') return []
+    try { return [{ relative: presetRelative(path.join(base, relative)), taskId: `.${id.slice(relative.length)}`, name, command }] }
+    catch { return [] }
+  })
 }
 
 async function resolveProject(folder) {
@@ -1322,8 +1335,9 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
         inspectDevelopmentTasks(cwd, process.platform, { rootOnly: true }),
         inspectMavenRepository(cwd, allowed)
       ])
+      const nested = tasks.length ? [] : await nestedCandidates(project.worktree, cwd)
       return { candidates: tasks.map(({ id, name, command }) => ({ taskId: id, name, command })),
-        ...(mavenRepository && { mavenRepository }) }
+        ...(nested.length && { nested }), ...(mavenRepository && { mavenRepository }) }
     },
     async antTargets(project, relative) { return { ok: true, targets: await antTargets(await directoryInProject(project.worktree, relative)) } },
     async webapps(project) { return { ok: true, folders: await webappCandidates(project.worktree) } },
@@ -1331,6 +1345,13 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
       ensureAllowed(allowed)
       const cwd = await directoryInProject(project.worktree, relative)
       const result = await importTomcatIde(project.worktree, cwd, file, allowed)
+      ensureAllowed(allowed)
+      return { ok: true, ...result }
+    },
+    async springLaunches(project, relative, allowed) {
+      ensureAllowed(allowed)
+      const cwd = await directoryInProject(project.worktree, relative)
+      const result = await importSpringLaunches(project.worktree, cwd, allowed)
       ensureAllowed(allowed)
       return { ok: true, ...result }
     },
@@ -1445,6 +1466,7 @@ function registerRunPresetIpc({ ipcMain, controller, fromMainWindow, isLocked, o
     const file = await chooseIdeFile(await controller.folderDialogStart(project, relative))
     return file ? controller.ideServers(project, relative, file, allowed) : { ok: false, cancelled: true }
   })
+  handle('run-preset-spring-launches', (project, allowed, _frame, relative) => controller.springLaunches(project, relative, allowed))
   handle('run-preset-workspace-servers', async (project, allowed) => {
     const folder = await chooseWorkspaceFolder(project.worktree)
     return folder ? controller.workspaceServers(project, folder, allowed) : { ok: false, cancelled: true }

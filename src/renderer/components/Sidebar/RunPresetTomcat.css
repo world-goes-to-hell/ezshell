@@ -75,7 +75,8 @@
 
 /* 이클립스 설정에서 채우기 and what it read */
 .run-preset-eclipse { display: grid; gap: 7px; }
-.run-preset-tomcat button.run-preset-eclipse-btn {
+.run-preset-tomcat button.run-preset-eclipse-btn,
+.run-preset-spring-import button.run-preset-eclipse-btn {
   display: inline-flex;
   align-items: center;
   justify-self: start;
@@ -90,9 +91,12 @@
   font-size: 12px;
   cursor: pointer;
 }
-.run-preset-tomcat button.run-preset-eclipse-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
-.run-preset-tomcat button.run-preset-eclipse-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.run-preset-tomcat button.run-preset-eclipse-btn:disabled { opacity: 0.6; cursor: default; }
+.run-preset-tomcat button.run-preset-eclipse-btn:hover:not(:disabled),
+.run-preset-spring-import button.run-preset-eclipse-btn:hover:not(:disabled) { border-color: var(--accent); background: var(--bg-hover); }
+.run-preset-tomcat button.run-preset-eclipse-btn:focus-visible,
+.run-preset-spring-import button.run-preset-eclipse-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.run-preset-tomcat button.run-preset-eclipse-btn:disabled,
+.run-preset-spring-import button.run-preset-eclipse-btn:disabled { opacity: 0.6; cursor: default; }
 .run-preset-eclipse-read {
   margin: 0;
   padding: 6px 8px 6px 22px;
@@ -108,7 +112,8 @@
 
 /* Imported server choices, the context.xml and the approved jars */
 .run-preset-servers { display: grid; gap: 4px; }
-.run-preset-tomcat label.run-preset-server {
+.run-preset-tomcat label.run-preset-server,
+.run-preset-spring-import label.run-preset-server {
   display: flex;
   align-items: flex-start;
   gap: 7px;
@@ -120,8 +125,10 @@
   font-weight: 400;
   cursor: pointer;
 }
-.run-preset-tomcat label.run-preset-server[data-on] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary)); }
-.run-preset-tomcat .run-preset-server input[type="radio"] { width: auto; margin: 2px 0 0; padding: 0; box-shadow: none; accent-color: var(--accent); }
+.run-preset-tomcat label.run-preset-server[data-on],
+.run-preset-spring-import label.run-preset-server[data-on] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--bg-primary)); }
+.run-preset-tomcat .run-preset-server input[type="radio"],
+.run-preset-spring-import .run-preset-server input[type="radio"] { width: auto; margin: 2px 0 0; padding: 0; box-shadow: none; accent-color: var(--accent); }
 .run-preset-server > span { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
 .run-preset-server strong { font-size: 12px; color: var(--text-primary); }
 .run-preset-server small { font-size: 11px; color: var(--text-muted); }
@@ -137,5 +144,6 @@
 
 /* 빠르게 채우기: the import buttons above their results */
 .run-preset-quick-fill { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.run-preset-tomcat button.run-preset-eclipse-btn[data-primary] { border-color: var(--accent); color: var(--text-primary); }
+.run-preset-tomcat button.run-preset-eclipse-btn[data-primary],
+.run-preset-spring-import button.run-preset-eclipse-btn[data-primary] { border-color: var(--accent); color: var(--text-primary); }
 .run-preset-tomcat-advanced { display: grid; gap: 4px; }

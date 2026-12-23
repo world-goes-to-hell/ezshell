@@ -32,6 +32,18 @@ function seedCodex() {
       if (!fs.existsSync(request)) return
       const state = fs.readFileSync(request, 'utf8')
       fs.unlinkSync(request)
+      if (state === 'composer' || state === 'damaged-composer') {
+        const damaged = state === 'damaged-composer'
+        const rule = '─'.repeat(Math.min(process.stdout.columns || 80, 80) - 1)
+        const row = Math.max(2, (process.stdout.rows || 24) - 3)
+        const move = y => '\x1b[' + y + ';1H'
+        process.stdout.write('\x1b[?2004h\x1b[2J\x1b[H' + move(row) + rule +
+          move(row + 1) + (damaged ? ' A' : '› ') + '\x1b[2mAsk Codex to do anything\x1b[22m' +
+          move(row + 2) + rule + move(row + 3) +
+          (damaged ? '←←fforaagents··??fforsshortcuts' : '← for agents · ? for shortcuts') +
+          '   Main [default] · 52% context left' + '\x1b[' + (row + 1) + ';3H')
+        return
+      }
       if (state === 'screen-working') {
         process.stdout.write('\x1b]0;⠋ Working\x07')
         return
@@ -77,6 +89,21 @@ const agents = `window.electronAPI.agentMessagesSnapshot().then(state => state.a
 const agentStates = `${agents}.then(agents => agents.map(({ id, shellId, status, statusSource }) => ({ id, shellId, status, statusSource })))`
 const status = (id, value, source) => `${agents}.then(agents => agents.some(agent => agent.id === '${id}' && agent.status === '${value}' && agent.statusSource === '${source}'))`
 const report = (id, value) => fs.writeFileSync(path.join(profile, id + '-next-state'), value)
+const paneOf = agent => `document.querySelector('.local-terminal-pane[data-local-shell-id="${agent.shellId}"]')`
+const inChat = agent => `(!!${paneOf(agent)}?.querySelector('.agent-chat-cover:not([hidden])') && !${paneOf(agent)}?.querySelector('.agent-screen-return'))`
+const screenOf = agent => `window.electronAPI.agentChatScreenState('${agent.shellId}')`
+
+async function openChat(driver, agent, damaged) {
+  report(agent.id, damaged ? 'damaged-composer' : 'composer')
+  const match = damaged ? 's?.composerVisible && s.composer === null' : "s?.composer === 'empty'"
+  check('before restart the Codex prompt is recognized: ' + agent.id, await driver.until(`${screenOf(agent)}.then(s => ${match})`, 8000),
+    JSON.stringify(await driver.js(screenOf(agent))))
+  await driver.js(`${paneOf(agent)}.querySelector('.xterm-helper-textarea').focus()`)
+  for (const type of ['rawKeyDown', 'keyUp']) await driver.send('Input.dispatchKeyEvent', {
+    type, key: 'F11', code: 'F11', windowsVirtualKeyCode: 122, modifiers: 10
+  })
+  check('before restart Codex is in chat: ' + agent.id, await driver.until(inChat(agent)))
+}
 
 ;(async () => {
   if (process.platform !== 'win32') {
@@ -108,11 +135,13 @@ const report = (id, value) => fs.writeFileSync(path.join(profile, id + '-next-st
     await driver.js(`window.electronAPI.localShellWrite('${screenAgent.shellId}', 'question'); window.electronAPI.localShellWrite('${screenAgent.shellId}', '\\r')`)
     report(screenAgent.id, 'screen-working')
     check('the first Codex reports work by its screen', await driver.until(status(screenAgent.id, 'working', 'screen')))
+    await openChat(driver, screenAgent, false)
     await openLocalAgent(driver, 'codex', work)
     if (!await driver.until(`${agents}.then(agents => agents.length === 2)`)) throw new Error('Codex hook fixture did not open')
     const hookAgent = (await driver.js(agents)).find(agent => agent.id !== screenAgent.id)
     report(hookAgent.id, 'UserPromptSubmit')
     check('the second Codex reports an active turn through its hook', await driver.until(status(hookAgent.id, 'working', 'hook')))
+    await openChat(driver, hookAgent, true)
 
     // The update path as a user takes it: the notice's 재시작 (lib/updateInstall.ts writes the open tabs down
     // for the restore notice and gives the session host the layout), then the install request (a plain quit here)
@@ -131,6 +160,8 @@ const report = (id, value) => fs.writeFileSync(path.join(profile, id + '-next-st
     // still take the shell back into its tab and not offer it again (2026-11-26 user report: tabs twice)
     app = await start({ EZSHELL_TEST_SESSION_HOST_DELAY_MS: '5000' })
     driver = await connect()
+    // Reattach at a different size so the restored chat cannot rely on the old screen coordinates.
+    await driver.send('Emulation.setDeviceMetricsOverride', { width: 1080, height: 650, deviceScaleFactor: 1, mobile: false })
     await unlock(driver)
     check('the same shell is there after the restart', await driver.until(`
       window.electronAPI.localShellList().then(shells => shells.length === 3 && shells.some(shell => shell.id === ${JSON.stringify(shell.id)} && !shell.exited))
@@ -148,6 +179,16 @@ const report = (id, value) => fs.writeFileSync(path.join(profile, id + '-next-st
     `))
     report(hookAgent.id, 'Stop')
     check('the kept Codex hook reaches the new app and ends the saved turn', await driver.until(status(hookAgent.id, 'idle', 'hook')), JSON.stringify(await driver.js(agentStates)))
+    const bothChats = `${inChat(screenAgent)} && ${inChat(hookAgent)}`
+    check('the update restores both Codex chat panes', await driver.until(bothChats, 15000))
+    // The kept CLIs have not redrawn. Wait past the 10 missing reads that would force terminal mode.
+    await sleep(11500)
+    for (const agent of [screenAgent, hookAgent]) {
+      const state = await driver.js(screenOf(agent))
+      check('after restart Codex stays in chat: ' + agent.id, await driver.js(inChat(agent)), JSON.stringify(state))
+      check('the replayed prompt is recognized: ' + agent.id,
+        agent === screenAgent ? state?.composer === 'empty' : state?.composerVisible && state.composer === null)
+    }
     await sleep(1500)
     check('the restore notice does not offer the tab again', !(await driver.js(`!!document.querySelector('.restore-tabs-banner')`)),
       await driver.js(`document.querySelector('.restore-tabs-banner')?.textContent ?? ''`))

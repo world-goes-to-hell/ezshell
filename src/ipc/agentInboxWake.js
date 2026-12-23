@@ -7,6 +7,7 @@ const { PROMPT, BUSY_PROMPT, REMIND_PROMPT } = require('./agentInboxPrompts.js')
 const { claudeQueueVisible, claudeLoginStage } = require('../agentChat/commandScreen.js')
 const { isCodexHookTrustScreen } = require('./codexHookLaunch.js')
 const { splitOverlayBox, withoutOverlayBox } = require('./cliOverlayBox.js')
+const { ASK_STRIP, HINT: CLAUDE_QUESTION_HINT } = require('./claudeQuestions.js')
 const STOP_WAKE_TIMEOUT = 15_000
 const STOP_WAKE_THINKING_RECHECK = 5000
 const STOP_WAKE_MAX_WAIT = 120_000
@@ -90,7 +91,6 @@ const POWERSHELL_CONTINUATION = /^\s*>>(?:\s|$)/u
 const APPROVAL_OPTION = /^\s*([❯›>▶])?\s*([1-9])[.)]\s+(\S.*?)\s*$/u
 const APPROVAL_PROGRESS = /^\s*[✻✶✽✢✳✦•⠁-⣿◐-◓◴-◷]\s*\S.*\((?:\d+m\s+)?\d+(?:\.\d+)?s\b/iu
 const CODEX_APPROVAL_HINT = /\b(?:enter (?:to )?(?:confirm|submit|select)|esc (?:to )?cancel)\b/i
-const CLAUDE_QUESTION_HINT = /^(?:Enter to (?:select|submit|chat)|Space to toggle)\b.*\bEsc to cancel$/i
 // Claude's own dialogs ("Teach auto mode about your environment?") end their choices with this hint and
 // can sit above a composer that is still drawn, with a notice below them (2026-11-24 user report)
 const CLAUDE_DIALOG_HINT = /^Enter to confirm\b.*\bEsc to cancel$/i
@@ -101,7 +101,7 @@ const CLAUDE_FOLDER_TRUST = {
   question: null, detail: [], options: [], selected: null, signature: 'claude-folder-trust', terminalOnly: 'folder-trust'
 }
 const CLAUDE_QUESTION_TABS = /(?:^\s*←.*\bSubmit\b|\bSubmit\b.*→\s*$|^\s*[☐□☒]\s+\S)/u
-const CLAUDE_QUESTION_CHOICE = /^(?:\[[ xX✓✔]\]\s+|(?:Type something\.?|Chat about this)$)/i
+const CLAUDE_QUESTION_CHOICE = /^(?:\[[ xX✓✔√]\]\s+|(?:Type something(?: else)?\.?|Chat about this)$)/i
 const APPROVAL_ABSENCE_MS = 150
 const APPROVAL_QUIET_MS = 100
 const APPROVAL_NO_OUTPUT_MS = 600
@@ -115,7 +115,8 @@ function claudeQuestionPrompt(rows, bare, bottom, previous) {
   const last = folded ? bottom - 1 : bottom
   const hint = folded || CLAUDE_QUESTION_HINT.test(bare(last).trim())
   if (!hint && !previous) return null
-  const tabs = rows.slice(0, last).findLastIndex(row => CLAUDE_QUESTION_TABS.test(row))
+  const tabs = rows.slice(0, last).findLastIndex((row, index) => CLAUDE_QUESTION_TABS.test(row) || ASK_STRIP.test(bare(index)))
+  if (/\benter to confirm\b/i.test(bare(last)) && !(tabs >= 0 && ASK_STRIP.test(bare(tabs)))) return null
   // Editing a free-text answer or reviewing the checklist changes its keyboard hint.
   if (previous && rows.some((_, index) => /^Review your answers$/i.test(bare(index).trim())) &&
       rows.some((_, index) => /^Submit answers$/i.test(APPROVAL_OPTION.exec(bare(index))?.[3] ?? ''))) return previous
@@ -127,6 +128,8 @@ function claudeQuestionPrompt(rows, bare, bottom, previous) {
   })
   // Without the tab strip (it can scroll off screen), require one of the question menu's own choices.
   if (tabs < 0 && firstChoice < 0) return null
+  if (tabs >= 0 && ASK_STRIP.test(bare(tabs)) && (firstChoice < 0 ||
+      /^Submit answers$/i.test(APPROVAL_OPTION.exec(bare(firstChoice))?.[3] ?? ''))) return previous
 
   const lines = []
   let covered = false
@@ -281,7 +284,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
 
   /** `textLength`: the longest draft to look for (default: our own prompts) */
   function composer(textLength = LONGEST_PROMPT, textLines = 1, matchesCodexAttachment) {
-    if (antigravity) return readAntigravityScreen(screen).composer
+    if (antigravity) return readAntigravityScreen(screen, isRunningTask(), chat?.agyCommand).composer
     if (!screen.modes.bracketedPasteMode || claudeFolderTrustScreen() || claudeLoginScreen() || agentPickerScreen()) return null
     const { active: buffer } = screen.buffer
     const cursor = buffer.baseY + buffer.cursorY
@@ -468,7 +471,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       return null
     }
     if (antigravity) {
-      return readAntigravityScreen(screen).blocked
+      return readAntigravityScreen(screen, false, chat?.agyCommand).blocked
         ? { question: null, detail: [], options: [], selected: null, signature: 'antigravity-terminal', usesTerminalInput: true }
         : null
     }
@@ -992,7 +995,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     const blocked = chatBlocked()
     if (antigravity) {
       if (blocked) return finish('approval')
-      if (isWorking() || isUnknown()) return finish('busy')
+      if ((isWorking() && !chat.allowWorking) || isUnknown()) return finish('busy')
     }
     if (chat.waitForEmpty) {
       if (blocked) return finish('approval')
@@ -1458,7 +1461,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
      * Enters a line the user wrote in the chat view: only into the agent's own, empty composer (never a
      * shell prompt). Normal chat can also submit after the active editor has redrawn and settled.
      */
-    submitText(text, images, { codexSpeed, probe = false, strict = false, verify, canSend, offerForce = false, forceToken } = {}) {
+    submitText(text, images, { allowWorking = false, codexSpeed, probe = false, strict = false, verify, canSend, offerForce = false, forceToken } = {}) {
       // A per-attempt restriction can expire while its draft is still on screen. Only the
       // target check is saved with the draft for a later send to verify before clearing it.
       const verifySend = canSend ? target => (!verify || verify(target)) && canSend() : verify
@@ -1471,7 +1474,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
           if (stopped || !isLive()) return resolve({ ok: false, reason: 'not-agent' })
           if (chat || stage || composing || held) return resolve({ ok: false, reason: 'busy' })
           if (chatBlocked()) return resolve({ ok: false, reason: 'approval' })
-          if (antigravity && (isWorking() || isUnknown() || parsedOutputVersion !== outputVersion)) return resolve({ ok: false, reason: 'busy' })
+          if (antigravity && ((isWorking() && !allowWorking) || isUnknown() || parsedOutputVersion !== outputVersion)) return resolve({ ok: false, reason: 'busy' })
           // Hangul and other wide characters can take two terminal cells per character.
           const files = kind === 'codex' ? images?.files : null
           const length = text.length + (text.match(/[^\x00-\x7f]/g)?.length ?? 0) + (files?.length ?? 0) * 20
@@ -1526,7 +1529,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
           const pasted = kind === 'claude' && text.endsWith('\\') ? text + ' ' : text
           const draft = relaxed ? { text: compactText, target, verify, eraseCount: Array.from(pasted).length + lines } : null
           chat = {
-            text: compactText, length, lines, codexSpeed, probe, verify: verifySend, terminalInput: [],
+            text: compactText, length, lines, codexSpeed, probe, allowWorking, verify: verifySend, terminalInput: [],
+            agyCommand: antigravity && text.startsWith('/') ? text : undefined,
             claudeImages, codexImages, draft, paste: pasteOf(files?.[0] ?? pasted),
             // The CLI reads and decodes image files before its native image tokens appear.
             timeout: images ? IMAGE_INPUT_TIMEOUT : relaxed ? CHAT_INPUT_TIMEOUT : INPUT_TIMEOUT,

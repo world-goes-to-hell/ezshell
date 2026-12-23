@@ -36,5 +36,10 @@
 - 왜 어려웠나: 가짜 대화 상자는 높이와 무관하게 늘 같은 모양이라 시험이 다 통과했다. 상자는 칸 높이(110×30 은 대화 위, 110×20 은 질문 위)에 따라 놓이는 자리가 달라서, 실제 CLI 로 여러 높이를 돌려 봐야 드러났다. 실제 CLI 재현 스크립트 모양: `node-pty` 로 `claude.exe --model haiku "<AskUserQuestion 을 이 JSON 으로 한 번 부르라>"` 를 띄우고 `@xterm/headless` 화면에 `createClaudeQuestionAnswerer` 를 붙인다. Electron 을 node 로 실행한다 (`ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron.exe`, node-pty 가 Electron ABI 로 빌드돼 있다).
 - 같은 재현에서 낮은 칸(90×18, 80×16)의 검토 화면에 `↑ N more lines` 가 생기고 제목이 밀려나는 것도 드러났다.
 
+## 7. Ask 탭과 짧은 검토 제목 (2026-12-21)
+- Claude Code 2.1.353에서 로컬 모의 응답으로 재현했다. 단일 질문은 `Ask · 제목`, 여러 질문은 `Ask  제목1  제목2  Submit`으로 시작한다. 너비에 따라 선택 안내 앞에 방향키 설명이 한두 개 붙는다. 복수 선택에는 `[√]`와 `enter to confirm`이 나온다.
+- 질문 감지와 답변 입력이 같은 탭 및 안내 패턴을 쓴다. 일반 확인 창도 `enter to confirm`을 쓰므로 이때는 Ask 탭까지 확인한다.
+- 검토 화면은 질문 전문 대신 짧은 제목과 답을 표시한다. 제출 전 항목 수와 제목별 답을 대조하고, 제목이 중복되거나 일부가 보이지 않으면 제출하지 않는다.
+
 ## 그 밖
 - 확인 방법: `node-pty` + `@xterm/headless` 로 실제 `claude --model haiku "<AskUserQuestion 을 부르라는 지시>"` 를 띄우고 칸 크기(`cols`·`rows`)를 바꿔 가며 드라이버를 붙였다.

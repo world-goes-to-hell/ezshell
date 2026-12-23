@@ -70,13 +70,28 @@ const CODEX: Entry[] = [
   ['/undo', '마지막 변경 되돌리기']
 ]
 
-const BUILTIN: Record<'claude' | 'codex', SlashCommand[]> = {
+const ANTIGRAVITY: Entry[] = [
+  ['/model', '모델과 추론 수준 선택', { screen: true }],
+  ['/effort', '추론 수준 변경', { screen: true }],
+  ['/usage', '모델별 사용량 확인', { screen: true }],
+  ['/agents', '하위 에이전트 확인', { screen: true }],
+  ['/skills', '사용 가능한 스킬 보기', { screen: true }],
+  ['/config', 'Antigravity 설정', { screen: true }],
+  ['/mcp', 'MCP 서버 관리', { screen: true }],
+  ['/compact', '대화 내용 압축'],
+  ['/plan', '계획 모드'],
+  ['/resume', '이전 대화 이어서 열기', { screen: true }],
+  ['/help', '도움말과 단축키', { screen: true }]
+]
+
+const BUILTIN: Record<'claude' | 'codex' | 'antigravity', SlashCommand[]> = {
+  antigravity: ANTIGRAVITY.map(([name, description, extra]) => ({ name, description, ...extra, source: 'builtin' })),
   claude: CLAUDE.map(([name, description, extra]) => ({ name, description, ...extra, source: 'builtin' })),
   codex: CODEX.map(([name, description, extra]) => ({ name, description, ...extra, source: 'builtin' }))
 }
 
 /** The CLI's own commands and the user's, one per name (the CLI's own first) */
-export function allSlashCommands(kind: 'claude' | 'codex', custom: readonly Omit<SlashCommand, 'screen' | 'args'>[] = []): SlashCommand[] {
+export function allSlashCommands(kind: keyof typeof BUILTIN, custom: readonly Omit<SlashCommand, 'screen' | 'args'>[] = []): SlashCommand[] {
   const builtin = BUILTIN[kind]
   const names = new Set(builtin.map(command => command.name))
   return [...builtin, ...custom.filter(command => !names.has(command.name))]

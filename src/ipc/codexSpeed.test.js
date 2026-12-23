@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { codexSpeedFooter, createCodexSpeed, hasCodexSpeedChoice } from './codexSpeed.js'
+import { codexSpeedFooter, createCodexSpeed, createSpeedCatalog, hasCodexSpeedChoice } from './codexSpeed.js'
 
 describe('Codex speed modes', () => {
   it('distinguishes the selected native command from the draft', () => {
@@ -40,20 +40,23 @@ describe('Codex speed modes', () => {
     expect(mode.read().speed).toBe('standard')
   })
 
-  it('checks the native choice again when the active model changes', async () => {
+  it('reads available tiers without writing to the terminal on startup or model change', async () => {
     let model = 'gpt-6.2-sol'
-    const probe = vi.fn(async () => ({ ok: true, available: model === 'gpt-6.2-astra' }))
-    const mode = createCodexSpeed({ lines: () => ['› ', `${model} medium`], probe, isLive: () => true })
+    const load = vi.fn(async () => JSON.stringify({ models: [
+      { slug: model, service_tiers: [{ id: 'priority' }] },
+      { slug: 'gpt-6.2-astra', service_tiers: [{ id: 'ultrafast' }] },
+      { slug: 'legacy', additional_speed_tiers: ['ultrafast'] }
+    ] }))
+    const submit = vi.fn()
+    const supportsUltra = createSpeedCatalog('test', load)
+    const mode = createCodexSpeed({ lines: () => ['› draft', `${model} medium`], supportsUltra, submit })
     expect(mode.read().ultrafastAvailable).toBe(false)
-    await mode.detectUltrafast()
-    await mode.detectUltrafast()
-    expect(probe).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(supportsUltra('legacy')).toBe(true))
     expect(mode.read().ultrafastAvailable).toBe(false)
     model = 'gpt-6.2-astra'
-    mode.read()
-    await mode.detectUltrafast()
     expect(mode.read().ultrafastAvailable).toBe(true)
-    expect(probe).toHaveBeenCalledTimes(2)
+    expect(load).toHaveBeenCalledTimes(1)
+    expect(submit).not.toHaveBeenCalled()
   })
 
   it('confirms each click from the changed footer even without a new notice', async () => {

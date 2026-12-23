@@ -35,9 +35,9 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
     set({ returns: next })
   }
 
-  function backToChat(shellId: string) {
+  function backToChat(shellId: string, manual = false) {
     stop(shellId)
-    void useAgentChatStore.getState().show(shellId).then(shown => {
+    void useAgentChatStore.getState().show(shellId, manual).then(shown => {
       if (shown) window.setTimeout(() => document.getElementById(`agent-chat-input-${shellId}`)?.focus(), 0)
     })
   }
@@ -74,7 +74,7 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
           }
           sawScreen ||= screen.composer === null || Boolean(screen.loginStage)
           const drawn = !login || sawScreen || Date.now() - started >= LOGIN_DRAW_MS
-          steady = drawn && screen.composer !== null && !screen.approval && !screen.loginStage ? steady + 1 : 0
+          steady = drawn && (screen.composer !== null || screen.composerVisible) && !screen.approval && !screen.loginStage ? steady + 1 : 0
           if (steady >= STEADY_READS) backToChat(shellId)
         } catch {
           if (timers.get(shellId) === timer) get().end(shellId, false)
@@ -85,7 +85,7 @@ export const useAgentScreenReturnStore = create<AgentScreenReturnState>((set, ge
       timers.set(shellId, timer)
     },
     end(shellId, back) {
-      if (back) backToChat(shellId)
+      if (back) backToChat(shellId, true)
       else {
         if (get().returns.get(shellId)?.keepChat) useAgentChatStore.getState().hide(shellId)
         stop(shellId)

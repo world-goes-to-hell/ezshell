@@ -16,6 +16,19 @@ const { isLocalFilePath } = require('../localKeyPath.js')
 const SHELL_ID = /^local:\d+$/
 const MAX_TEXT = 16_000
 const CHAT_PROVIDERS = new Set(['claude', 'codex', 'antigravity'])
+// ConPTY can lose the › and duplicate the first character of the Codex placeholder.
+// A visual hint for switching views only. Never authorize pasting or Enter from this.
+function hasCodexPlaceholder(lines) {
+  if (!lines?.length) return false
+  const last = lines.findLastIndex(line => line.trim())
+  const rule = /^\s*─{8,}\s*$/u
+  for (let i = last - 1; i >= Math.max(2, last - 4); i--) {
+    if (!rule.test(lines[i]) || !rule.test(lines[i - 2])) continue
+    if (!/^\s*›?\s*A{1,2}sk Codex to do anything\s*$/u.test(lines[i - 1])) continue
+    return /(?:\d{1,3}% context left\b|\bfor shortcuts\b)/i.test(lines.slice(i + 1, last + 1).join(' '))
+  }
+  return false
+}
 const MCP_SERVER_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/
 const staleMcpSummary = { ok: false, error: '이 에이전트의 최신 /mcp 결과를 다시 확인해 주세요.' }
 // Pictures dropped on the chat (lib/droppedFiles.ts CHAT_IMAGE_FILE): paths of this PC only. A network path
@@ -24,7 +37,7 @@ const DROPPED_IMAGE = /\.(png|jpe?g)$/i
 const MAX_DROPPED_IMAGES = 8
 const droppedImagePaths = paths => Array.isArray(paths) && paths.length >= 1 && paths.length <= MAX_DROPPED_IMAGES
   && paths.every(item => typeof item === 'string' && item.length <= 4096 && isLocalFilePath(item) && DROPPED_IMAGE.test(item)) ? [...paths] : null
-const antigravityOnlyText = { ok: false, reason: 'unsupported', error: 'Antigravity 채팅에서는 일반 텍스트만 보낼 수 있습니다.' }
+const antigravityOnlyText = { ok: false, reason: 'unsupported', error: '이 동작은 Antigravity 터미널에서 진행해 주세요.' }
 const antigravityTerminal = { ok: false, reason: 'unsupported', error: 'Antigravity의 확인 요청은 터미널에서 처리해 주세요.' }
 
 /**
@@ -66,6 +79,8 @@ function chatPrompt(kind, text, files) {
   if (!files.length) return { prompt: text, images: undefined }
   if (kind === 'codex') return { prompt: text, images: { files } }
   const paths = files.join('\n')
+  // agy accepts local file references in the prompt. Only use paths owned by imageDrafts.
+  if (kind === 'antigravity') return { prompt: text ? paths + '\n\n' + text : paths, images: undefined }
   // Keep the references first so a slash command in the draft stays ordinary text.
   return { prompt: text ? paths + '\n\n' + text : paths, images: { count: files.length, text } }
 }
@@ -203,15 +218,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (!agent) return { ok: false, error: REASONS['not-agent'] }
     const canUse = () => allowed(event) && shells()?.agentOf(id)?.kind === agent.kind
     const noChat = '열려 있는 채팅에서 다시 첨부해 주세요.'
-    if (agent.kind === 'antigravity') {
-      if (source !== 'clipboard') return antigravityOnlyText
-      try {
-        const text = await clipboard.readText()
-        return canUse() ? { ok: true, kind: 'text', text } : locked
-      } catch (error) {
-        return { ok: false, error: error.message }
-      }
-    }
     if (source === 'drop') return imageDrafts.pick(id, canUse, noChat, async () => droppedPaths)
     return source === 'clipboard'
       ? imageDrafts.paste(id, canUse, noChat, { includeImageWithText: true })
@@ -221,6 +227,8 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
   ipcMain.handle('agent-chat-completion', async (event, shellId) => {
     const id = shellIdOf(shellId)
     if (!allowed(event) || !id || !CHAT_PROVIDERS.has(shells()?.agentOf(id)?.kind)) return null
+    const sdkReply = shells()?.sdkCompletion?.(id)
+    if (sdkReply !== undefined) return sdkReply
     const reply = await chats.completion(id)
     return allowed(event) ? reply : null
   })
@@ -239,7 +247,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (!allowed(event)) return locked
     const id = shellIdOf(shellId)
     if (!id) return { ok: false, error: '셸을 찾지 못했습니다.' }
-    if (shells()?.agentOf?.(id)?.kind === 'antigravity') return antigravityTerminal
     const result = await chats.questions(id)
     return allowed(event) ? result : locked
   })
@@ -249,7 +256,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (!id || typeof request.scope !== 'string' || typeof request.id !== 'string' || request.id.length > 160) {
       return { ok: false, error: '질문을 찾지 못했습니다.' }
     }
-    if (shells()?.agentOf?.(id)?.kind === 'antigravity') return antigravityTerminal
     const result = await chats.questionContext(id, request.scope, request.id)
     return allowed(event) ? result : locked
   })
@@ -294,7 +300,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
   ipcMain.handle('agent-chat-command-watch', async (event, shellId) => {
     if (!allowed(event)) return locked
     const id = shellIdOf(shellId)
-    if (id && shells()?.agentOf(id)?.kind === 'antigravity') return antigravityOnlyText
     const pending = id && commandWatches.get(id)
     if (!pending) return { ok: false, error: '확인할 명령이 없습니다.' }
     if (pending.mcpSummary && !fromChatWindow(event)) return locked
@@ -341,8 +346,13 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
   ipcMain.handle('agent-chat-screen-state', (event, shellId) => {
     const id = shellIdOf(shellId)
     if (!allowed(event) || !id) return null
-    const screen = shells()?.chatScreen?.(id)
-    return screen ? { composer: screen.composer, approval: screen.approval, ...(screen.loginStage && { loginStage: screen.loginStage }) } : null
+    const local = shells()
+    const screen = local?.chatScreen?.(id)
+    if (!screen) return null
+    const placeholder = screen.composer === null && !screen.approval && local.agentOf(id)?.kind === 'codex'
+      && hasCodexPlaceholder(screen.lines)
+    return { composer: screen.composer, approval: screen.approval, ...(placeholder && { composerVisible: true }),
+      ...(screen.loginStage && { loginStage: screen.loginStage }) }
   })
   // The agent's commands and skills (names and descriptions), for the composer's list
   ipcMain.handle('agent-chat-slash-commands', async (event, shellId) => {
@@ -417,19 +427,17 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (forceToken !== undefined && (agent.kind !== 'claude' || request.retry || typeof forceToken !== 'string' || forceToken.length !== 36)) {
       return chatSendResult({ ok: false, reason: 'draft-changed' })
     }
-    if (agent.kind === 'antigravity') {
-      if (!Array.isArray(keys) || keys.length || request.imageId !== undefined || request.retry || /^\/[^\s/]+(?:\s|$)/.test(text?.trimStart() ?? '')) return antigravityOnlyText
-      if (!text) return { ok: false, error: '보낼 수 없는 글입니다 (비어 있거나, 제어 문자가 있거나, 너무 깁니다).' }
+    const agy = agent.kind === 'antigravity'
+    const agentId = agy && local.chatAgentId?.(id)
+    const sameAgy = () => {
+      const active = local.agentOf(id)
+      return allowed(event) && active?.kind === 'antigravity' && ['idle', 'working'].includes(active.status)
+        && (active.sessionId ?? null) === (agent.sessionId ?? null) && local.chatAgentId?.(id) === agentId && !local.approvalOf?.(id)
+    }
+    if (agy) {
       if (agent.status === 'blocked' || local.approvalOf?.(id)) return antigravityTerminal
-      if (agent.status !== 'idle') return { ok: false, reason: 'busy', error: 'Antigravity가 입력을 기다릴 때 보내 주세요.' }
-      const agentId = local.chatAgentId?.(id)
-      const isSameIdleEditor = () => {
-        const active = local.agentOf(id)
-        return allowed(event) && active?.kind === 'antigravity' && active.status === 'idle'
-          && (active.sessionId ?? null) === (agent.sessionId ?? null) && local.chatAgentId?.(id) === agentId && !local.approvalOf?.(id)
-      }
-      const result = await local.chatSend(id, text, undefined, undefined, undefined, { canSend: isSameIdleEditor })
-      return allowed(event) ? chatSendResult(result) : locked
+      if (!sameAgy()) return chatSendResult({ ok: false, reason: 'busy' })
+      if (request.imageId !== undefined && request.imageIds !== undefined) return chatSendResult({ ok: false, reason: 'unsupported' })
     }
     const retry = retryRequest(request.retry)
     if (request.retry && (!retry || !text)) return { ok: false, error: '다시 보낼 메시지의 정보를 확인할 수 없습니다.' }
@@ -442,10 +450,11 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     const { prompt, images } = chatPrompt(agent.kind, text ?? '', files)
     // A slash command: what it does shows on the agent's screen (agentChat/commandScreen.js)
     const isCommand = !files.length && /^\/[^\s/]+(?:\s|$)/.test(prompt)
+    if (agy && isCommand && agent.status !== 'idle') return chatSendResult({ ok: false, reason: 'busy' })
     if (retry) {
       if (isCommand) return { ok: false, error: '슬래시 명령은 다시 보내기에서 사용할 수 없습니다.' }
       return retrySend(event, id, local, agent, retry, text, Boolean(files.length), canSend =>
-        selected.send(() => local.chatSend(id, prompt, images, undefined, undefined, { canSend })))
+        selected.send(() => local.chatSend(id, prompt, images, undefined, agy ? sameAgy : undefined, { canSend })))
     }
     const before = isCommand ? local.chatScreen?.(id) ?? null : null
     let mcpSummary
@@ -463,7 +472,7 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (isCommand) commandWatches.delete(id)
     const result = await selected.send(() => agent.kind === 'claude'
       ? local.chatSend(id, prompt, images, undefined, undefined, { offerForce: true, forceToken, canSend: () => allowed(event) })
-      : local.chatSend(id, prompt, images))
+      : local.chatSend(id, prompt, images, undefined, agy ? sameAgy : undefined))
     if (result?.ok && isCommand) commandWatches.set(id, { before, kind: agent.kind, command: prompt, mcpSummary })
     if (!allowed(event)) return locked
     return chatSendResult(result)
@@ -541,7 +550,10 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
   ipcMain.handle('agent-chat-interrupt', (event, shellId) => {
     const id = shellIdOf(shellId)
     const local = shells()
-    return Boolean(allowed(event) && id && local?.agentOf(id)?.kind !== 'antigravity' && local?.interruptAgent(id))
+    if (!allowed(event) || !id || !local) return false
+    const agent = local.agentOf(id)
+    if (agent?.kind === 'antigravity' && (agent.status !== 'working' || local.approvalOf?.(id))) return false
+    return Boolean(local.interruptAgent(id))
   })
   // After Esc: the chat lines returned to the CLI's composer (cleared only when it holds
   // exactly them). The window already has the text; nothing is read off the screen for it.
@@ -704,7 +716,7 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     },
     async sendCapture(target, comment, getAttachments, stillOpen, forceToken) {
       const local = shells()
-      if (target.kind === 'antigravity' || local?.agentOf(target.shellId)?.kind === 'antigravity') return antigravityOnlyText
+      if (target.kind === 'antigravity' && local?.agentOf(target.shellId)?.kind !== target.kind) return chatSendResult({ ok: false, reason: 'target-changed' })
       // 강제로 보내기 (2026-11-29 user request): the same offer as the chat view's, Claude only
       const claude = local?.agentOf(target.shellId)?.kind === 'claude'
       if (forceToken !== undefined && (!claude || typeof forceToken !== 'string' || forceToken.length !== 36)) {

@@ -9,6 +9,8 @@ import { toast } from './toastStore'
 // reloaded) keeps its view. Any number of shells can be chats at once.
 
 export interface AgentChat {
+  /** Respect a manual return until the CLI's composer is recognized again. */
+  manualReturn?: boolean
   scope: string | null
   transcriptId: string | null
   state: AgentChatState | 'opening'
@@ -34,7 +36,8 @@ export interface AgentChat {
 
 interface AgentChatStoreState {
   chats: ReadonlyMap<string, AgentChat>
-  show: (shellId: string) => Promise<boolean>
+  show: (shellId: string, manualReturn?: boolean) => Promise<boolean>
+  composerSeen: (shellId: string) => void
   hide: (shellId: string) => void
   toggle: (shellId: string) => void
   loadOlder: (shellId: string) => void
@@ -164,7 +167,7 @@ function appendEcho(chat: RetainedChat, echo: ChatEcho, previews: readonly Blob[
 }
 
 export function isUnconfirmedSend(chat: AgentChat, echo: ChatEcho): boolean {
-  return chat.kind !== 'antigravity' && chat.state === 'live'
+  return chat.state === 'live'
     && Boolean(chat.transcriptId && echo.delivery?.transcriptId === chat.transcriptId && echo.delivery.unconfirmed)
 }
 
@@ -197,12 +200,15 @@ export const useAgentChatStore = create<AgentChatStoreState>((set, get) => {
 
   return {
     chats: new Map(),
-    async show(shellId) {
+    composerSeen(shellId) {
+      update(shellId, chat => chat.manualReturn ? { ...chat, manualReturn: false } : chat)
+    },
+    async show(shellId, manualReturn = false) {
       if (get().chats.has(shellId)) return true
       stopFrames ??= window.electronAPI.onAgentChatFrame?.(frame => get().applyFrame(frame)) ?? null
       const next = new Map(get().chats)
       // Lines sent before a look at the terminal come back until the transcript records them
-      next.set(shellId, { ...empty(), ...takeEchoes(shellId) })
+      next.set(shellId, { ...empty(), ...takeEchoes(shellId), manualReturn })
       set({ chats: next })
       const result = await window.electronAPI.agentChatOpen?.(shellId)
       if (result?.ok) return true
@@ -270,7 +276,7 @@ export const useAgentChatStore = create<AgentChatStoreState>((set, get) => {
     checkSendConfirmations(shellId, idle) {
       let next: number | undefined
       update(shellId, chat => {
-        if (!idle || chat.kind === 'antigravity' || chat.state !== 'live' || !chat.transcriptId) {
+        if (!idle || chat.state !== 'live' || !chat.transcriptId) {
           const echoes = chat.echoes.map(pauseSendConfirmation)
           return echoes.some((echo, index) => echo !== chat.echoes[index]) ? { ...chat, echoes } : chat
         }

@@ -90,6 +90,21 @@ async function mavenFixtureJdk(root, name, version) {
 }
 
 describe('saved project runs', () => {
+  it('offers the ways found one folder down only when the chosen folder has none', async () => {
+    const f = await fixture()
+    await writeFile(path.join(f.subfolder, 'package.json'), JSON.stringify({ scripts: { dev: 'node dev.js' } }))
+    const below = await f.invoke('run-presets-candidates', '.')
+    expect(below.candidates).toEqual([])
+    expect(below.nested).toEqual([expect.objectContaining({ relative: 'sub', taskId: '.:node', name: 'Node' })])
+    // The offered pair saves as it is
+    expect((await f.save('web', { kind: 'task', relative: 'sub', taskId: '.:node' })).relative).toBe('sub')
+
+    await writeFile(path.join(f.folder, 'package.json'), JSON.stringify({ scripts: { dev: 'node dev.js' } }))
+    const here = await f.invoke('run-presets-candidates', '.')
+    expect(here.candidates).toHaveLength(1)
+    expect(here).not.toHaveProperty('nested')
+  })
+
   it('shows a known repository migration before a Maven run and saves only the official mirror the user selected', async () => {
     const f = await fixture()
     const pomFile = path.join(f.subfolder, 'pom.xml')

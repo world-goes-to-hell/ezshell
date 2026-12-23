@@ -381,4 +381,4 @@ async function importTomcatIde(root, cwd, file, allowed = () => true) {
   return { servers: [...servers.values()], notes: [...notes] }
 }
 
-module.exports = { importTomcatIde, inspectMavenRepository, mavenWarSetup }
+module.exports = { importTomcatIde, inspectMavenRepository, mavenWarSetup, readConfiguration, importVm }

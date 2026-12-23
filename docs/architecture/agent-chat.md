@@ -2,6 +2,14 @@
 
 [공통 작업 규칙과 기능별 목록](../../CLAUDE.md)
 
+## 새 로컬 에이전트의 실행 방식
+
+설정 → 터미널 → 에이전트 실행 방식에서 Claude Code와 Codex를 따로 선택한다. 기본값은 터미널이다. 선택은 로컬에 즉시 저장하며 이미 열린 탭, 기록 다시 열기, 셸에서 직접 실행하는 CLI에는 적용하지 않는다.
+
+실험적 SDK 모드는 첫 전송 시 메인 프로세스의 `src/agentChat/sdkSession.js`에서 공식 CLI를 실행한다. Claude는 `auth status`에서 Claude.ai 로그인을 확인한 뒤 stream-json으로, Codex는 App Server의 `account/read`에서 ChatGPT 로그인을 확인한 뒤 stdio로 대화한다. API 키 환경 변수가 감지되거나 로그인 확인에 실패하면 전송을 막는다. 계정의 추가 사용 설정이나 과금 여부는 확인하지 않는다.
+
+신뢰하는 프로젝트에서만 사용한다. 메시지와 승인 요청은 `SdkChat`에서 표시하며 중지는 CLI 프로세스를 종료한다. 화면에는 최근 100개 메시지를 각 64,000자까지 보관한다. CLI 자체의 기록 설정은 별도다. 텍스트 전용이며 터미널 전환과 업데이트 중 세션 유지는 지원하지 않는다.
+
 ### 백그라운드 작업 완료 알림
 
 본창의 `AgentMessagesHost`가 에이전트 상태를 구독한다. 다른 탭이나 분할 칸에서 작업 중이던 에이전트가 대기 상태로 돌아오면 `agent-chat-completion`으로 해당 셸의 대화 기록 끝부분을 최대 256 KiB 읽는다. 터미널 모드에서도 동작하며 별도 파일 감시를 시작하지 않는다. 기록이 늦게 저장되면 한 번 더 확인한다.
@@ -34,6 +42,7 @@ Claude·Codex에 일반 글을 보내는 중에도 다음 글을 작성할 수 �
   - 번호 선택지가 뜨면 지금처럼 확인 질문 카드가 받는다.
   - 입력칸이 사라진 채로 있으면 CLI 가 자기 화면(`/config`, `/resume`, `/mcp` 등)을 연 것이다. 칸을 실제 터미널로 돌려 거기서 조작하게 하고, 위에 `채팅으로` 띠를 띄운다 (`AgentScreenReturnBar.tsx`). 입력칸이 돌아오면(0.6초마다 `agent-chat-screen-state`, 두 번 연속) 채팅 보기로 되돌아간다 (`stores/agentScreenReturnStore.ts`). 화면마다 채팅 안에 다시 만들지 않은 이유: CLI 마다, 버전마다 화면이 다르다.
   - CLI 가 스스로 연 화면도 같다 (2026-11-26 사용자 보고: Claude 의 `Teach auto mode about your environment?` 가 터미널에만 떠 있고 채팅에는 보이지 않았다). 채팅이 보이는 동안 1초마다 화면을 읽어(`AgentChat/useAgentScreenWatch.ts`), 보였던 입력칸이 확인 질문 없이 3번 연속 없으면(입력칸을 한 번도 못 봤으면 10번: 시작 중일 수 있다) 칸을 터미널로 돌리고 `채팅으로` 띠를 띄운다 (`lib/agentScreenWatch.ts`). Claude 선택지 질문이 기다리거나 답을 누르는 중, 채팅 보내기 중, 폴더 신뢰 화면에서는 보지 않는다 (각자 처리한다).
+  - Codex 입력칸의 `›`가 사라지고 `AAsk Codex to do anything`처럼 첫 글자가 겹쳐도 위아래 구분선과 하단 안내가 확인되면 채팅을 유지한다. 이때 `composerVisible`은 화면 전환에만 쓰며 입력·전송 가능 여부는 기존 검사로 판단한다. 사용자가 `채팅으로`를 누르면 해당 채팅에서 정상 입력칸을 다시 확인할 때까지 입력칸 감지 실패만으로 터미널을 열지 않는다. 명시적인 로그인 화면은 계속 처리한다.
   - Codex·Claude 의 모델·노력 수준 화면도 여기로 보낸다. `agentPicker.js` 의 화면 제목·선택 표시·맨 아래 키 안내가 함께 확인되면, `agentInboxWake.js` 는 입력칸과 확인 질문이 없는 상태로 보고한다. 좁은 칸의 자동 줄바꿈은 먼저 잇는다.
   - 화면 테스트 `local-agent-chat`: 가짜 에이전트는 붙여 넣은 `/config` 의 Enter 로 화면을 열고, Esc 로 닫는다 (`<id>-screen-closed`).
   - Claude `/login`은 제출 직후 그 칸을 터미널로 넘긴다. 로그인 화면을 그리는 동안 이전 입력칸이 화면에 남을 수 있다. main은 터미널의 로그인 안내를 읽어 채팅·받은편지함 입력을 막는다. 인증 성공 화면에서 사용자가 Enter를 누르고 실제 입력칸이 돌아오면 채팅으로 복귀한다. 화면 전환 IPC는 로그인 진행 상태만 전달한다.
@@ -82,7 +91,7 @@ Claude·Codex에 일반 글을 보내는 중에도 다음 글을 작성할 수 �
 
 ## 파일 끌어 놓기
 
-채팅 화면에 파일을 끌어 놓으면 PNG·JPG 는 `이미지 첨부` 처럼 첨부 이미지가 되고, 그 밖의 파일은 입력칸의 커서 자리에 경로로 들어간다 (`AgentChatCover.tsx` 의 `dropIntoDraft`, `hooks/useFileDrop.ts`). 이미지는 IPC `agent-chat-drop-images`(경로 목록)로 main 이 읽는다. 바꾸면 안 되는 것: main 은 경로를 다시 검사한다. 1~8개, `isLocalFilePath`(네트워크·장치 경로 거부), `.png`/`.jpg`/`.jpeg` 만 받고, 읽기는 `이미지 첨부` 와 같은 `imageDrafts.pick` 이 한다 (일반 파일인지·크기·디코딩 검사). Antigravity 채팅은 이미지를 받지 않아 모든 파일이 경로로 들어간다.
+채팅 화면에 파일을 끌어 놓으면 PNG·JPG 는 `이미지 첨부` 처럼 첨부 이미지가 되고, 그 밖의 파일은 입력칸의 커서 자리에 경로로 들어간다 (`AgentChatCover.tsx` 의 `dropIntoDraft`, `hooks/useFileDrop.ts`). 이미지는 IPC `agent-chat-drop-images`(경로 목록)로 main 이 읽는다. 바꾸면 안 되는 것: main 은 경로를 다시 검사한다. 1~8개, `isLocalFilePath`(네트워크·장치 경로 거부), `.png`/`.jpg`/`.jpeg` 만 받고, 읽기는 `이미지 첨부` 와 같은 `imageDrafts.pick` 이 한다 (일반 파일인지·크기·디코딩 검사). Antigravity는 검증한 이미지의 로컬 파일 경로를 본문 앞에 넣어 보낸다. [Antigravity 채팅](antigravity-chat.md)
 
 ## CLI 판독 점검
 

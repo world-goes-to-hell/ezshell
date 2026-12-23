@@ -5,8 +5,9 @@ const zlib = require('zlib')
 // each, never the whole file. Codex compresses older sessions (`.jsonl.zst`).
 const isCompressed = file => file.endsWith('.zst')
 
-function openStream(file, start, end) {
-  const raw = fs.createReadStream(file, { highWaterMark: 64 * 1024, start, end })
+function openStream(file, start, end, handle) {
+  const options = { highWaterMark: 64 * 1024, start, end }
+  const raw = handle ? handle.createReadStream({ ...options, start: start ?? 0, autoClose: false }) : fs.createReadStream(file, options)
   if (!isCompressed(file)) return { stream: raw, close: () => raw.destroy() }
   const inflate = zlib.createZstdDecompress()
   raw.on('error', error => inflate.destroy(error))
@@ -20,9 +21,9 @@ function openStream(file, start, end) {
  * A line longer than `maxLine` is skipped. `start` starts an uncompressed file midstream and drops
  * the first partial line. `matchLine` can skip unrelated records before parsing their JSON.
  */
-function readLinesFromStart(file, onLine, { maxBytes = 2 * 1024 * 1024, maxLine = 1024 * 1024, start, end, matchLine } = {}) {
+function readLinesFromStart(file, onLine, { maxBytes = 2 * 1024 * 1024, maxLine = 1024 * 1024, start, end, matchLine, handle } = {}) {
   return new Promise((resolve, reject) => {
-    const { stream, close } = openStream(file, start, end)
+    const { stream, close } = openStream(file, start, end, handle)
     let pending = []
     let pendingBytes = 0
     let skipping = start > 0

@@ -783,7 +783,7 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
     .map(win => win.webContents)
     .filter(contents => navigationGuard.isAllowedNavigation(contents.getURL(), rendererNavigation))),
   listAgents: () => agentMessages.snapshot().agents
-    .filter(agent => agent.active && agent.kind !== 'antigravity' && localShells?.chatAgentId(agent.shellId) === agent.id)
+    .filter(agent => agent.active && localShells?.chatAgentId(agent.shellId) === agent.id)
     .map(({ id, shellId, kind, cwd, role, status }) => ({ id, shellId, kind, cwd, role, status })),
   repoFolders: localGit.repoFolders,
   paneMap: localPaneMap,
@@ -1279,6 +1279,10 @@ ipcMain.handle('local-shell-open', async (event, size) => {
   } catch (err) {
     return { success: false, error: err.message };
   }
+});
+ipcMain.handle('sdk-chat', (event, id, action) => {
+  if (isAppLocked || !fromMainWindow(event) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return null;
+  return localShells?.sdkChat(id, action) ?? null;
 });
 ipcMain.handle('local-shell-attach', (event, id) => (fromMainWindow(event) && localShells ? localShells.attach(id) : null));
 ipcMain.handle('local-shell-codex-hook-review', (event, id) =>

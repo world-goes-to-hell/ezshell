@@ -3,7 +3,33 @@ const TIER_NOTICE = /^\s*[•●]\s+Service tier set to (priority|fast|default|s
 const MODEL_NOTICE = /^\s*[•●]\s+Model changed to (\S+)/iu
 const MODEL_FOOTER = /^(gpt-[\w.-]+(?:\s+(?:astra|sol|terra|luna|codex))?)\s+(?:default|none|minimal|low|light|medium|high|xhigh|extra high|max|ultra)(?:\s+(fast|priority|ultrafast|flex))?$/i
 const TIER_SEGMENT = /^(Fast|Priority|Standard|Default|Ultrafast|Flex)$/
-const PROBE_RETRY_MS = 1500
+const { readFile } = require('node:fs/promises')
+const path = require('node:path')
+
+// Shared by the local Codex panes. Never type into a live composer to discover capabilities.
+function createSpeedCatalog(home, load = readFile) {
+  let refreshAfter = 0
+  let supported = new Set()
+  let reading = false
+  return model => {
+    if (!model) return false
+    if (!reading && Date.now() >= refreshAfter) {
+      reading = true
+      load(path.join(home, 'models_cache.json'), 'utf8').then(text => {
+        const { models } = JSON.parse(text)
+        supported = new Set(models.filter(item =>
+          item.service_tiers?.some(tier => tier.id === 'ultrafast') ||
+          item.additional_speed_tiers?.includes('ultrafast')
+        ).map(item => item.slug))
+        refreshAfter = Date.now() + 30000
+      }).catch(() => {
+        supported.clear()
+        refreshAfter = Date.now() + 5000
+      }).finally(() => { reading = false })
+    }
+    return supported.has(model)
+  }
+}
 
 const speedOf = tier => tier === 'priority' ? 'fast' : tier === 'default' || !tier ? 'standard' : tier
 const notices = lines => lines.flatMap(line => TIER_NOTICE.exec(line)?.[1].toLowerCase() ?? [])
@@ -27,20 +53,16 @@ function codexSpeedFooter(lines) {
 }
 
 /** This shell's selected speed and whether its current Codex model exposes Ultrafast. */
-function createCodexSpeed({ lines, submit, probe, hold, isLive, timeout = 4500, pollMs = 40 }) {
+function createCodexSpeed({ lines, submit, supportsUltra = () => false, hold, isLive, timeout = 4500, pollMs = 40 }) {
   let pending = false
   let speed = null
   let model = null
   let ultrafastAvailable = null
-  let probeAfter = 0
-  let revision = 0
   let lastVisibleNotice
-  let probeInFlight = null
 
   function invalidate() {
     ultrafastAvailable = null
-    probeAfter = 0
-    revision++
+    model = null
   }
 
   function read(screen = lines()) {
@@ -56,22 +78,8 @@ function createCodexSpeed({ lines, submit, probe, hold, isLive, timeout = 4500, 
       model = visibleModel
     }
     if (footer) speed = footer.speed
-    return { speed, ultrafastAvailable: ultrafastAvailable ?? (speed === 'ultrafast') }
-  }
-
-  async function detectUltrafast() {
-    if (pending || ultrafastAvailable !== null || Date.now() < probeAfter || !isLive()) return
-    pending = true
-    const started = revision
-    try {
-      probeInFlight = probe()
-      const result = await probeInFlight
-      if (isLive() && revision === started && result.ok) ultrafastAvailable = result.available
-    } finally {
-      if (revision === started) probeAfter = Date.now() + PROBE_RETRY_MS
-      probeInFlight = null
-      pending = false
-    }
+    if (speed === 'ultrafast') ultrafastAvailable = true
+    return { speed, ultrafastAvailable: ultrafastAvailable ?? supportsUltra(model) }
   }
 
   async function toggle(target) {
@@ -119,7 +127,7 @@ function createCodexSpeed({ lines, submit, probe, hold, isLive, timeout = 4500, 
     }
   }
 
-  return { read, toggle, detectUltrafast, invalidate, pendingProbe: () => probeInFlight }
+  return { read, toggle, invalidate }
 }
 
-module.exports = { createCodexSpeed, hasCodexSpeedChoice, codexSpeedFooter }
+module.exports = { createCodexSpeed, createSpeedCatalog, hasCodexSpeedChoice, codexSpeedFooter }

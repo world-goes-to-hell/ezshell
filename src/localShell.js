@@ -226,7 +226,7 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 function resumeArgs(agent, resume) {
   if (resume === undefined) return '';
-  if ((agent !== 'claude' && agent !== 'codex') || typeof resume !== 'string' || !SESSION_ID.test(resume)) {
+  if ((!['claude', 'codex', 'antigravity'].includes(agent)) || typeof resume !== 'string' || !SESSION_ID.test(resume)) {
     throw new Error('이어서 실행할 세션이 올바르지 않습니다.');
   }
   return agent === 'codex' ? ` resume ${resume}` : ` --resume ${resume}`;
@@ -347,9 +347,9 @@ function shellArgs(shell, agent, platform, withMessaging, resume, codexHooks, re
   }
   if (agent === 'antigravity') {
     // Keep the shell as the CLI's parent so the status reporter can prove which PTY it belongs to.
-    if (platform !== 'win32') return [...shell.args, '-i', '-c', POSIX_AGY_LAUNCH];
+    if (platform !== 'win32') return [...shell.args, '-i', '-c', POSIX_AGY_LAUNCH.replace('"$EZSHELL_ANTIGRAVITY_SETTINGS"', '"$EZSHELL_ANTIGRAVITY_SETTINGS"' + resumed)];
     return [...shell.args, '-NoExit', '-Command', POWERSHELL_DIRECTORY_PROMPT + POWERSHELL_FIND_AGY + POWERSHELL_AGY_SETTINGS_SUPPORT + String.raw`
-if ($agyCommand) { ${POWERSHELL_AGY_LAUNCH} }
+if ($agyCommand) { ${POWERSHELL_AGY_LAUNCH.replace(' @args', resumed + ' @args')} }
 else { Write-Host 'Antigravity CLI를 찾을 수 없습니다.' }
 `];
   }
@@ -430,6 +430,7 @@ const { titleStatusOf } = require('./ipc/agentTitleStatus.js');
 const LONG_HOOK_TURN_MS = 120_000;
 
 function agentStatus(entry) {
+  if (entry.sdk) return entry.reportedStatus ?? 'idle';
   if (entry.screenApproval) return 'blocked';
   const official = hookStatus(entry.hookState);
   if (official) return official;
@@ -717,6 +718,8 @@ function createLocalShells({
   stopDevelopmentProcess = pty => stopDeveloperTree(pty, platform, processAlive), waitDevelopmentPort = waitDeveloperPort
 }) {
   const shells = new Map();
+  const { createCodexSpeed, createSpeedCatalog } = require('./ipc/codexSpeed.js');
+  const supportsUltra = createSpeedCatalog(env.CODEX_HOME || path.join(os.homedir(), '.codex'));
   let nextId = 1;
   let pendingProcessTree;
   let pendingTimedTree;
@@ -845,7 +848,7 @@ function createLocalShells({
       },
       // A line the user sent from the chat view (no mail needed)
       rawWrite(data, trackInput = true) {
-        if (!hasAgent(entry) || (antigravity && agentStatus(entry) !== 'idle')) return false;
+        if (!hasAgent(entry) || (antigravity && !['idle', 'working'].includes(agentStatus(entry)))) return false;
         try {
           entry.pty.write(data);
           entry.activeAt = Date.now();
@@ -886,11 +889,10 @@ function createLocalShells({
       write: writeAgentKeys
     });
     if (entry.agent === 'codex') {
-      const { createCodexSpeed } = require('./ipc/codexSpeed.js');
       entry.speedControl = createCodexSpeed({
         lines: () => inbox.screenLines(),
         submit: target => inbox.submitText(`/${target}`, undefined, { codexSpeed: target }),
-        probe: () => inbox.submitText('/ultrafas', undefined, { codexSpeed: 'ultrafast', probe: true }),
+        supportsUltra,
         hold: value => inbox.setHeld(value),
         isLive: () => hasAgent(entry) && entry.inbox === inbox && shells.get(id) === entry
       });
@@ -1145,7 +1147,12 @@ function createLocalShells({
     let roleSessionId = null;
     if (status.sessionId && status.sessionId !== previous?.roleSessionId) {
       processStartedAt ??= (await readTimedProcesses().catch(() => null))?.get(agentPid)?.startedAt || undefined;
-      if (await antigravityConversationIsCurrent(antigravityRoot, status.sessionId, processStartedAt, platform)) {
+      // A restart may reopen the same file without touching it. Require the original
+      // verified session, its replacement PTY and the newly reported UUID to agree.
+      const original = entry.replacementFor && shells.get(entry.replacementFor);
+      const restarting = original?.externalAgent?.roleSessionId === status.sessionId && entry.resumeId === status.sessionId
+        && original.agent === 'antigravity' && hasAgent(original);
+      if (restarting || await antigravityConversationIsCurrent(antigravityRoot, status.sessionId, processStartedAt, platform)) {
         roleSessionId = status.sessionId;
       }
     }
@@ -1262,7 +1269,7 @@ function createLocalShells({
   }
 
   // Launch mode is supplied by the main process, outside the options received over local-shell-open.
-  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile, claudeProfileSetup } = {},
+  function open({ cols, rows, cwd: directory, agent, resume, replacementFor, restoring, claudeProfileId, reuseClaudeProfile, claudeProfileSetup, sdk } = {},
     { codexMode, restartFlags } = {}) {
     const previous = replacementFor === undefined ? undefined : shells.get(replacementFor);
     if (replacementFor !== undefined) {
@@ -1280,7 +1287,7 @@ function createLocalShells({
     if (reuseClaudeProfile === true && agent === 'claude' && !resume && !previous) {
       const samePath = folder => platform === 'win32' ? folder.toLowerCase() === workingDirectory.toLowerCase() : folder === workingDirectory;
       const match = [...shells].findLast(([, entry]) => !entry.exited && entry.agent === 'claude' &&
-        entry.claudeProfileId === profileId && samePath(entry.launchDirectory));
+        Boolean(entry.sdk) === (sdk === true && !claudeProfileSetup) && entry.claudeProfileId === profileId && samePath(entry.launchDirectory));
       if (match) return { id: match[0], name: shell.name, cwd: workingDirectory, reused: true };
     }
     const launchIdentity = platform === 'win32' ? launchedDirectoryIdentity(workingDirectory) : null;
@@ -1321,7 +1328,24 @@ function createLocalShells({
         cwd: launchIdentity?.directory ?? workingDirectory,
         env: { ...(registration?.env ?? shellEnv), ...shellUsageEnv }
       };
-      pty = host?.ready()
+      if (sdk === true && ['claude', 'codex'].includes(agent) && !automatic && !resume && !previous && !claudeProfileSetup) {
+        const session = require('./agentChat/sdkSession.js').createSdkSession({
+          kind: agent, cwd: options.cwd, env: options.env, killTrees,
+          changed(status) {
+            const current = shells.get(id);
+            if (current?.sdk !== session) return;
+            if (current.reportedStatus !== status) {
+              current.reportedStatus = status;
+              current.activeAt = Date.now();
+              registration?.setStatus?.(status);
+              if (status === 'idle') queueMicrotask(() => wakeSdk(id, current));
+            }
+            send('sdk-chat-changed', id);
+          }
+        });
+        // SDK sessions share tab identity and cleanup, but never accept PTY keystrokes.
+        pty = { sdk: session, kill: session.dispose };
+      } else pty = host?.ready()
         ? host.spawn(id, shell.file, args, options, { agent: agent ?? null, cwd: tabDirectory,
           launchDirectory: workingDirectory, resumeId, ...(profileId && { claudeProfileId: profileId }) })
         : spawn(shell.file, args, options);
@@ -1350,6 +1374,13 @@ function createLocalShells({
         else if (value === `ezshell-codex-hooks=end;${nonce}`) clearCodexReview(entry);
       };
     }
+    if (pty.sdk) {
+      entry.sdk = pty.sdk;
+      entry.reportedStatus = 'idle';
+      shells.set(id, entry);
+      registration?.setStatus?.('idle');
+      return { id, name: agent + ' SDK', cwd: workingDirectory };
+    }
     if (codexHooks) startCodexReview(id, entry);
     if (registration) observeInbox(id, entry);
     shells.set(id, entry);
@@ -1359,8 +1390,9 @@ function createLocalShells({
 
   function restartTarget(id, codexSessionOf) {
     const entry = shells.get(id);
-    if (!hasAgent(entry) || entry.sleeping || !['claude', 'codex'].includes(entry.agent)) {
-      return { error: '실행 중인 Claude 또는 Codex 세션이 필요합니다.' };
+    if (entry?.sdk) return { error: 'SDK 세션은 새 탭에서 시작하세요.' };
+    if (!hasAgent(entry) || entry.sleeping || !['claude', 'codex', 'antigravity'].includes(entry.agent)) {
+      return { error: '실행 중인 에이전트 세션이 필요합니다.' };
     }
     const status = agentStatus(entry);
     if (status !== 'idle') return { error: status === 'working' || status === 'blocked'
@@ -1368,10 +1400,11 @@ function createLocalShells({
       : '에이전트가 준비된 뒤 다시 시작할 수 있습니다.' };
     const agentId = entryAgentId(entry);
     const claude = entry.agent === 'claude' ? entry.externalAgent?.claudeSession ?? entry.managedClaudeSession : null;
-    const sessionId = entry.agent === 'codex' ? codexSessionOf(agentId)
+    const agy = entry.agent === 'antigravity' ? entry.externalAgent : null;
+    const sessionId = agy ? agy.roleSessionId : entry.agent === 'codex' ? codexSessionOf(agentId)
       : entry.hookState?.sessionId ?? claude?.sessionId ?? entry.resumeId;
     if (!SESSION_ID.test(sessionId ?? '')) return { error: '대화 ID를 아직 확인하지 못했습니다.' };
-    const cwd = claude?.cwd ?? entry.launchDirectory;
+    const cwd = agy?.antigravity?.cwd ?? claude?.cwd ?? entry.launchDirectory;
     if (!isLocalFilePath(cwd)) return { error: '이 PC의 대화 폴더를 확인할 수 없습니다.' };
     return { entry, agentId, sessionId: sessionId.toLowerCase(), cwd };
   }
@@ -1388,7 +1421,7 @@ function createLocalShells({
     const pid = directPid ?? (processes && descendants(processes, entry.pty.pid)
       .find(child => processName(processes.get(child)?.name ?? '') === kind));
     const argv = pid ? await readArguments(pid).catch(() => null) : null;
-    const flags = argv ? launchFlags(kind, argv) : [];
+    const flags = argv && kind !== 'antigravity' ? launchFlags(kind, argv) : [];
     const checkOriginal = () => {
       if (!canUse()) throw new Error('잠금 해제 후 본창에서 이용할 수 있습니다.');
       const current = restartTarget(id, codexSessionOf);
@@ -1409,7 +1442,9 @@ function createLocalShells({
         if (replacement.screenApproval || replacement.codexReview?.review) {
           throw new Error('새 세션을 열려면 CLI의 시작 확인이 필요합니다.');
         }
-        const reportedSession = replacement.hookState?.sessionId ?? replacement.managedClaudeSession?.sessionId;
+        const reportedSession = kind === 'antigravity' ? replacement.externalAgent?.roleSessionId
+          : replacement.hookState?.sessionId ?? replacement.managedClaudeSession?.sessionId;
+        if (kind === 'antigravity' && (!reportedSession || agentStatus(replacement) !== 'idle')) continue;
         if (reportedSession && reportedSession.toLowerCase() !== sessionId) throw new Error('새 에이전트가 다른 대화를 열었습니다.');
         if (replacement.pty.pid > 0 && replacement.inbox?.composerState()) {
           const restoreRoles = agents?.captureRoles?.(agentId);
@@ -1938,12 +1973,14 @@ function createLocalShells({
     if (entry.development) trimDevelopmentBacklog(entry);
     // The modes after the output: a switch sent before the kept output began still holds (bracketed paste)
     return { backlog: entry.backlog.slice(-BACKLOG_CHARS) + modeSequences(entry), exited: entry.exited, exitCode: entry.exitCode,
+      ...(entry.sdk && { sdk: true }),
       ...(entry.backlogSize && { backlogSize: entry.backlogSize }),
       ...(entry.inboxDraftBlocked && { inboxDraftBlocked: true }), ...(entry.development && { development: entry.development }) };
   }
 
   function write(id, data) {
     const entry = shells.get(id);
+    if (entry?.sdk) return;
     if (!entry || entry.exited || typeof data !== 'string' || data.length > MAX_WRITE_CHARS) return;
     // Asleep: the pane is covered and the shell waits for the resume line; keys would go before it
     if (entry.sleeping) return;
@@ -1973,6 +2010,7 @@ function createLocalShells({
 
   function resize(id, cols, rows) {
     const entry = shells.get(id);
+    if (entry?.sdk) return;
     if (!entry || (entry.exited && !entry.development)) return;
     try {
       const columns = size(cols, 80);
@@ -2171,7 +2209,18 @@ function createLocalShells({
     return current && current.dev === identity.dev && current.ino === identity.ino ? identity.directory : null;
   }
 
+  // Only a CLI that connected to MCP after the user's first prompt can receive a wake.
+  function wakeSdk(id, entry) {
+    if (shells.get(id) !== entry || entry.reportedStatus !== 'idle' || !entry.sdk?.sessionId) return;
+    const unread = agents?.unreadFor?.(id) ?? [];
+    if (!unread.length || unread.every(key => entry.sdkNotified?.has(key))) return;
+    entry.sdkNotified = new Set(unread);
+    entry.sdk.command({ type: 'send', text: require('./ipc/agentInboxPrompts.js').PROMPT });
+  }
+
   return {
+    sdkChat: (id, action) => shells.get(id)?.sdk?.command(action) ?? null,
+    sdkCompletion: id => shells.get(id)?.sdk?.completion,
     open, openDevelopmentTask, changeDevelopmentTask, drainDevelopmentTasks, takeKeptDevelopment, adoptDevelopment, dropKeptDevelopment, attach, write, pasteClipboardImage, resize, close, closeAll, adopt, stageHandover, handOver, bindAgentProcess, reportAntigravityStatus, currentDirectory, runAuthorityDirectory,
     /**
      * Every shell, oldest first. The shells outlive their tabs, so a window that reloaded (and lost
@@ -2286,18 +2335,12 @@ function createLocalShells({
     codexSpeedOf(id) {
       const entry = shells.get(id);
       if (!hasAgent(entry) || !entry.speedControl) return null;
-      const state = entry.speedControl.read();
-      if (!state.ultrafastAvailable && !pickerRefusal(entry) && !entry.picker.isOpen()) {
-        void entry.speedControl.detectUltrafast().catch(() => {});
-      }
-      return state;
+      return entry.speedControl.read();
     },
     async toggleCodexSpeed(id, target) {
       const entry = shells.get(id);
       const speed = entry?.speedControl;
       if (!speed) return { ok: false, reason: 'not-agent' };
-      await speed.pendingProbe();
-      if (shells.get(id)?.speedControl !== speed) return { ok: false, reason: 'not-agent' };
       const refused = pickerRefusal(entry);
       if (refused) return refused;
       if (entry.picker.isOpen()) return { ok: false, reason: 'busy' };
@@ -2321,27 +2364,23 @@ function createLocalShells({
       const entry = shells.get(id);
       const inbox = entry?.inbox;
       if (!inbox) return { ok: false, reason: 'not-agent' };
-      const interrupts = entry.chatInterrupts;
-      const probe = entry.speedControl?.pendingProbe();
-      if (probe) await probe;
-      if (shells.get(id)?.inbox !== inbox || !hasAgent(entry)) return { ok: false, reason: 'not-agent' };
-      if (entry.chatInterrupts !== interrupts) return { ok: false, reason: 'interrupted' };
+      if (!hasAgent(entry)) return { ok: false, reason: 'not-agent' };
       if (agentStatus(entry) === 'blocked') return { ok: false, reason: 'approval' };
       if (entry.agent === 'antigravity') {
-        if (agentStatus(entry) !== 'idle') return { ok: false, reason: 'working' };
+        if (!['idle', 'working'].includes(agentStatus(entry))) return { ok: false, reason: 'working' };
         if (images?.length || target !== undefined) return { ok: false, reason: 'not-agent' };
         const binding = entry.externalAgent;
         const sessionId = binding.roleSessionId;
         const confirm = canSend;
         canSend = () => entry.externalAgent === binding && binding.roleSessionId === sessionId &&
-          agentStatus(entry) === 'idle' && (!confirm || confirm());
+          ['idle', 'working'].includes(agentStatus(entry)) && (!confirm || confirm());
       }
       // Like Orca (MIT), native-chat-runtime-send.ts, an ordinary send goes to this agent's PTY whatever the
       // composer's label says (a session name). Only a send aimed at a subagent's label checks that label.
       const verify = target === undefined ? undefined : active => sameConversation() && active === target;
       const given = canSend;
       const stillSame = target === undefined ? () => sameConversation() && (!given || given()) : canSend;
-      const result = await inbox.submitText(text, images, { verify, canSend: stillSame, offerForce, forceToken });
+      const result = await inbox.submitText(text, images, { verify, canSend: stillSame, offerForce, forceToken, allowWorking: entry.agent === 'antigravity' && agentStatus(entry) === 'working' });
       if (result.ok && entry.codexInput && entry.codexInput.submitted) entry.reportStatus?.(agentStatus(entry));
       return result;
     },
@@ -2450,7 +2489,7 @@ function createLocalShells({
     },
     sleep, wake, stayAwake,
     /** The agents for agentIdle.js: idle or not, since when nothing happened */
-    idleAgents: () => [...shells].flatMap(([id, entry]) => (hasAgent(entry) && !entry.sleeping && entry.agent !== 'antigravity' ? [{
+    idleAgents: () => [...shells].flatMap(([id, entry]) => (hasAgent(entry) && !entry.sdk && !entry.sleeping && entry.agent !== 'antigravity' ? [{
       id, kind: entry.agent, external: Boolean(entry.externalAgent?.hadMcp), agentId: entry.externalAgent?.id ?? null,
       // The CLI (typed into the shell) or the shell that runs it (launched by ezShell)
       pid: entry.externalAgent?.pid ?? entry.pty.pid,
@@ -2464,10 +2503,11 @@ function createLocalShells({
     // A message for a sleeping agent wakes it; its inbox then tells it of the message
     wakeInbox: (id) => {
       const entry = shells.get(id);
+      if (entry?.sdk) return wakeSdk(id, entry);
       if (entry?.sleeping?.phase === 'asleep') wake(id);
       else entry?.inbox?.kick();
     },
-    wakeInboxes: () => { for (const entry of shells.values()) entry.inbox?.kick(); },
+    wakeInboxes: () => { for (const [id, entry] of shells) entry.sdk ? wakeSdk(id, entry) : entry.inbox?.kick(); },
     isRunning: id => shells.get(id)?.exited === false,
     hasWorkingAgent: ids => ids.some(id => {
       const entry = shells.get(id);

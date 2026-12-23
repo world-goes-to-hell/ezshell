@@ -1299,6 +1299,15 @@ export interface RunPreset {
 /** `eclipse`: compile with the Eclipse project's settings (.classpath), for a project whose build.xml is missing or broken */
 export type LogEncoding = 'auto' | 'utf-8' | 'ms949'
 
+/** A VS Code launch.json Java launch: what the Spring Boot fields of a run preset take */
+export interface SpringLaunch {
+  name: string
+  mainClass: string
+  port?: number
+  vmArgs?: string
+  notes: string[]
+}
+
 /** A server of an Eclipse workspace (Servers/<name>-config, its .launch VM arguments), to fill a Tomcat preset */
 export interface WorkspaceServer {
   name: string
@@ -1755,7 +1764,7 @@ declare global {
       // Local file system
       localList: (dirPath: string) => Promise<any>
       /** `resume`: a key from the agent history list; main then picks the folder, agent and session */
-      localShellOpen?: (options: { cols: number; rows: number; cwd?: string; agent?: AgentChatProvider; resume?: string; replacementFor?: string; restoring?: true; claudeProfileId?: string; reuseClaudeProfile?: true; claudeProfileSetup?: true }) => Promise<{ success: true; id: string; name: string; cwd?: string; reused?: true } | { success: false; error: string }>
+      localShellOpen?: (options: { cols: number; rows: number; cwd?: string; agent?: AgentChatProvider; sdk?: boolean; resume?: string; replacementFor?: string; restoring?: true; claudeProfileId?: string; reuseClaudeProfile?: true; claudeProfileSetup?: true }) => Promise<{ success: true; id: string; name: string; cwd?: string; reused?: true } | { success: false; error: string }>
       claudeProfilesList: () => Promise<ClaudeProfilesResult>
       claudeProfileSave: (request: { id?: string; name: string }) => Promise<ClaudeProfilesResult>
       claudeProfileSwitchInPlace?: (request: { shellId: string; profileId: string }) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>
@@ -1840,7 +1849,9 @@ declare global {
       agentHistoryOpenFolder?: (shellId: string, key: string) => Promise<{ success: true } | { success: false; error: string }>
       onAgentHistoryRolesChanged?: (callback: () => void) => () => void
       localWorktreeCreate: (options: { folder: string; branch: string; base: string }) => Promise<({ success: true } & LocalWorktree) | { success: false; error: string }>
-      localShellAttach?: (id: string) => Promise<{ backlog: string; exited: boolean; exitCode: number | null;
+      sdkChat: (id: string, action: import('../lib/sdkChat').SdkAction) => Promise<import('../lib/sdkChat').SdkState | null>
+      onSdkChatChanged: (callback: (id: string) => void) => () => void
+      localShellAttach?: (id: string) => Promise<{ sdk?: boolean; backlog: string; exited: boolean; exitCode: number | null;
         backlogSize?: { cols: number; rows: number }; inboxDraftBlocked?: boolean; development?: LocalDevelopmentRun } | null>
       onLocalShellInboxDraft?: (callback: (notice: { id: string; blocked: boolean }) => void) => () => void
       /** Shells main still runs, for a reloaded window to take back as tabs */
@@ -2000,7 +2011,7 @@ declare global {
       agentChatAnswerQuestions?: (shellId: string, itemId: string, answers: AgentAskAnswer[]) => Promise<{ ok: true } | { ok: false; reason?: string; error: string }>
       /** After a slash command was sent: it ran (output: what Codex printed), asks a question, or opened a screen */
       agentChatCommandWatch?: (shellId: string) => Promise<{ ok: true; state: 'done' | 'approval' | 'screen' | 'gone'; screen?: 'claude-login'; output?: string; mcpSummary?: AgentChatMcpSummary } | { ok: false; error: string }>
-      agentChatScreenState?: (shellId: string) => Promise<{ composer: 'empty' | 'draft' | null; approval: boolean; loginStage?: 'active' | 'continue' } | null>
+      agentChatScreenState?: (shellId: string) => Promise<{ composer: 'empty' | 'draft' | null; composerVisible?: boolean; approval: boolean; loginStage?: 'active' | 'continue' } | null>
       /** The slash commands the user made for the agent (its folders' commands, skills, prompts) */
       agentChatSlashCommands?: (shellId: string) => Promise<{ name: string; description: string; source: 'user' | 'project' }[]>
       agentPickerList?: (shellId: string, what: 'model' | 'effort') => Promise<
@@ -2047,7 +2058,7 @@ declare global {
       runSetupDiscard?: (folder: string, id: string) => Promise<RunPresetResult>
       runSetupApply?: (folder: string, id: string, revision: string) => Promise<RunPresetResult & { preset?: RunPreset }>
       runSetupChooseJdk?: (folder: string, id: string) => Promise<RunPresetResult & { cancelled?: true }>
-      runPresetsCandidates?: (projectFolder: string, relative: string) => Promise<RunPresetResult & { candidates: RunCandidate[]; mavenRepository?: RunMavenRepositoryNotice }>
+      runPresetsCandidates?: (projectFolder: string, relative: string) => Promise<RunPresetResult & { candidates: RunCandidate[]; nested?: (RunCandidate & { relative: string })[]; mavenRepository?: RunMavenRepositoryNotice }>
       runPresetsSave?: (projectFolder: string, preset: Partial<RunPreset>, mavenRepositoryUrl?: string) => Promise<RunPresetResult & { preset?: RunPreset }>
       runPresetsDelete?: (projectFolder: string, id: string) => Promise<RunPresetResult>
       runPresetsReorder?: (projectFolder: string, ids: string[]) => Promise<RunPresetResult>
@@ -2078,6 +2089,7 @@ declare global {
       /** Reads the Eclipse settings of a folder of the project (.classpath, .settings) for a Tomcat preset */
       runPresetEclipseImport?: (worktreeFolder: string, relative: string) => Promise<RunPresetResult & { draft?: EclipseImportDraft; notes?: string[] }>
       /** Picks an Eclipse workspace folder (main's chooser) and reads its servers */
+      runPresetSpringLaunches?: (worktreeFolder: string, relative: string) => Promise<RunPresetResult & { launches?: SpringLaunch[]; notes?: string[] }>
       runPresetWorkspaceServers?: (worktreeFolder: string) => Promise<RunPresetResult & { cancelled?: true; workspace?: string; servers?: WorkspaceServer[]; notes?: string[] }>
       runPresetIdeServers?: (worktreeFolder: string, relative: string, pickFile?: boolean) => Promise<RunPresetResult & { cancelled?: true; servers?: WorkspaceServer[]; notes?: string[] }>
       /** Picks an existing context.xml (JNDI) for a Tomcat preset */

@@ -7,7 +7,7 @@
 // preview in a box right of the choices, a long label going on in the next row, no "Type something"; a
 // number only moves the selection and Enter picks it.
 
-function createFakeAskDialog(questions, { reviewAs = null } = {}) {
+function createFakeAskDialog(questions, { reviewAs = null, modern = false } = {}) {
   const state = { tab: 0, submitted: null, keys: [] }
   const tabs = questions.map(() => ({ pointer: 1, checks: new Set(), typed: '', answer: null, typing: false }))
   const rule = '─'.repeat(40)
@@ -34,9 +34,12 @@ function createFakeAskDialog(questions, { reviewAs = null } = {}) {
     return [...rows, '', ' '.repeat(34) + 'Notes: press n to add notes', '', rule, '  Chat about this', '', 'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel']
   }
   function lines() {
-    const head = ['● 아래에서 고르세요', '  1. 대화 속 번호 목록', '  2. 이것도 선택지가 아님', rule, strip()]
+    const head = ['● 아래에서 고르세요', '  1. 대화 속 번호 목록', '  2. 이것도 선택지가 아님', rule,
+      modern ? '  Ask  ' + questions.map(q => q.header).join('   ') + '   Submit' : strip()]
+    const hint = '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'
     if (state.tab === 'done') return []
     if (state.tab === 'review') {
+      if (modern) return [...head, '', ...questions.map((q, i) => q.header + ':  ' + answerText(i)), '', '> 1. Submit answers', '  2. Cancel', '', hint]
       const body = []
       if (questions.some((_, i) => answerText(i) === null)) body.push('⚠ Some questions are unanswered', '')
       questions.forEach((q, i) => { const a = answerText(i); if (a !== null) body.push(' ● ' + q.question, '   → ' + (reviewAs?.[i] ?? a)) })
@@ -52,6 +55,7 @@ function createFakeAskDialog(questions, { reviewAs = null } = {}) {
       : [`${p(k + 1)}${k + 1}. ${o.label}`, `     ${o.description}`])
     rows.push(q.multiSelect ? `${p(n + 1)}${n + 1}. [${t.checks.has(n + 1) ? '✔' : ' '}] ${t.typed || 'Type something'}` : `${p(n + 1)}${n + 1}. ${t.typed || 'Type something.'}`)
     if (q.multiSelect) rows.push(`${t.pointer === 'move' ? '❯' : ' '}    ${state.tab === questions.length - 1 ? 'Submit' : 'Next'}`)
+    if (modern) return [...head, '', '  │ ' + q.question, ...rows, '', q.multiSelect ? hint.replace('enter to select', 'space to toggle') : hint]
     return [...head, '', q.question, '', ...rows, rule, `  ${n + 2}. Chat about this`, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel']
   }
   function advance() {

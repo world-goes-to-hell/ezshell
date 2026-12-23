@@ -1506,6 +1506,10 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   check('no transcript path reached the window', await js(`!document.body.innerHTML.includes('claude-home')`))
   check('Claude chat has no Codex speed buttons', await js(`!document.querySelector('.agent-usage-speed')`))
 
+  fs.writeFileSync(file('codex-home/models_cache.json'), JSON.stringify({ models: [
+    { slug: 'gpt-6.2-sol', service_tiers: [{ id: 'priority' }] },
+    { slug: 'gpt-6.2-astra', service_tiers: [{ id: 'ultrafast' }] }
+  ] }))
   await openAgent('codex')
   const codexAgent = () => js(`window.electronAPI.agentMessagesSnapshot().then(state =>
     state.agents.find(agent => agent.kind === 'codex' && agent.active)?.id)`)
@@ -1631,7 +1635,7 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await js(`${subagents(0)}?.querySelector('summary')?.click()`)
   const codexInput = `${cover(0)}.querySelector('.agent-chat-input')`
   check('Codex chat reads the initial Fast setting', await until(`${fastButton}?.getAttribute('aria-pressed') === 'false'`))
-  check('Codex chat hides Ultrafast when the native command is unavailable', await waitFor(() => read(codexId + '-speed-checked')) && await js(`!${ultraButton}`))
+  check('Codex chat hides Ultrafast without typing a probe', !read(codexId + '-speed-checked') && !read(codexId + '-probe-typed') && await js(`!${ultraButton}`))
   fs.writeFileSync(file(codexId + '-ultrafast-eligible'), '')
   fs.writeFileSync(file(codexId + '-speed-model'), 'gpt-6.2-astra')
   fs.writeFileSync(file(codexId + '-draft'), '')

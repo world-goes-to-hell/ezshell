@@ -1,5 +1,6 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
+import { sdkMode } from './lib/sdkChat'
 import { RiDatabase2Line, RiComputerLine, RiGlobalLine } from 'react-icons/ri'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { Footer } from './components/Footer/Footer'
@@ -1046,7 +1047,8 @@ function App() {
   const handleOpenLocalTerminal = async ({ cwd, agent, workspaceLabel, resume, restoring, claudeProfileId }: Partial<LocalProjectTerminal> & {
     resume?: string; restoring?: true; claudeProfileId?: string
   } = {}, pane?: number): Promise<string | null> => {
-    const result = await window.electronAPI.localShellOpen?.({ cols: 80, rows: 24, cwd, agent, resume, restoring, claudeProfileId })
+    const result = await window.electronAPI.localShellOpen?.({ cols: 80, rows: 24, cwd, agent, resume, restoring, claudeProfileId,
+      sdk: !resume && !restoring && sdkMode(agent) })
     if (!result || !result.success) {
       toast.error('로컬 터미널을 열지 못했습니다', result ? result.error : '앱을 다시 시작해 주세요.')
       return null
@@ -1071,6 +1073,7 @@ function App() {
         const cwd = (shellId ? await window.electronAPI.localShellCurrentDirectory(shellId) : null) ?? active?.local?.cwd
         const result = await window.electronAPI.localShellOpen?.({
           cols: 80, rows: 24, agent: 'claude', cwd, claudeProfileId: profileId, reuseClaudeProfile: true,
+          sdk: mode !== 'settings' && sdkMode('claude'),
           ...(mode === 'settings' && profileId !== 'default' && { claudeProfileSetup: true as const })
         })
         if (!result?.success) {

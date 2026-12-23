@@ -1,0 +1,14 @@
+.sdk-folder { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.sdk-chat .agent-chat-row { position: static; flex: none; padding-block: 8px; overflow-wrap: anywhere; }
+.sdk-note { margin-block: 10px; color: var(--text-secondary); }
+.sdk-request {
+  max-height: 50%;
+  overflow: auto;
+  padding: 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary);
+  user-select: text;
+}
+.sdk-request pre { white-space: pre-wrap; overflow-wrap: anywhere; margin-block: 8px; }
+.sdk-request input { display: block; width: 100%; margin-block: 6px; }
+.sdk-request button { margin: 4px 6px 0 0; }

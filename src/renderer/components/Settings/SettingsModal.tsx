@@ -7,6 +7,7 @@ import { modalOverlayVariants, modalContentVariants } from '../../lib/animation/
 import { RiChat3Line, RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLine, RiDatabaseLine, RiTerminalBoxLine, RiPlugLine, RiSmartphoneLine, RiMailLine, RiCodeSSlashLine, RiUserSettingsLine, RiStethoscopeLine, RiGlobalLine } from 'react-icons/ri'
 import type { IconType } from 'react-icons'
 import { ThemeSettings } from './ThemeSettings'
+import { AgentModeSettings } from './AgentModeSettings'
 import { ShortcutsPanel } from './ShortcutsPanel'
 import { SessionBackup } from './SessionBackup'
 import { FontSizeControl } from './FontSizeControl'
@@ -169,6 +170,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                         </p>
                         <FontSizeControl />
                       </section>
+                      <AgentModeSettings />
                       <TerminalScrollbackControl />
                       <PortableExplorerSettings />
                     </div>

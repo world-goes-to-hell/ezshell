@@ -260,6 +260,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   runPresetAntTargets: (folder, relative) => ipcRenderer.invoke('run-preset-ant-targets', folder, relative),
   runPresetWebapps: (folder) => ipcRenderer.invoke('run-preset-webapps', folder),
   runPresetEclipseImport: (folder, relative) => ipcRenderer.invoke('run-preset-eclipse-import', folder, relative),
+  runPresetSpringLaunches: (folder, relative) => ipcRenderer.invoke('run-preset-spring-launches', folder, relative),
   runPresetWorkspaceServers: folder => ipcRenderer.invoke('run-preset-workspace-servers', folder),
   runPresetIdeServers: (folder, relative, pickFile) => ipcRenderer.invoke('run-preset-ide-servers', folder, relative, pickFile),
   runPresetChooseContextXml: folder => ipcRenderer.invoke('run-preset-choose-context-xml', folder),
@@ -542,6 +543,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('local-shell-exit', handler);
   },
   // A local shell's agent as a chat (src/agentChat): the window names the shell, main picks the file
+  sdkChat: (id, action) => ipcRenderer.invoke('sdk-chat', id, action),
+  onSdkChatChanged: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on('sdk-chat-changed', handler);
+    return () => ipcRenderer.removeListener('sdk-chat-changed', handler);
+  },
   agentChatCompletion: (shellId) => ipcRenderer.invoke('agent-chat-completion', shellId),
   agentChatOpen: (shellId) => ipcRenderer.invoke('agent-chat-open', shellId),
   agentChatOlder: (shellId) => ipcRenderer.invoke('agent-chat-older', shellId),

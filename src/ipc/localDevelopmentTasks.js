@@ -5,6 +5,7 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { promisify } = require('node:util')
 const { resolveLocalPreviewPath } = require('../agentChat/localPreview.js')
+const { readVersionCatalog, catalogPluginVersions } = require('./gradleVersionCatalog.js')
 
 const exec = promisify(execFile)
 const MAX_MANIFEST_BYTES = 256 * 1024
@@ -39,6 +40,7 @@ async function diskModule(cwd) {
   const files = new Set(entries.filter(entry => entry.isFile()).map(entry => entry.name))
   return {
     entries,
+    catalog: () => readVersionCatalog(cwd),
     has: file => files.has(file),
     installed: entries.some(entry => entry.name === 'node_modules' && (entry.isDirectory() || entry.isSymbolicLink()) || entry.name === '.pnp.cjs' && entry.isFile()),
     async read(file) {
@@ -64,7 +66,8 @@ async function tasksIn(relative, source, { windows, includeSource = false, rootI
   const [gradle, kotlin, maven, manifest] = await Promise.all(
     ['build.gradle', 'build.gradle.kts', 'pom.xml', 'package.json'].map(source.read)
   )
-  if (/org\.springframework\.boot/.test(`${gradle}\n${kotlin}`)) {
+  const scripts = `${gradle}\n${kotlin}`
+  if (/org\.springframework\.boot/.test(scripts) || (await catalogPluginVersions(scripts, 'org.springframework.boot', source.catalog)).length) {
     const wrapper = windows ? 'gradlew.bat' : 'gradlew'
     // A shared Gradle daemon can launch the server outside the PTY's process tree.
     add('gradle', 'Spring Boot', `${source.has(wrapper) ? windows ? '.\\gradlew.bat' : './gradlew' : 'gradle'} bootRun --no-daemon`)
@@ -118,6 +121,7 @@ async function inspectDevelopmentTasks(folder, platform = process.platform, { ro
     ...directories.map(async dir => tasksIn(dir, await diskModule(path.join(root, dir)), { windows, rootInstalled: rootSource.installed })),
     ...[...sparse].map(([dir, files]) => tasksIn(dir, {
       has: file => files.has(file), installed: false,
+      catalog: () => git(root, ['show', `:${dir}/gradle/libs.versions.toml`]).catch(() => readVersionCatalog(root)),
       read: file => files.has(file) ? git(root, ['show', `:${dir}/${file}`]).catch(() => '') : Promise.resolve('')
     }, { windows, includeSource: true, rootInstalled: rootSource.installed }))
   ])

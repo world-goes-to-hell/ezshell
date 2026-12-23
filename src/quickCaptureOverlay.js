@@ -672,12 +672,13 @@ const page = `<!doctype html>
       return mark
     }
     function agentLabel(agent) {
-      const provider = agent.kind === 'codex' ? 'Codex' : 'Claude Code'
+      const kind = agent.kind === 'antigravity' || agent.kind === 'codex' ? agent.kind : 'claude'
+      const provider = kind === 'antigravity' ? 'Antigravity' : kind === 'codex' ? 'Codex' : 'Claude Code'
       return { provider, who: [provider, agent.role, agent.id].filter(Boolean).join(' · '), title: [agent.role, agent.id].filter(Boolean).join(' · ') }
     }
     function agentLogo(agent, provider) {
-      const logo = agentIcon(agent.kind === 'codex' ? 'codex' : 'claude', provider)
-      logo.dataset.kind = agent.kind === 'codex' ? 'codex' : 'claude'
+      const logo = agentIcon(kind, provider)
+      logo.dataset.kind = kind
       return logo
     }
     // Favorites first, then the rest in main's order; a search keeps the projects whose name or folder has the words

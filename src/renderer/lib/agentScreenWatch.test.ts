@@ -15,6 +15,16 @@ function run(screens: (typeof composer | typeof gone | typeof asking | null)[]) 
 }
 
 describe('a screen of the CLI over the chat', () => {
+  it('keeps chat on a damaged prompt or manual return but still handles explicit login', () => {
+    let watch = INITIAL_SCREEN_WATCH
+    for (let i = 0; i < 20; i++) {
+      const next = readScreenWatch(watch, { ...gone, composerVisible: true })
+      expect(next.open).toBe(false)
+      watch = next.watch
+    }
+    expect(readScreenWatch({ seen: true, missing: 2 }, gone, true).open).toBe(false)
+    expect(readScreenWatch(watch, { ...gone, loginStage: 'active' }, true).open).toBe(true)
+  })
   it('opens the terminal once the composer that was there stays gone for three reads', () => {
     expect(run([composer, gone, gone, gone])).toEqual([false, false, false, true])
   })

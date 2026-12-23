@@ -77,6 +77,12 @@ function fixture(backendPort, frontendPort) {
   fs.writeFileSync(path.join(repo, 'backend', 'gradlew'), '#!/bin/sh\nexec node run.cjs "$@"\n', { mode: 0o755 })
   fs.writeFileSync(path.join(repo, 'backend', 'run.cjs'), run(backendPort))
   fs.writeFileSync(path.join(repo, 'frontend', 'run.cjs'), run(frontendPort))
+  fs.mkdirSync(path.join(repo, 'backend', '.vscode'))
+  fs.writeFileSync(path.join(repo, 'backend', '.vscode', 'launch.json'), JSON.stringify({ configurations: [
+    { name: 'VS Code API', type: 'java', request: 'launch', mainClass: 'com.example.ApiApplication',
+      args: '--spring.profiles.active=local --server.port=8182', vmArgs: '-Xms64m -Ddb.password=fixture-secret' },
+    { name: 'VS Code 배치', type: 'java', request: 'launch', mainClass: 'com.example.BatchApplication', env: { DB_PASSWORD: 'fixture-secret' } }
+  ] }))
   const manifest = { name: 'frontend-fixture', version: '1.0.0', scripts: { dev: 'node run.cjs' } }
   fs.writeFileSync(path.join(repo, 'frontend', 'package.json'), JSON.stringify(manifest))
   fs.writeFileSync(path.join(repo, 'frontend', 'package-lock.json'), JSON.stringify({
@@ -416,10 +422,30 @@ function fixture(backendPort, frontendPort) {
     await js(`document.querySelector('input[name="run-preset-kind"][value="task"]').click()`)
     await until(`!!document.querySelector('input[name="run-preset-kind"][value="custom"]') && !document.querySelector('.run-preset-choices')?.textContent.includes('찾는 중')`)
     check('a typed name stays when the kind changes', await js(`document.querySelector('#run-preset-name').value === '시험 서버'`))
-    await setValue('#run-preset-folder', 'backend')
+    // The repository's own folder has no build file: the ways found below it are offered (2026-12-23)
+    const below = `[...document.querySelectorAll('.run-preset-nested .run-preset-choice')]`
+    check('a folder with nothing of its own offers the ways found below it', await until(`
+      ${below}.some(el => el.textContent.includes('Spring Boot · backend')) && ${below}.some(el => el.textContent.includes('· frontend'))`),
+    await js(`document.querySelector('.run-preset-choices')?.textContent`))
+    await shot('local-run-preset-nested')
+    await js(`${below}.find(el => el.textContent.includes('Spring Boot · backend')).querySelector('input').click()`)
+    check('picking one fills the folder and keeps that way chosen', await until(`
+      document.querySelector('#run-preset-folder')?.value === 'backend' && !document.querySelector('.run-preset-nested') &&
+      document.querySelector('input[name="run-preset-task"]:checked')?.closest('.run-preset-choice')?.textContent.includes('bootRun')`))
     if (!await until(`document.querySelector('#run-preset-spring-port')?.value === '' && !!document.querySelector('#run-preset-spring-vmargs')`)) {
       throw new Error('The found Spring Boot task did not show the optional port and VM arguments')
     }
+    const launches = `[...document.querySelectorAll('.run-preset-spring-import .run-preset-server')]`
+    await js(`[...document.querySelectorAll('.run-preset-spring-import button')].find(button => button.textContent.trim() === 'VS Code 설정').click()`)
+    check('VS Code 설정 offers the Java launches of launch.json', await until(`${launches}.length === 2`),
+      await js(`document.querySelector('.run-preset-spring-import')?.textContent`))
+    await js(`${launches}[0].querySelector('input').click()`)
+    check('choosing one fills the port and the VM arguments without the password', await until(`
+      document.querySelector('#run-preset-spring-port')?.value === '8182' &&
+      document.querySelector('#run-preset-spring-vmargs')?.value === '-Xms64m -Dspring.profiles.active=local' &&
+      !document.querySelector('.run-preset-dialog').textContent.includes('fixture-secret')`),
+    await js(`document.querySelector('.run-preset-spring-fields')?.outerHTML.slice(0, 600)`))
+    await shot('local-run-preset-vscode-spring')
     await setValue('#run-preset-spring-port', '8181')
     await setValue('#run-preset-spring-vmargs', '-Xmx512m -Dapp.token=fixture-option')
     check('Spring Boot exposes the optional launch settings and warns about plain-text secrets', await until(`

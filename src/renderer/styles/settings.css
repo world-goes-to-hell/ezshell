@@ -276,6 +276,21 @@
   overflow-y: auto;
 }
 
+.sdk-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+  padding: 10px 14px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.sdk-mode legend { padding: 0 4px; font-weight: 600; }
+.sdk-mode label { display: flex; gap: 7px; align-items: center; cursor: pointer; }
+.sdk-mode input { accent-color: var(--accent); }
+
 .settings-section {
   display: flex;
   flex-direction: column;

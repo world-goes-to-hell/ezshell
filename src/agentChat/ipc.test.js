@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import { cleanChatText, registerAgentChatIpc } from './ipc.js'
 
+it('recognizes a damaged Codex placeholder for display only, without claiming the draft is empty', async () => {
+  const rule = '─'.repeat(75)
+  const lines = [rule, ' AAsk Codex to do anything', rule, '←←fforaagents··??fforsshortcuts   Main [default] · 52% context left · ⚠ 1 warning · f2 to view', '']
+  const screen = () => ({ lines, composer: null, approval: false })
+  const read = (kind = 'codex') => harness(kind, { screen }).call('agent-chat-screen-state', 'local:1')
+  expect(await read()).toEqual({ composer: null, composerVisible: true, approval: false })
+  expect(await read('claude')).not.toHaveProperty('composerVisible')
+  lines[3] = 'Enter to select · Esc to cancel'
+  expect(await read()).not.toHaveProperty('composerVisible')
+  lines[3] = '? for shortcuts'
+  lines[1] = 'Select a model'
+  expect(await read()).not.toHaveProperty('composerVisible')
+})
+
 function harness(kind = 'claude', { chats = {}, active = () => null, agentId = () => 'agent-1', status = () => 'idle', screen = () => null,
   sessionId = () => null, approval = () => null, duringSend = () => {}, result = { ok: true }, isLocked = () => false,
   readStoredImage = async file => Buffer.from(file), restartAgent, restartAgentStatus } = {}) {
@@ -95,9 +109,9 @@ describe('images dropped on the chat', () => {
     expect(decoded).toEqual([])
   })
 
-  it('is refused while locked and for an Antigravity chat (text only)', async () => {
+  it('is refused while locked for both Claude and Antigravity', async () => {
     expect(await harness('claude', { isLocked: () => true }).call('agent-chat-drop-images', 'local:1', ['C:\\a.png'])).toMatchObject({ ok: false })
-    expect(await harness('antigravity').call('agent-chat-drop-images', 'local:1', ['C:\\a.png'])).toMatchObject({ ok: false })
+    expect(await harness('antigravity', { isLocked: () => true }).call('agent-chat-drop-images', 'local:1', ['C:\\a.png'])).toMatchObject({ ok: false })
   })
 })
 
@@ -362,7 +376,7 @@ describe('manual chat resend', () => {
 })
 
 describe('screenshots sent from quick capture', () => {
-  it.each(['codex', 'claude'])('delivers the saved region and comment via %s chat input', async kind => {
+  it.each(['codex', 'claude', 'antigravity'])('delivers the saved region and comment via %s chat input', async kind => {
     const { call, sendCapture, sent, captures } = harness(kind)
     const files = ['C:\\tmp\\capture.png']
     const preview = Buffer.from('preview png')
@@ -370,14 +384,14 @@ describe('screenshots sent from quick capture', () => {
     expect(await sendCapture(target, '화면 확인', () => [{ file: files[0], preview }], () => true)).toEqual({ ok: true })
     expect(sent[0]).toEqual(kind === 'codex'
       ? { prompt: '화면 확인', images: { files } }
-      : { prompt: files[0] + '\n\n화면 확인', images: { count: 1, text: '화면 확인' } })
+      : { prompt: files[0] + '\n\n화면 확인', images: kind === 'antigravity' ? undefined : { count: 1, text: '화면 확인' } })
     expect(captures).toEqual([{ shellId: target.shellId, id: expect.stringMatching(/^outgoing:/), time: expect.any(Number), text: '화면 확인', previews: [preview], imageIds: [expect.any(String)], queued: false }])
     expect(await call('agent-chat-preview-image', { shellId: target.shellId, imageId: captures[0].imageIds[0] }))
       .toEqual({ ok: true, data: Buffer.from(files[0]) })
   })
 
   // 2026-11-24: several captures of one run go in one message, in order
-  it.each(['codex', 'claude'])('sends every capture of a run in one message via %s', async kind => {
+  it.each(['codex', 'claude', 'antigravity'])('sends every capture of a run in one message via %s', async kind => {
     const { sendCapture, sent, captures } = harness(kind)
     const attachments = [{ file: 'C:\\tmp\\one.png', preview: Buffer.from('1') }, { file: 'C:\\tmp\\two.png', preview: Buffer.from('2') }]
     const target = { id: 'agent-1', shellId: 'local:1', kind }
@@ -386,7 +400,7 @@ describe('screenshots sent from quick capture', () => {
     const text = '첨부한 화면을 확인해 주세요.'
     expect(sent[0]).toEqual(kind === 'codex'
       ? { prompt: text, images: { files } }
-      : { prompt: files.join('\n') + '\n\n' + text, images: { count: 2, text } })
+      : { prompt: files.join('\n') + '\n\n' + text, images: kind === 'antigravity' ? undefined : { count: 2, text } })
     expect(captures[0].previews).toEqual(attachments.map(item => item.preview))
   })
 
@@ -465,7 +479,7 @@ describe('Antigravity chat', () => {
   const shellId = 'local:1'
   const message = { shellId, text: '첫 줄\r\n둘째 줄' }
 
-  it('opens on a bound shell and sends ordinary text only while idle', async () => {
+  it('opens on a bound shell and sends text while idle or working', async () => {
     let state = 'starting'
     const { call, sent } = harness('antigravity', {
       status: () => state,
@@ -474,7 +488,9 @@ describe('Antigravity chat', () => {
     expect(await call('agent-chat-open', shellId)).toEqual({ ok: true })
     expect(await call('agent-chat-send', message)).toMatchObject({ ok: false, reason: 'busy' })
     state = 'working'
-    expect(await call('agent-chat-send', message)).toMatchObject({ ok: false, reason: 'busy' })
+    expect(await call('agent-chat-send', message)).toEqual({ ok: true })
+    expect(sent.pop().prompt).toBe('첫 줄\n둘째 줄')
+    expect(await call('agent-chat-send', { shellId, text: '/model' })).toMatchObject({ ok: false, reason: 'busy' })
     state = 'blocked'
     expect(await call('agent-chat-send', message)).toMatchObject({ ok: false, reason: 'unsupported' })
     expect(sent).toEqual([])
@@ -497,13 +513,16 @@ describe('Antigravity chat', () => {
     expect(sent).toEqual([])
   })
 
-  it('pastes text and rejects image, slash command, resend and confirmation IPC', async () => {
+  it('sends owned images by path, supports commands, and keeps confirmation in the terminal', async () => {
     const { call, sent } = harness('antigravity')
-    expect(await call('agent-chat-read-clipboard', shellId)).toEqual({ ok: true, kind: 'text', text: 'plain text' })
-    expect(await call('agent-chat-pick-images', shellId)).toMatchObject({ ok: false, reason: 'unsupported' })
-    for (const change of [{ imageIds: ['image'] }, { imageIds: [], imageId: 'image' }, { text: ' /model' }, { retry: retryRequest() }]) {
-      expect(await call('agent-chat-send', { ...message, ...change })).toMatchObject({ ok: false, reason: 'unsupported' })
-    }
+    const image = await call('agent-chat-drop-images', shellId, ['C:\\a.png'])
+    expect(image.ok).toBe(true)
+    expect(await call('agent-chat-send', { shellId, text: '사진', imageIds: [image.images[0].id] })).toEqual({ ok: true })
+    expect(sent.pop()).toEqual({ prompt: 'C:\\tmp\\shot-1.png\n\n사진', images: undefined })
+    expect(await call('agent-chat-send', { shellId, text: '/model' })).toEqual({ ok: true })
+    expect(sent.pop().prompt).toBe('/model')
+    expect(await call('agent-chat-send', { ...message, imageIds: ['foreign'] })).toMatchObject({ ok: false })
+    expect(await call('agent-chat-send', { ...message, retry: retryRequest() })).toMatchObject({ ok: false, reason: 'retry-transcript' })
     expect(await call('agent-chat-answer', { shellId, key: '1', signature: 'antigravity-terminal' }))
       .toMatchObject({ ok: false, reason: 'unsupported' })
     expect(await call('agent-chat-subagent-conversation', shellId, 'other')).toBeNull()

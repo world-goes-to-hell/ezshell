@@ -190,7 +190,8 @@ pty.spawn = (file, args, options) => {
   const askTimer = setInterval(() => {
     const file = id && path.join(profile, id + '-ask-dialog')
     if (!file || !fs.existsSync(file)) return
-    askDialog = createFakeAskDialog(JSON.parse(fs.readFileSync(file, 'utf8')))
+    const questions = JSON.parse(fs.readFileSync(file, 'utf8'))
+    askDialog = createFakeAskDialog(questions, { modern: questions.length > 1 })
     fs.unlinkSync(file)
     showAskDialog()
   }, 50)
@@ -219,6 +220,7 @@ pty.spawn = (file, args, options) => {
       fs.writeFileSync(path.join(profile, id + '-draft'), pasted)
     } else if (id?.startsWith('codex-') && ['/fast', '/ultrafas', '/ultrafast'].includes(pasted) && process.env.EZSHELL_TEST_AGENT_CHAT) {
       pending = pasted === '/ultrafas' ? 'speed-probe' : pasted.slice(1) + '-toggles'
+      if (pending === 'speed-probe') fs.writeFileSync(path.join(profile, id + '-probe-typed'), 'yes')
       fs.writeFileSync(path.join(profile, id + '-draft'), pasted)
     } else if (id?.startsWith('claude-') && process.env.EZSHELL_TEST_AGENT_CHAT && pasted === '/login') {
       pending = 'login'

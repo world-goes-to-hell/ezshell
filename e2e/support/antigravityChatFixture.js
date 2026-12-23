@@ -13,6 +13,7 @@ const rule = '─'.repeat(24)
 const osc = state => `\x1b]7501;state=${state}:app=antigravity\x07`
 let assigned = false
 let blocked = false
+let modelPicker = false
 let draft = ''
 let keysRead = 0
 let step = 0
@@ -20,6 +21,11 @@ const reports = []
 let reportsRead = 0
 
 function draw() {
+  if (draft === '/model') {
+    process.stdout.write('\x1b[2J\x1b[H' + [rule, '> /model', rule, '> /model  Set a model',
+      '  ↑/↓ Navigate · enter Select · tab Complete', 'esc to cancel     Gemini Neon · high'].join('\r\n') + '\x1b[2;9H')
+    return
+  }
   const prompt = blocked ? 'Choose how to proceed\r\n> 1. Continue\r\n  2. Cancel\r\n' : ''
   const row = blocked ? 6 : 3
   const footer = blocked ? '↑/↓ Navigate · enter Select · esc Skip' : `${draft ? '' : '? for shortcuts  '}Gemini 3.8 Flash · high`
@@ -44,6 +50,13 @@ function record(source, type, content) {
 }
 
 function takeKey(data) {
+  if (modelPicker) {
+    if (data === '\x1b') {
+      modelPicker = false
+      draw()
+    }
+    return
+  }
   if (blocked) {
     if (data === '1') {
       fs.writeFileSync(file('confirmed'), data)
@@ -60,6 +73,12 @@ function takeKey(data) {
     return
   }
   if (data !== '\r' || !draft) return
+  if (draft === '/model') {
+    draft = ''
+    modelPicker = true
+    process.stdout.write('\x1b[2J\x1b[HSelect a model\r\nKeyboard: ↑/↓ Navigate  enter Select  esc Go Back\r\nGemini Neon · high')
+    return
+  }
   fs.appendFileSync(file('received'), JSON.stringify(draft) + '\n')
   assigned = true
   record('USER_EXPLICIT', 'USER_INPUT', draft)

@@ -36,6 +36,9 @@ async function listFiles(root) {
   return files
 }
 
+/** Claude Code wraps a long paste in `<pasted_content id="…">` tags in its transcript: the text without them */
+const unwrapPastes = text => text.replace(/<\/?pasted_content[^>]*>/g, '').trim()
+
 /** Text the user typed, or null for tool results, injected context and slash commands */
 function promptText(line) {
   if (line.type !== 'user' || line.isMeta || line.isSidechain) return null
@@ -47,7 +50,7 @@ function promptText(line) {
   } else return null
   const trimmed = text.trim()
   if (!trimmed || NOT_A_PROMPT.test(trimmed)) return null
-  return trimmed.replace(/<\/?pasted_content[^>]*>/g, '').trim() || null
+  return unwrapPastes(trimmed) || null
 }
 
 function replyText(line) {
@@ -120,4 +123,4 @@ async function detail(file) {
   return { firstPrompt: firstPrompt === null ? null : clip(firstPrompt, LIMITS.firstPrompt), turns: turns.slice(-LIMITS.turns), turnsUnavailable: tail === null }
 }
 
-module.exports = { listFiles, summarize, detail, promptText, replyText }
+module.exports = { listFiles, summarize, detail, promptText, replyText, unwrapPastes }

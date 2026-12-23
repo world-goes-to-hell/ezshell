@@ -46,7 +46,7 @@ const MAX_LINKS = 2000
 const MAX_COPY_SOURCE_BYTES = 128 * 1024 * 1024
 const MAX_COPY_TEXT_CHARS = 8 * 1024 * 1024
 const MAX_QUESTIONS = 10_000
-const QUESTION_LINES = { claude: /"user"|__read_inbox"/, codex: /"UserMessage"|"read_inbox"/ }
+const QUESTION_LINES = { antigravity: /"USER_INPUT"/, claude: /"user"|__read_inbox"/, codex: /"UserMessage"|"read_inbox"/ }
 const QUESTION_CONTEXT_BEFORE = 256 * 1024
 const QUESTION_CONTEXT_AFTER = 2 * 1024 * 1024
 const COPY_KINDS = new Set(['user', 'assistant', 'notice', 'output'])
@@ -310,7 +310,7 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
   async function indexQuestions(chat, file, scope, tail) {
     const kind = chat.kind
     const parser = parserFor(kind)
-    const readInboxQuestions = createInboxQuestionReader(kind)
+    const readInboxQuestions = kind === 'antigravity' ? () => [] : createInboxQuestionReader(kind)
     const anchors = new Map()
     let limited = false
     const add = (question, offset, bytes, call) => {
@@ -320,9 +320,9 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
         limited = true
       }
     }
-    if (tail > 0) await readLinesFromStart(file, (line, offset, bytes) => {
+    const collect = (line, offset, bytes) => {
       if (!live(chat) || chat.file !== file || chat.subagentScope !== scope) return true
-      const userLine = kind === 'claude' ? line.type === 'user'
+      const userLine = kind === 'antigravity' ? line.type === 'USER_INPUT' : kind === 'claude' ? line.type === 'user'
         : line.type === 'event_msg' && line.payload?.type === 'item_completed' && line.payload.item?.type === 'UserMessage'
       if (userLine) {
         for (const item of parser.feed(line).items) {
@@ -333,7 +333,17 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
       for (const { call, ...message } of readInboxQuestions(line, offset, bytes)) {
         if (!anchors.has(message.id)) add(message, offset, bytes, call)
       }
-    }, { end: tail - 1, maxBytes: tail, maxLine: STEP_BYTES, matchLine: line => QUESTION_LINES[kind].test(line) })
+    }
+    if (tail > 0) {
+      const source = kind === 'antigravity' ? await currentAntigravitySource(chat) : null
+      if (kind === 'antigravity' && !source) throw new Error('Antigravity transcript changed')
+      try {
+        await readLinesFromStart(file, collect, { end: tail - 1, maxBytes: tail, maxLine: STEP_BYTES,
+          handle: source?.handle, matchLine: line => QUESTION_LINES[kind].test(line) })
+      } finally {
+        await source?.handle.close()
+      }
+    }
     return { anchors, limited }
   }
 
@@ -651,7 +661,14 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
         const anchor = anchors.get(id)
         if (anchor && live(chat) && chat.file === file && scope === chat.subagentScope) {
           const start = Math.max(0, anchor.offset - QUESTION_CONTEXT_BEFORE)
-          let buffer = await readRange(file, start, Math.min(chat.tail, anchor.offset + anchor.bytes + QUESTION_CONTEXT_AFTER))
+          const source = kind === 'antigravity' ? await currentAntigravitySource(chat) : null
+          if (kind === 'antigravity' && !source) return { ok: false, error: '대화가 바뀌었습니다. 질문 목록을 다시 열어 주세요.' }
+          let buffer
+          try {
+            buffer = await readRange(file, start, Math.min(chat.tail, anchor.offset + anchor.bytes + QUESTION_CONTEXT_AFTER), source?.handle)
+          } finally {
+            await source?.handle.close()
+          }
           if (start > 0) buffer = buffer.subarray(buffer.indexOf(10) + 1)
           const parser = parserFor(kind)
           // A Claude tool call can be outside this window. Prime the parser so it emits the
