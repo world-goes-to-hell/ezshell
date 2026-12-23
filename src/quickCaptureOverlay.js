@@ -674,9 +674,10 @@ const page = `<!doctype html>
     function agentLabel(agent) {
       const kind = agent.kind === 'antigravity' || agent.kind === 'codex' ? agent.kind : 'claude'
       const provider = kind === 'antigravity' ? 'Antigravity' : kind === 'codex' ? 'Codex' : 'Claude Code'
-      return { provider, who: [provider, agent.role, agent.id].filter(Boolean).join(' · '), title: [agent.role, agent.id].filter(Boolean).join(' · ') }
+      return { kind, provider, who: [provider, agent.role, agent.id].filter(Boolean).join(' · '), title: [agent.role, agent.id].filter(Boolean).join(' · ') }
     }
     function agentLogo(agent, provider) {
+      const { kind } = agentLabel(agent)
       const logo = agentIcon(kind, provider)
       logo.dataset.kind = kind
       return logo

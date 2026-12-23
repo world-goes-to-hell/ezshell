@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { captureProjects, cleanMarks, cleanPaneMap, cleanTargetPrefs, createCaptureTargets, pickerProjects, createQuickCapture, pixelRegion, resolveShots } from './quickCapture.js'
-import { captureThemeCss } from './quickCaptureOverlay.js'
+import { captureThemeCss, OVERLAY_URL } from './quickCaptureOverlay.js'
 import { preferredProject } from './agentProjects.js'
 
 const selection = { left: 0.25, top: 0.5, width: 0.5, height: 0.25 }
@@ -870,5 +870,17 @@ describe('capture theme CSS', () => {
   it('accepts ASCII spaces and drops non-printable characters in other theme tokens', () => {
     expect(captureThemeCss({ surface: ' rgb(1  2 3 / 50%) ', radius: '8px\n', font: "'Segoe UI',\u00a0sans-serif" }))
       .toBe(':root{--capture-surface:rgb(1  2 3 / 50%);}')
+  })
+})
+
+// The picker is page code inside a string: neither the type check nor the build reads it
+describe('the agent marks of the send-to picker', () => {
+  const page = decodeURIComponent(OVERLAY_URL.slice(OVERLAY_URL.indexOf(',') + 1))
+  const source = name => new RegExp(`\\n( *)function ${name}\\([\\s\\S]*?\\n\\1}`).exec(page)[0]
+  const draw = new Function('agentIcon', `${source('agentLabel')}\n${source('agentLogo')}
+    return agent => agentLogo(agent, agentLabel(agent).provider)`)((name, label) => ({ name, label, dataset: {} }))
+
+  it.each([['claude', 'Claude Code'], ['codex', 'Codex'], ['antigravity', 'Antigravity']])('draws the %s mark', (kind, label) => {
+    expect(draw({ kind, id: kind + '-1' })).toEqual({ name: kind, label, dataset: { kind } })
   })
 })
