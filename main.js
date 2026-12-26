@@ -1901,6 +1901,8 @@ const localAgentDeps = {
   history: () => agentHistory.list(),
   // Pictures a linked PC sends to an agent's chat (the chat view's own store)
   images: () => localTerminalClipboard,
+  // Run configurations a linked PC sees, starts and stops (src/pcLink/peerRuns.js)
+  runs: runPresets,
   async startAgent({ kind, cwd, isStillAllowed }) {
     await Promise.race([freshPath.refresh(), new Promise(resolve => setTimeout(resolve, FRESH_PATH_WAIT_MS))]);
     await agentMessages.ready();

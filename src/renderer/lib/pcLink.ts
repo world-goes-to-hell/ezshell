@@ -39,11 +39,43 @@ export interface PcLinkPlace {
 
 export interface PcLinkRemoteList {
   success: true
-  folders: Array<{ id: string; name: string; parentId: string | null }>
-  sessions: Array<{ id: string; name: string; folderId: string | null; folder: string; color: string | null }>
+  folders: Array<{ id: string; name: string; parentId: string | null; color: string | null; expanded: boolean }>
+  sessions: Array<{ id: string; name: string; folderId: string | null; folder: string; color: string | null; openTabs: { connected: number; disconnected: number } }>
   tabs: Array<{ id: string; name: string; folder: string | null; color: string | null; connected: boolean }>
   /** The agents running in its local terminals */
-  agents: Array<{ shellId: string; kind: 'claude' | 'codex' | 'antigravity'; name: string; role: string | null; status: string; folder: string | null; waitingApproval: boolean }>
+  agents: Array<{ shellId: string; kind: 'claude' | 'codex' | 'antigravity'; name: string; role: string | null; status: string; folder: string | null; waitingApproval: boolean; work: string | null }>
+  /** Its local work tree: a card per project, a row per worktree. An agent's `work` is a worktree id. */
+  works: PcLinkWork[]
+}
+
+export interface PcLinkWork {
+  id: string
+  name: string
+  hue: number
+  color: string
+  isRepo: boolean
+  /** A nested repository of the card before it */
+  isNested: boolean
+  worktrees: Array<{ id: string; name: string; branch: string | null; runs?: PcLinkRun[] }>
+}
+
+/** A saved run configuration of the other PC: its name and state, never its command */
+export interface PcLinkRun {
+  id: string
+  name: string
+  status: 'idle' | 'preparing' | 'starting' | 'running' | 'stopped' | 'crashed'
+}
+
+export type PcLinkRunAction = 'start' | 'restart' | 'stop'
+
+/** What this PC's window tells main about its own work tree; the folders stay on this PC */
+export interface PcLinkWorkSnapshot {
+  name: string
+  hue: number
+  color: string
+  isRepo: boolean
+  isNested: boolean
+  worktrees: Array<{ path: string; branch: string | null }>
 }
 
 /** What a tab on a linked PC is opened with: the other PC makes the SSH connection */

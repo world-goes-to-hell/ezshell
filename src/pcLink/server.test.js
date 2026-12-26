@@ -47,7 +47,7 @@ function fakeShells() {
   }
 }
 
-async function startServer({ locked = { value: false }, authTimeoutMs, perAddress } = {}) {
+async function startServer({ locked = { value: false }, authTimeoutMs, perAddress, runs } = {}) {
   const store = makeStore()
   const shells = fakeShells()
   const tabInput = []
@@ -75,6 +75,7 @@ async function startServer({ locked = { value: false }, authTimeoutMs, perAddres
   }
   const backend = {
     agents,
+    runs,
     list: () => ({ folders: [], sessions: [{ id: 's1', name: '운영' }], tabs: [] }),
     shells,
     tabs: {
@@ -131,6 +132,22 @@ const read = (channel, until) => new Promise((resolve) => {
 })
 
 describe('PC link server', () => {
+  it('passes only a complete run request on, and answers one without arguments', async () => {
+    const calls = []
+    const target = await startServer({ runs: { act: async (treeId, presetId, action) => (calls.push([action, treeId, presetId]), { ok: Boolean(presetId) }) } })
+    const home = await link(target)
+    const conn = await connect(target, { privateKey: home.secrets().userKey })
+    const run = (command) => new Promise((resolve, reject) => conn.exec(command, (err, channel) => (err ? reject(err) : resolve(read(channel, '}')))))
+
+    expect(await run('ezshell-run start tree-1 p-1')).toBe('{"ok":true}')
+    expect(calls).toEqual([['start', 'tree-1', 'p-1']])
+    await expect(run('ezshell-run')).rejects.toThrow()
+
+    target.locked.value = true
+    await expect(run('ezshell-run start tree-1 p-1')).rejects.toThrow()
+    expect(calls).toHaveLength(1)
+  })
+
   it('makes the key again when the generator gives one that cannot be read', () => {
     const good = generateKey()
     const made = [{ public: 'ssh-ed25519 AAAA', private: 'broken' }, good]

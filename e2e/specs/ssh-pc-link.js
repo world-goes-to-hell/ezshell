@@ -1,5 +1,6 @@
-// PC linking between two real apps: the runner's app (A, "home") and a second one this spec starts
-// (B, "office"), both with throwaway profiles. A reaches B "over SSH" through the test server, which
+// PC linking between two real apps this spec starts (A, "home", and B, "office"), both with throwaway
+// profiles and link ports of their own: an installed ezShell with linking on may hold the default port.
+// The runner's app is left alone. A reaches B "over SSH" through the test server, which
 // stands for B's SSH server. After linking once from A: each opens the other's saved session in a
 // tab, A continues B's open tab and the chat of an agent running in a local tab of B (a fake Claude:
 // e2e/support/agentChatApp.js), and removing the link cuts it off.
@@ -13,17 +14,17 @@ const { check, finish } = createChecks()
 
 const ROOT = path.resolve(__dirname, '../..')
 const B_PORT = Number(process.env.E2E_SECOND_PORT) || 9334
+const A_PORT = B_PORT + 1
 const port = Number(process.env.E2E_SSH_PORT)
 const session = (id, name) => ({ id, name, host: '127.0.0.1', port, username: 'tester', authType: 'password', password: 'x', icon: 'server' })
 
-async function startSecondApp() {
+async function startApp(debugPort, linkPort) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-e2e-pc-link-b-'))
-  // Its own link port: both apps run on this PC
-  fs.writeFileSync(path.join(profile, 'pc-link.json'), JSON.stringify({ port: 8725 }))
+  fs.writeFileSync(path.join(profile, 'pc-link.json'), JSON.stringify({ port: linkPort }))
   const packaged = process.env.E2E_APP
   const child = spawn(packaged || require('electron'), [
     ...(packaged ? [] : [path.join(ROOT, 'e2e/support/agentChatApp.js')]),
-    `--remote-debugging-port=${B_PORT}`, `--user-data-dir=${profile}`,
+    `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'
   ], { cwd: ROOT, stdio: 'ignore', env: process.env })
   const stop = async () => {
@@ -37,10 +38,10 @@ async function startSecondApp() {
   return { stop, profile }
 }
 
-/** Attaches to the second app: the driver reads its address from E2E_CDP */
-async function connectSecond() {
+/** Attaches to an app this spec started: the driver reads its address from E2E_CDP */
+async function connectTo(debugPort) {
   const first = process.env.E2E_CDP
-  process.env.E2E_CDP = `http://127.0.0.1:${B_PORT}`
+  process.env.E2E_CDP = `http://127.0.0.1:${debugPort}`
   try {
     return await connect()
   } finally {
@@ -155,22 +156,31 @@ async function useServer(home) {
   }
 }
 
-/** Opens the linked PC in the sidebar and presses one of its entries */
+/** Picks a PC in the sidebar's tabs ('이 PC' or a linked one) */
+async function showPc(driver, name) {
+  const tab = `[...document.querySelectorAll('.pc-tab')].find(b => b.textContent === '${name}')`
+  if (!(await driver.until(`!!${tab}`, 15000))) return false
+  await driver.js(`${tab}.click()`)
+  return true
+}
+
+const doubleClick = (target) => `(${target}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`
+
+/** Connects to a saved session of the linked PC from its list in the sidebar, then shows this PC again */
 async function openEntry(driver, peerName, entryName) {
-  const head = `[...document.querySelectorAll('.linked-pc-name')].find(b => b.textContent.includes('${peerName}'))`
-  if (!(await driver.until(`!!${head}`, 15000))) return false
-  if ((await driver.js(`${head}.getAttribute('aria-expanded')`)) !== 'true') await driver.js(`${head}.click()`)
-  const entry = `[...document.querySelectorAll('.linked-pc-entries button')].find(b => b.textContent.includes('${entryName}'))`
+  if (!(await showPc(driver, peerName))) return false
+  const entry = `[...document.querySelectorAll('.peer-view [data-peer-session]')].find(row => row.textContent.includes('${entryName}'))`
   if (!(await driver.until(`!!${entry}`, 20000))) return false
-  await driver.js(`${entry}.click()`)
+  await driver.js(doubleClick(entry))
   return true
 }
 
 ;(async () => {
-  const second = await startSecondApp()
+  const second = await startApp(B_PORT, await freePort())
+  const first = await startApp(A_PORT, await freePort())
   try {
-    const home = await connect()
-    const office = await connectSecond()
+    const home = await connectTo(A_PORT)
+    const office = await connectTo(B_PORT)
     await prepare(home, '회사 PC 접속', 'e2e-to-office')
     await prepare(office, '사내 서버', 'e2e-inner')
 
@@ -196,6 +206,7 @@ async function openEntry(driver, peerName, entryName) {
     await unlock(home)
 
     check('home sees the session saved on office', await openEntry(home, 'office', '사내 서버'))
+    check('in the place of its own list, which is hidden meanwhile', await home.js(`getComputedStyle(document.querySelector('.sidebar-content > .sidebar-lists')).display === 'none' && !!document.querySelector('.peer-view .session-list')`))
     check('and a tab to it runs a shell through office', await home.until(`${tabs}.some(t => t.textContent.includes('사내 서버 · office')) && ${screenText}.includes('fake shell')`, 30000))
     await home.shot('ssh-pc-link-2-home-tab')
     await useServer(home)
@@ -204,16 +215,20 @@ async function openEntry(driver, peerName, entryName) {
     check('and a tab to it runs a shell through home', await office.until(`${tabs}.some(t => t.textContent.includes('회사 PC 접속 · home')) && ${screenText}.includes('fake shell')`, 30000))
 
     // Office's own open tab, continued from home
+    // Home may already list a tab office left open before (main keeps it across a page reload)
+    const openTabs = `[...document.querySelectorAll('.peer-open-tabs [role="treeitem"]')]`
+    const listedBefore = await home.js(`${openTabs}.length`)
     check('office opens a tab of its own', await connectSsh(office))
     const officeTab = await office.js(`document.querySelector('.terminal-tab.active')?.dataset.tabId`)
     await call(office, `sshSend('${officeTab}', 'echo from-office\\r')`)
     await sleep(800)
-    const head = `[...document.querySelectorAll('.linked-pc-refresh')][0]`
-    await home.js(`${head}?.click()`)
-    const openTab = `(() => { const rows = [...document.querySelectorAll('.linked-pc-entries > li')]; const end = rows.findIndex(row => row.textContent === '저장 세션'); return rows[end - 1]?.querySelector('button') })()`
-    check('home lists the tab office has open', await home.until(`!!(${openTab})`, 15000))
+    await showPc(office, '이 PC')
+    await home.js(`document.querySelector('.peer-refresh')?.click()`)
+    // Tabs are listed in the order they were opened: the new one is the last
+    const openTab = `${openTabs}.at(-1)`
+    check('home lists the tab office has open', await home.until(`${openTabs}.length > ${listedBefore}`, 15000))
     const before = await home.js(`${tabs}.length`)
-    await home.js(`(${openTab}).click()`)
+    await home.js(doubleClick(openTab))
     check('home continues it, with what was already on its screen', await home.until(`${tabs}.length === ${before} + 1 && ${screenText}.includes('from-office')`, 30000))
     await home.js(`${PANEL}?.querySelector('.terminal-container .xterm-helper-textarea')?.focus()`)
     await home.type('echo from-home')
@@ -227,6 +242,8 @@ async function openEntry(driver, peerName, entryName) {
       const agent = officeAgent(second.profile)
       const work = path.join(second.profile, 'office-work')
       fs.mkdirSync(work, { recursive: true })
+      // Office has the folder as local work: home draws the same card
+      await office.js(`localStorage.setItem('ezshell.localProjects', ${JSON.stringify(JSON.stringify([work]))}); window.dispatchEvent(new Event('ezshell:local-projects-changed'))`)
       await openLocalAgent(office, 'claude', work)
       check('office runs a Claude in a local tab', await office.until(`document.body.textContent.includes('fixture ready: claude-1')`, 30000))
       agent.say('a1', 'assistant', '어디까지 **할까요?**')
@@ -234,13 +251,39 @@ async function openEntry(driver, peerName, entryName) {
 
       await home.send('Page.bringToFront')
       await home.send('Emulation.setFocusEmulationEnabled', { enabled: true })
-      const entry = `[...document.querySelectorAll('.linked-pc-entries button')].find(b => b.textContent.includes('office-work'))`
+      const workCard = `document.querySelector('.peer-view [data-peer-work="office-work"]')`
+      const entry = `${workCard}?.querySelector('.local-worktree-open')`
       const listed = await waitFor(async () => {
-        await home.js(`document.querySelector('.linked-pc-refresh')?.click()`)
+        await home.js(`document.querySelector('.peer-refresh')?.click()`)
         await sleep(600)
-        return home.js(`!!${entry}`)
+        return home.js(`!!${workCard}?.querySelector('.local-agent-chip')`)
       }, 20)
-      check('home lists office\'s agent', listed === true)
+      check('home lists office\'s agent in the card of its work', listed === true)
+      check('without a path of office', await home.js(`!document.querySelector('.peer-view').outerHTML.includes(${JSON.stringify(path.basename(second.profile))})`))
+
+      // Office's run configuration, shown in the card and run from home once office confirmed its command
+      fs.writeFileSync(path.join(work, 'serve.cjs'), 'require("fs").appendFileSync("served.txt", "x"); setInterval(() => {}, 1000)')
+      const folder = JSON.stringify(work)
+      const saved = await office.js(`window.electronAPI.runPresetsSave(${folder}, { name: '백엔드', relative: '.', kind: 'custom', command: ${JSON.stringify(`& "${process.execPath}" serve.cjs`)}, notify: false })`)
+      const run = `document.querySelector('.peer-view [data-peer-run="백엔드"]')`
+      const starts = () => fs.existsSync(path.join(work, 'served.txt')) ? fs.readFileSync(path.join(work, 'served.txt'), 'utf8').length : 0
+      await home.js(`document.querySelector('.peer-refresh')?.click()`)
+      check('home sees the run configuration of office in the card', Boolean(saved?.preset) && await home.until(`!!${run}`, 20000), JSON.stringify(saved)?.slice(0, 200))
+      await home.js(`${run}.querySelector('[data-action="start"]').click()`)
+      check('a command office never confirmed does not run from home', await home.until(`document.body.textContent.includes('그 PC 에서 한 번 실행해')`, 15000) && starts() === 0)
+      const id = JSON.stringify(saved?.preset?.id)
+      const confirmed = await office.js(`window.electronAPI.runPresetStart(${folder}, ${id}).then(() => window.electronAPI.runPresetStart(${folder}, ${id}, { confirmCustom: true }))`)
+      check('office runs it once, confirming the command', await waitFor(() => starts() === 1, 200) === true, JSON.stringify(confirmed)?.slice(0, 300))
+      await home.js(`document.querySelector('.peer-refresh')?.click()`)
+      check('home shows it running', await home.until(`${run}?.dataset.status === 'running' || ${run}?.dataset.status === 'starting'`, 20000))
+      await home.shot('ssh-pc-link-13-peer-run')
+      await home.js(`${run}.querySelector('[data-action="stop"]').click()`)
+      check('home stops it on office', await home.until(`${run}?.dataset.status === 'stopped'`, 30000))
+      await home.js(`${run}.querySelector('[data-action="start"]').click()`)
+      check('and starts it again from home', await waitFor(() => starts() === 2, 200) === true, String(starts()))
+      await home.until(`${run}?.querySelector('[data-action="stop"]')?.disabled === false`, 20000)
+      await home.js(`${run}.querySelector('[data-action="stop"]').click()`)
+      check('before stopping it for good', await home.until(`${run}?.dataset.status === 'stopped'`, 30000))
       await home.js(`(${entry})?.click()`)
       const chat = `document.querySelector('.peer-chat')`
       check('home shows its conversation', await home.until(`!!${chat}?.querySelector('.agent-chat-md strong') && ${chat}.textContent.includes('어디까지')`, 20000))
@@ -307,11 +350,11 @@ async function openEntry(driver, peerName, entryName) {
       const officeFront = () => office.js(`document.querySelector('.terminal-tab.active')?.dataset.tabId`)
       const front = await officeFront()
       const officeTabs = await office.js(`${tabs}.length`)
-      await home.js(`document.querySelector('.linked-pc-refresh')?.click()`)
-      const add = `document.querySelector('.linked-pc-agents button')`
+      await home.js(`document.querySelector('.peer-refresh')?.click()`)
+      const add = `document.querySelector('.peer-new')`
       check('home offers a new task on office', await home.until(`!!${add}`, 15000))
       await home.js(`${add}.click()`)
-      const startClaude = `[...document.querySelectorAll('.linked-pc-place button')].find(b => b.textContent === 'Claude')`
+      const startClaude = `[...document.querySelectorAll('.peer-place button')].find(b => b.textContent === 'Claude')`
       check('with the folders office works in, by name only', await home.until(`!!(${startClaude})`, 20000))
       await home.shot('ssh-pc-link-7-new-agent')
       await home.js(`(${startClaude}).click()`)
@@ -353,7 +396,7 @@ async function openEntry(driver, peerName, entryName) {
     const peers = (await call(office, `pcLinkStatus()`)).peers
     await call(office, `pcLinkRemove('${peers[0].id}')`)
     await sleep(1500)
-    check('after office removes the link, home has no linked PC', await home.until(`document.querySelectorAll('.linked-pc').length === 0`, 15000))
+    check('after office removes the link, home has no linked PC', await home.until(`document.querySelectorAll('.pc-tab').length === 0 && !document.querySelector('.peer-view')`, 15000))
     if (windowsBuild) check('and the chat says it lost the other PC', await home.until(`!!document.querySelector('.peer-chat-closed') && document.querySelector('.peer-chat textarea').disabled`, 15000))
 
     for (const [name, driver] of [['home', home], ['office', office]]) {
@@ -361,6 +404,7 @@ async function openEntry(driver, peerName, entryName) {
       check(`${name}: no console errors`, problems.length === 0, problems.join(' | '))
     }
   } finally {
+    await first.stop()
     await second.stop()
   }
   finish()

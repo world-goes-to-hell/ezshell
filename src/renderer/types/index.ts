@@ -1,5 +1,5 @@
 import type { PeerChatFrame } from '../lib/peerChat'
-import type { PcLinkResult, PcLinkStatus, PcLinkVia, PcLinkAgentKind, PcLinkPlace, PcLinkRemoteList } from '../lib/pcLink'
+import type { PcLinkResult, PcLinkStatus, PcLinkVia, PcLinkAgentKind, PcLinkPlace, PcLinkRemoteList, PcLinkWorkSnapshot, PcLinkRunAction } from '../lib/pcLink'
 import type { RootSwitchOutcome } from '../lib/rootSwitch'
 import type { DesktopPointerConfig } from '../lib/pointerDesktop'
 import type { ChatLinkPreviewResult } from './chatLinkPreview'
@@ -2137,6 +2137,8 @@ declare global {
       pcLinkAdd?: (link: string, via: { kind: PcLinkVia; sessionId: string | null }, otp: string) => Promise<PcLinkResult<PcLinkStatus>>
       pcLinkRemove?: (peerId: string) => Promise<PcLinkResult<PcLinkStatus>>
       pcLinkPeerList?: (peerId: string) => Promise<PcLinkResult<PcLinkRemoteList>>
+      pcLinkSetWorks?: (projects: PcLinkWorkSnapshot[]) => Promise<PcLinkResult<{ success: true }>>
+      pcLinkRun?: (peerId: string, treeId: string, presetId: string, action: PcLinkRunAction) => Promise<PcLinkResult<{ success: true }>>
       pcLinkPlaces?: (peerId: string) => Promise<PcLinkResult<{ success: true; places: PcLinkPlace[] }>>
       pcLinkStart?: (peerId: string, kind: PcLinkAgentKind, key: string) => Promise<PcLinkResult<{ success: true; shellId: string }>>
       pcLinkChatOpen?: (peerId: string, shellId: string, chatId: string) => Promise<PcLinkResult<{ success: true }>>

@@ -90,6 +90,7 @@ const pairPeer = (conn, body) => request(conn, 'ezshell-pair', body)
 /** Where the other PC lets a new agent start, and starting one there */
 const listPlaces = (conn) => request(conn, 'ezshell-places')
 const startPeerAgent = (conn, kind, key) => request(conn, `ezshell-start ${kind} ${key}`)
+const runPeerPreset = (conn, action, treeId, presetId) => request(conn, `ezshell-run ${action} ${treeId} ${presetId}`)
 /** Asks the other PC to drop this one; a PC that cannot be reached keeps a record that no longer works */
 const unpairPeer = (conn) => new Promise((resolve) => {
   conn.exec('ezshell-unpair', (err, channel) => {
@@ -114,4 +115,4 @@ function openChat(conn, shellId, { onMessage, onClose }) {
   })
 }
 
-module.exports = { connectPeer, openChat, listPeer, pairPeer, unpairPeer, openChannel, listPlaces, startPeerAgent, MESSAGES }
+module.exports = { connectPeer, openChat, listPeer, pairPeer, unpairPeer, openChannel, listPlaces, startPeerAgent, runPeerPreset, MESSAGES }

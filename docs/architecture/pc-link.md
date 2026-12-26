@@ -6,8 +6,9 @@
 
 ## 파일
 
-- `src/pcLink/`: `controller.js`(main 연결·IPC), `server.js`(상대 PC 를 받는 SSH 서버), `client.js`(상대 PC 에 붙기), `routes.js`(닿는 방법), `store.js`(신원·연동 목록·등록 코드), `link.js`(연동 링크), `proxy.js`(대상 서버 채널 중계), `agentPlaces.js`(새 에이전트를 시작할 수 있는 폴더). `server.js` 는 Electron 에 기대지 않고 뒷단(목록·셸·탭)을 주입받는다 (리눅스 데몬에서 다시 쓰기 위한 것). `src/forwardClaims.js` 는 연동 PC 가 연 원격 포워딩 포트를 표시해 `ipc/portForward.js` 가 그 접속을 가로채지 않게 한다.
-- 화면: `components/PcLink/PcLinkSettings.tsx`(설정), `LinkedPcList.tsx`(사이드바의 연동한 PC), `lib/pcLink.ts`.
+- `src/pcLink/`: `controller.js`(main 연결·IPC), `server.js`(상대 PC 를 받는 SSH 서버), `client.js`(상대 PC 에 붙기), `routes.js`(닿는 방법), `store.js`(신원·연동 목록·등록 코드), `link.js`(연동 링크), `proxy.js`(대상 서버 채널 중계), `agentPlaces.js`(새 에이전트를 시작할 수 있는 폴더), `workTree.js`(로컬 작업 트리를 상대에게 보낼 모양으로), `peerRuns.js`(상대가 보고 켜고 끄는 실행 구성). `server.js` 는 Electron 에 기대지 않고 뒷단(목록·셸·탭)을 주입받는다 (리눅스 데몬에서 다시 쓰기 위한 것). `src/forwardClaims.js` 는 연동 PC 가 연 원격 포워딩 포트를 표시해 `ipc/portForward.js` 가 그 접속을 가로채지 않게 한다.
+- 화면: `components/PcLink/PcLinkSettings.tsx`(설정), `PcTabs.tsx`·`PeerSidebar.tsx`·`PeerSessionList.tsx`·`PeerWorkList.tsx`·`PeerRuns.tsx`·`peerAgents.tsx`(사이드바), `lib/pcLink.ts`.
+- 상대에게 보낼 작업 트리: `hooks/usePublishWorkTree.ts` 가 연동한 PC 가 있는 동안 이 PC 사이드바의 작업·워크트리·하위 저장소와 카드 색을 main 에 알린다 (`pc-link-set-works`, 계산은 `lib/pcLinkWorks.ts`).
 - AI 작업: `chatChannel.js`(받는 쪽, 채팅 하나를 JSON 줄로), `lines.js`, `chatFrames.js`(받은 프레임 거르기), 화면은 `PeerChatTab.tsx`, `usePeerImages.ts`(이미지 첨부), `lib/peerChat.ts`. 탭 정보는 `TerminalInfo.remoteAgent` 이고 셸도 연결도 없는 탭이다 (닫으면 보기만 닫힌다).
 - 상대 PC 의 탭은 `connectConfig.pcLink = { peerId, kind: 'session' | 'tab', id }` 인 SSH 탭이다. `src/ipc/sshSessions.js` 가 접속·재접속 때 `pcLink.openShell` 로 `{ conn, stream }` 을 받아 일반 SSH 탭과 같은 코드로 다룬다. `savedSessionId` 가 없어 재시작 때 탭 복원, 접속 이력, 통계에는 들어가지 않는다.
 
@@ -29,7 +30,23 @@
 
 ## 채널
 
-`exec` 만 받는다: `ezshell-list`, `ezshell-open <세션 id>`(PTY, 같은 연결의 뒤이은 `shell` 요청은 같은 대상을 하나 더 연다), `ezshell-tab <탭 id>`, `ezshell-chat <셸 id>`, `ezshell-places`, `ezshell-start <claude|codex> <장소 키>`, `ezshell-pair`, `ezshell-unpair`.
+`exec` 만 받는다: `ezshell-list`, `ezshell-open <세션 id>`(PTY, 같은 연결의 뒤이은 `shell` 요청은 같은 대상을 하나 더 연다), `ezshell-tab <탭 id>`, `ezshell-chat <셸 id>`, `ezshell-places`, `ezshell-start <claude|codex> <장소 키>`, `ezshell-run <start|restart|stop> <워크트리 id> <구성 id>`, `ezshell-pair`, `ezshell-unpair`.
+
+## 사이드바
+
+- 연동한 PC 가 있으면 제목 아래에 `이 PC / 상대 PC` 탭이 생긴다. 상대 PC 를 고르면 그 PC 의 것만, 이 PC 의 목록과 같은 자리에 같은 클래스로 그린다: 켜 둔 탭과 세션 트리(폴더 색·접힘·검색), 로컬 작업 카드(색·브랜치·워크트리·하위 저장소·에이전트 줄·실행 구성).
+- 이 PC 의 목록은 지우지 않고 CSS 로 숨긴다 (`.sidebar-content[data-pc='peer']`). 마운트를 풀면 그 안에서 듣던 것(실행 구성 제안 등)이 끊긴다.
+- 바꾸면 안 되는 것: 상대 PC 의 행에는 이 PC 의 행이 쓰는 `data-session-id`·`data-local-session-id` 를 붙이지 않는다 (가져온 세션은 두 PC 의 id 가 같을 수 있다). `data-peer-*` 를 쓴다.
+- 편집(세션 수정·폴더 이동·작업 폴더 등록·브랜치 변경)은 그 PC 의 것이라 두지 않는다. 에이전트가 없는 로컬 터미널은 입력 경로가 없으므로 목록에 없다.
+- 목록은 고른 동안 10초마다, 그리고 새로 고침 때 다시 읽는다. 다시 읽기가 실패하면 마지막 것을 남기고 이유를 위에 보인다.
+
+## 실행 구성
+
+- 받는 PC 에 **저장된 구성**의 이름과 상태만 보낸다. 명령·경로·환경 변수는 보내지 않는다. 구성을 만들거나 고치는 길은 없다.
+- 그 PC 에서 한 번도 확인하지 않은 명령(직접 입력 명령, 의존성 설치)은 실행되지 않고 `그 PC 에서 한 번 실행해 주세요` 라고 답한다. 확인 대화 상자를 원격에서 대신 누르는 길을 만들지 않는다.
+- `start` 는 카드의 실행과 같이 기동 순서의 앞 단계를 확인한다. 앞 단계가 꺼져 있으면 이름을 알리고 켜지 않는다.
+- 실패 이유에는 경로가 들어갈 수 있어 보내지 않는다.
+- 연동을 끄거나 앱을 잠그면 준비 중이던 원격 시작도 멈춘다. 다만 이미 시작한 Tomcat 의 기동 전 빌드는 잠금만 확인하므로, 빌드 중에 해제해도 그 요청의 서버는 뜬다 (요청을 받을 때는 허용 상태였다).
 
 ## 대상 서버 채널 중계
 
@@ -58,7 +75,7 @@
 ## 바꾸면 안 되는 것
 
 - 로컬 터미널 직접 입력 경로를 더하지 않는다 (CLAUDE.md 의 공통 보안 규칙).
-- 상대 PC 로 보내는 목록에는 이름·폴더·색·상태만 넣는다. 주소, 계정, 비밀번호, 키는 보내지 않는다.
+- 상대 PC 로 보내는 목록에는 이름·폴더 이름·색·상태·브랜치와 불투명 id 만 넣는다. 주소, 계정, 비밀번호, 키, 이 PC 의 경로, 실행 명령은 보내지 않는다.
 - 상대 PC 에 있는 연동 탭은 다시 다른 PC 에 내주지 않는다 (`main.js` 의 `sshTabs.list` 의 `linked`).
 - 앱이 잠기면 듣기를 닫고 모든 연결과 셸을 끊는다. 해제한 PC 는 즉시 끊는다. `pc-link-*` IPC 는 본창의 주 프레임과 잠금 해제 상태에서만 받는다.
 - 기록 `userData/pc-link.log` 에는 입력과 출력을 남기지 않는다.
@@ -81,4 +98,4 @@
 
 ## 시험
 
-`npx vitest run src/pcLink src/renderer/lib/peerChat.test.ts`, `npm run e2e -- ssh-pc-link` (임시 프로필의 앱 두 개를 띄우고 시험 sshd 를 거쳐 연동한다. 두 번째 앱은 가짜 Claude 가 있는 `e2e/support/agentChatApp.js` 로 띄운다. Tailscale 직접 방식은 자동 시험이 없다). 첫 번째 앱은 기본 포트 8724 를 쓰므로, 이 PC 의 설치본이 PC 연동을 켠 채 떠 있으면 `home turns linking on` 이 실패한다.
+`npx vitest run src/pcLink src/renderer/lib/peerChat.test.ts src/renderer/lib/pcLinkWorks.test.ts`, `npm run e2e -- ssh-pc-link` (임시 프로필의 앱 두 개를 띄우고 시험 sshd 를 거쳐 연동한다. 두 번째 앱은 가짜 Claude 가 있는 `e2e/support/agentChatApp.js` 로 띄운다. Tailscale 직접 방식은 자동 시험이 없다). 두 앱 모두 빈 포트를 골라 쓰므로, 이 PC 의 설치본이 PC 연동을 켠 채 떠 있어도 돌 수 있다 (실행기가 띄운 앱은 쓰지 않는다).

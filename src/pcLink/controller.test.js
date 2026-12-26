@@ -219,12 +219,58 @@ function officeAgents() {
 }
 
 describe('PC link agent chats', () => {
+  it('shows the other PC\'s work tree with its agents placed in it, without a path', async () => {
+    const office = officeAgents()
+    const pcs = await linkThrough('ssh', [], office.deps)
+    const peer = await firstPeer(pcs.home)
+    const work = { name: 'app', hue: 120, color: '#22c55e', isRepo: true, worktrees: [{ path: 'D:/work/app', branch: 'main' }] }
+    expect(await pcs.office.call('pc-link-set-works', { projects: [work] })).toEqual({ success: true })
+
+    const list = await pcs.home.call('pc-link-peer-list', { peerId: peer.id })
+
+    expect(list.works).toHaveLength(1)
+    expect(list.works[0]).toMatchObject({ name: 'app', color: '#22c55e', isRepo: true, worktrees: [{ name: 'app', branch: 'main' }] })
+    expect(list.agents[0].work).toBe(list.works[0].worktrees[0].id)
+    expect(JSON.stringify(list)).not.toContain('D:/work')
+  })
+
+  it('shows the other PC\'s run configurations and starts one there, without its command or path', async () => {
+    const office = officeAgents()
+    const started = []
+    let stillAllowed = null
+    office.deps.runs = {
+      projectOf: async (folder) => ({ folder }),
+      summary: () => [{ id: 'p-1', name: '백엔드', status: 'idle' }],
+      startOne: async (project, id, choice, allowed) => { started.push([project.folder, id]); stillAllowed = allowed; return { ok: true } },
+      act: async () => ({ ok: true })
+    }
+    const pcs = await linkThrough('ssh', [], office.deps)
+    const peer = await firstPeer(pcs.home)
+    await pcs.office.call('pc-link-set-works', { projects: [{ name: 'app', hue: 1, color: '#22c55e', isRepo: true, worktrees: [{ path: 'D:/work/app', branch: 'main' }] }] })
+
+    const tree = (await pcs.home.call('pc-link-peer-list', { peerId: peer.id })).works[0].worktrees[0]
+    expect(tree.runs).toEqual([{ id: 'p-1', name: '백엔드', status: 'idle' }])
+
+    const request = { peerId: peer.id, treeId: tree.id, presetId: 'p-1', action: 'start' }
+    expect(await pcs.home.call('pc-link-run', request)).toEqual({ success: true })
+    expect(started).toEqual([['D:/work/app', 'p-1']])
+    for (const wrong of [{ action: 'delete' }, { presetId: 'p 1; x' }, { treeId: 'short' }, { presetId: 'p-2' }]) {
+      expect(await pcs.home.call('pc-link-run', { ...request, ...wrong })).toMatchObject({ success: false })
+    }
+    expect(started).toHaveLength(1)
+
+    // A start still being prepared stops once linking is turned off there
+    expect(stillAllowed()).toBe(true)
+    await pcs.office.call('pc-link-set-enabled', { enabled: false })
+    expect(stillAllowed()).toBe(false)
+  })
+
   it('lists the other PC\'s agents and continues one, without its path or a way into the shell', async () => {
     const office = officeAgents()
     const pcs = await linkThrough('ssh', [], office.deps)
     const peer = await firstPeer(pcs.home)
     const list = await pcs.home.call('pc-link-peer-list', { peerId: peer.id })
-    expect(list.agents).toEqual([{ shellId: 'local:1', kind: 'claude', name: 'Claude Code 1', role: null, status: 'idle', folder: 'app', waitingApproval: false }])
+    expect(list.agents).toEqual([{ shellId: 'local:1', kind: 'claude', name: 'Claude Code 1', role: null, status: 'idle', folder: 'app', waitingApproval: false, work: null }])
     expect(JSON.stringify(list)).not.toContain('D:/work')
 
     const chatId = '11111111-2222-4333-8444-555555555555'

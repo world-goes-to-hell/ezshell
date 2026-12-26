@@ -6,7 +6,8 @@ interface DotFlights {
 }
 
 function visibleSessionDots(sidebar: HTMLElement) {
-  const listBounds = sidebar.querySelector('.session-list')?.getBoundingClientRect()
+  // A linked PC's list and this PC's hidden one are both there: the drawn one
+  const listBounds = Array.from(sidebar.querySelectorAll('.session-list')).map(list => list.getBoundingClientRect()).find(bounds => bounds.width > 0)
   if (!listBounds) return []
   return Array.from(sidebar.querySelectorAll('.session-item.active')).flatMap(row => {
     const dot = row.querySelector<HTMLElement>('.session-dot, .session-tab-badge--connected .session-tab-badge-dot')

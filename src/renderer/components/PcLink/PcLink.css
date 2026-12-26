@@ -1,4 +1,4 @@
-/* PC linking: the settings fields, and the linked PCs under the session list */
+/* PC linking: the settings fields, and the linked PCs in the sidebar */
 .pc-link-field {
   display: flex;
   flex-direction: column;
@@ -64,109 +64,125 @@
   color: var(--text-muted);
 }
 
-.linked-pcs {
+/* The sidebar's PC tabs, and a linked PC's view in the places of this PC's lists. The lists there
+   use the classes of this PC's (SidebarTree.css, LocalTerminalList.css): only what is new is styled here */
+.pc-tabs {
+  display: flex;
   flex: none;
-  max-height: 40%;
-  overflow: auto;
-  padding: 4px 8px;
-  border-top: 1px solid var(--border);
+  gap: 2px;
+  margin: 8px 12px 0;
+  padding: 3px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
 }
 
-.sidebar[data-sidebar-section="local"] .linked-pcs {
+.pc-tab {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pc-tab span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-tab:hover {
+  color: var(--text-primary);
+}
+
+.pc-tab[aria-selected='true'] {
+  border-color: var(--border-strong);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.sidebar-content[data-pc='peer'] > :not(.sidebar-header, .pc-tabs, .peer-view, .sidebar-peek-switch) {
   display: none;
 }
 
-.linked-pc-head {
+.peer-view {
   display: flex;
-  align-items: center;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 8px;
 }
 
-.linked-pc-name,
-.linked-pc-entries button {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  padding: 4px 6px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+.sidebar[data-sidebar-section='local'] .peer-view > .sidebar-search {
+  display: none;
 }
 
-.linked-pc-name:hover,
-.linked-pc-entries button:hover:not(:disabled) {
-  background: var(--bg-hover);
-}
-
-.linked-pc-entries button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.linked-pc-name span,
-.linked-pc-entries button span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.linked-pc-entries button small {
-  margin-left: auto;
-  color: var(--text-muted);
-}
-
-.linked-pc-refresh {
-  display: flex;
-  padding: 4px;
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.linked-pc-entries {
+.peer-note {
   margin: 0;
-  padding: 0 0 4px 18px;
-  list-style: none;
-}
-
-.linked-pc-label,
-.linked-pc-note {
-  margin: 0;
-  padding: 4px 6px;
+  padding: 4px 12px;
   color: var(--text-muted);
   font-size: 0.85em;
 }
 
-/* "AI 작업" with its add button, and the folders of the other PC to start in */
-.linked-pc-agents {
+.peer-error {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px;
+  color: var(--text-secondary);
+  font-size: 0.85em;
 }
 
-.linked-pc-entries .linked-pc-agents button {
-  width: auto;
-  padding: 2px 4px;
+.peer-error span {
+  flex: 1;
+  min-width: 0;
 }
 
-.linked-pc-places {
+.peer-error button,
+.peer-place button {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.peer-error button:hover,
+.peer-place button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.peer-place button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The folders of the other PC a new agent can start in */
+.peer-places {
   padding: 2px 0 6px;
+  font-size: 12px;
 }
 
-.linked-pc-place {
+.peer-place {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 6px;
+  padding: 2px 8px;
 }
 
-.linked-pc-place span {
+.peer-place span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -174,10 +190,6 @@
   white-space: nowrap;
 }
 
-.linked-pc-entries .linked-pc-place button {
-  width: auto;
-  flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  font-size: 0.85em;
+.peer-open-tabs {
+  margin-bottom: 6px;
 }

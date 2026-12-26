@@ -3,7 +3,10 @@ import { RiAddFill, RiFolderFill, RiArrowLeftDoubleLine, RiArrowRightLine, RiPus
 import { motion } from 'framer-motion'
 import { SessionList } from './SessionList'
 import { LocalTerminalList } from './LocalTerminalList'
-import { LinkedPcList } from '../PcLink/LinkedPcList'
+import { PcTabs } from '../PcLink/PcTabs'
+import { PeerSidebar } from '../PcLink/PeerSidebar'
+import { usePcPeers } from '../../hooks/usePcPeers'
+import { usePublishWorkTree } from '../../hooks/usePublishWorkTree'
 import { SessionSearchBox } from './SessionSearchBox'
 import { useWorkingLocalTabs } from '../Terminal/AgentMessages'
 import { sessionSearchTerms, searchSessions, stepMatch } from '../../lib/sessionSearch'
@@ -89,6 +92,11 @@ export function Sidebar({ tabGroupView, localTabLabels, autoFolded, onNewConnect
     pendingFocus.current = 'toggle'
     openSidebarSection(section)
   }
+  // Whose sessions and work are shown: this PC's (null) or a linked PC's
+  const peers = usePcPeers()
+  const [pcId, setPcId] = useState<string | null>(null)
+  const peer = peers.find(item => item.id === pcId)
+  usePublishWorkTree(peers.length > 0)
   const workingTabs = useWorkingLocalTabs()
   const hasWorkingAgent = workingTabs.size > 0
   // Tabs of sessions tied to a local project count under local work (lib/sidebarRail.ts)
@@ -174,7 +182,7 @@ export function Sidebar({ tabGroupView, localTabLabels, autoFolded, onNewConnect
       {...peekHandlers}
     >
       <div className="sidebar-panel">
-        <div id="sidebar-content" className="sidebar-content" inert={isCompact || zenMode}>
+        <div id="sidebar-content" className="sidebar-content" data-pc={peer ? 'peer' : undefined} inert={isCompact || zenMode}>
           <div className="sidebar-header">
             <h2>{isLocalSection ? '로컬 작업' : activeSection ? 'SSH 세션' : '연결 목록'}</h2>
             <div className="sidebar-header-actions">
@@ -194,6 +202,9 @@ export function Sidebar({ tabGroupView, localTabLabels, autoFolded, onNewConnect
               </motion.button>
             </div>
           </div>
+          {peers.length > 0 && <PcTabs peers={peers} selectedId={peer?.id ?? null} onSelect={setPcId} />}
+          {peer && <PeerSidebar key={peer.id} peer={peer} isLocalSection={isLocalSection} />}
+          {/* This PC's lists stay mounted while a linked PC's are shown (hidden by PcLink.css) */}
           <div className="sidebar-actions">
             <motion.button
               className="btn-new-connection"
@@ -254,7 +265,6 @@ export function Sidebar({ tabGroupView, localTabLabels, autoFolded, onNewConnect
               onAddSession={onAddSession}
               onImportSession={onImportSession}
             />
-            <LinkedPcList />
             {onCloseTerminal && (
               <LocalTerminalList
                 tabLabels={localTabLabels}

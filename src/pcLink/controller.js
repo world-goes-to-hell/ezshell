@@ -9,11 +9,14 @@ const { createPcLinkStore, fingerprintOf, publicKeyBytes, cleanName, isPort } = 
 const { createPcLinkServer } = require('./server.js')
 const { createRoutes } = require('./routes.js')
 const { encodeLink, decodeLink } = require('./link.js')
-const { connectPeer, openChat, listPeer, pairPeer, unpairPeer, openChannel, listPlaces, startPeerAgent } = require('./client.js')
+const { connectPeer, openChat, listPeer, pairPeer, unpairPeer, openChannel, listPlaces, startPeerAgent, runPeerPreset } = require('./client.js')
 const { createAgentPlaces } = require('./agentPlaces.js')
+const { cleanWorkSnapshot, shareWorks } = require('./workTree.js')
+const { createPeerRuns } = require('./peerRuns.js')
+const { createProjectId } = require('../remoteAccess/projectId.js')
 const { isLocalFilePath } = require('../localKeyPath.js')
 const { cleanChatFrame } = require('./chatFrames.js')
-const { cleanPeerList, cleanPlaces, PLACE_KEY, AGENT_KINDS } = require('./peerList.js')
+const { cleanPeerList, cleanPlaces, PLACE_KEY, PRESET_ID, AGENT_KINDS } = require('./peerList.js')
 const { createRemoteShells } = require('../remoteAccess/shells.js')
 const { createTabMirror } = require('../remoteAccess/tabMirror.js')
 const { createAgentBridge } = require('../remoteAccess/agentBridge.js')
@@ -131,9 +134,34 @@ function registerPcLink({ ipcMain, userDataPath, sealer, hostKeys, isLocked, rea
       }
     }
   }
+  // The window's local work tree (folders stay here), and one opaque id per folder for the tree and the places
+  let workSnapshot = []
+  const folderKey = createProjectId()
+  const workList = () => {
+    const local = agentDeps?.shells()
+    const cwds = new Map((local?.list() ?? []).filter((entry) => !entry.exited).map((entry) => [entry.id, local.agentOf?.(entry.id)?.cwd ?? entry.cwd]))
+    return shareWorks({ projects: workSnapshot, agents: agents ? agents.list() : [], cwdOf: (id) => cwds.get(id), keyOf: folderKey })
+  }
+  // This PC's run configurations, by the worktrees of that tree
+  const peerRuns = agentDeps?.runs
+    ? createPeerRuns({
+        runs: agentDeps.runs,
+        folderOf: (treeId) => workSnapshot.flatMap((project) => project.worktrees).find((tree) => folderKey(tree.path) === treeId)?.path ?? null
+      })
+    : null
+  /** The list's work tree with each worktree's run configurations */
+  async function workListWithRuns() {
+    const shared = workList()
+    if (!peerRuns) return shared
+    const works = await Promise.all(shared.works.map(async (work) => ({
+      ...work,
+      worktrees: await Promise.all(work.worktrees.map(async (tree) => ({ ...tree, runs: await peerRuns.list(tree.id) })))
+    })))
+    return { ...shared, works }
+  }
   // New agents a linked PC may start here: in the folders this PC lists, with the CLI itself
   const places = agentDeps?.history && agentDeps.startAgent
-    ? createAgentPlaces({ shells: agentDeps.shells, history: agentDeps.history, isFolder: isLocalFolder })
+    ? createAgentPlaces({ shells: agentDeps.shells, history: agentDeps.history, isFolder: isLocalFolder, keyOf: folderKey })
     : null
   const starter = places && {
     places: places.list,
@@ -155,10 +183,13 @@ function registerPcLink({ ipcMain, userDataPath, sealer, hostKeys, isLocked, rea
     agents,
     starter,
     shells,
-    list: () => ({
+    runs: peerRuns && {
+      act: (treeId, presetId, action, isAllowed) => peerRuns.act(treeId, presetId, action, () => isAllowed() && isActive())
+    },
+    list: async () => ({
       ...sessionTree({ folders: readFolders(), sessions: readSessions(), expandedIds: readExpandedFolders(), openTabs: readOpenTabs() }),
       tabs: tabList({ tabs: openTabs(), sessions: readSessions(), folders: readFolders() }),
-      agents: agents ? agents.list() : []
+      ...await workListWithRuns()
     }),
     tabs: {
       attach: follow,
@@ -509,6 +540,17 @@ function registerPcLink({ ipcMain, userDataPath, sealer, hostKeys, isLocked, rea
       conn.end()
     }
   }
+
+  handle('pc-link-set-works', ({ projects }) => {
+    workSnapshot = cleanWorkSnapshot(projects)
+    return { success: true }
+  })
+
+  handle('pc-link-run', async ({ peerId, treeId, presetId, action }) => {
+    if (!['start', 'restart', 'stop'].includes(action) || !PLACE_KEY.test(treeId) || !PRESET_ID.test(presetId)) return { success: false, error: '요청이 올바르지 않습니다.' }
+    const reply = await askPeer(peerId, (conn) => runPeerPreset(conn, action, treeId, presetId))
+    return reply?.ok ? { success: true } : { success: false, error: typeof reply?.error === 'string' ? reply.error.slice(0, 200) : '실행 구성을 바꾸지 못했습니다.' }
+  })
 
   handle('pc-link-places', async ({ peerId }) => {
     const reply = await askPeer(peerId, listPlaces)

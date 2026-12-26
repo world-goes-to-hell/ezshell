@@ -648,6 +648,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   pcLinkAdd: (link, via, otp) => ipcRenderer.invoke('pc-link-add', { link, via, otp }),
   pcLinkRemove: (peerId) => ipcRenderer.invoke('pc-link-remove', { peerId }),
   pcLinkPeerList: (peerId) => ipcRenderer.invoke('pc-link-peer-list', { peerId }),
+  pcLinkSetWorks: (projects) => ipcRenderer.invoke('pc-link-set-works', { projects }),
+  pcLinkRun: (peerId, treeId, presetId, action) => ipcRenderer.invoke('pc-link-run', { peerId, treeId, presetId, action }),
   pcLinkPlaces: (peerId) => ipcRenderer.invoke('pc-link-places', { peerId }),
   pcLinkStart: (peerId, kind, key) => ipcRenderer.invoke('pc-link-start', { peerId, kind, key }),
   pcLinkChatOpen: (peerId, shellId, chatId) => ipcRenderer.invoke('pc-link-chat-open', { peerId, shellId, chatId }),

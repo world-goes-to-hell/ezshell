@@ -60,3 +60,7 @@
 분할된 탭은 목록에서 `N세션` 표지와 함께 그 아래에 배치 그림이 나오고, 칸을 누르면(방향키·Enter 로도) 그 탭으로 가서 그 칸의 셸에 키보드를 준다. 로컬 터미널 목록의 배치 그림(`PaneLayoutBadge`)과 같은 동작이고, 칸 이동·지금 칸 읽기·칸 위치는 `lib/paneFocus.ts`, 칸 모양은 `Sidebar/PaneMap.css` 를 함께 쓴다. 칸은 `DropdownMenu.Item` 이라 방향키가 닿는다. 지금 입력 중인 칸은 배지를 누르는 순간(`pointerdown`)에 읽는다: 목록이 열리면 포커스가 목록으로 가서 그 뒤에는 알 수 없다.
 별도 창으로 분리한 탭과 저장하지 않은 빠른 연결은 세지 않는다.
 세션 행이 Tooltip Trigger 라서 배지/목록의 이벤트가 포털을 통과해 행까지 올라간다. 처리 내용은 `docs/brain/2026-10-01-react-events-bubble-through-portals-into-tooltip-trigger.md` 참고.
+
+## 연동한 PC 의 사이드바
+
+연동한 PC 가 있으면 `이 PC / 상대 PC` 탭이 생기고, 상대 PC 의 목록은 같은 클래스로 따로 그린다. 세션 트리나 로컬 작업 카드의 마크업·클래스를 바꾸면 `components/PcLink/PeerSessionList.tsx`·`PeerWorkList.tsx` 도 함께 본다. 규칙은 [PC 연동](pc-link.md) 의 "사이드바" 절에 있다.

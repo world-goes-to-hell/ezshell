@@ -1268,8 +1268,12 @@ function createRunPresets({ store, file, getShells, getAgent, isLocked, javaHome
     return [...new Set(ids)].sort()
   }
 
+  /** Names and states of a project's presets, for a linked PC (src/pcLink/peerRuns.js) */
+  const summary = project => store.list(project.key)
+    .map(preset => ({ id: preset.id, name: preset.name, status: getRun(project, preset.id)?.state.status ?? idle().status }))
+
   return {
-    projectOf, act, save, remove, send, sendPreview, startOne, startAll, resumeBatch, stopAll, applySuggestion, dismissProposal, mavenPinStatus, changeMavenPin,
+    summary, projectOf, act, save, remove, send, sendPreview, startOne, startAll, resumeBatch, stopAll, applySuggestion, dismissProposal, mavenPinStatus, changeMavenPin,
     bundleSelection, presetSelection, holdKeptScratch, adoptRun, releaseKeptScratch,
     applySetup, refreshSetup,
     discardSetup(project, id, allowed) {

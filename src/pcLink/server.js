@@ -40,7 +40,7 @@ const MESSAGES = {
   tooManyRequests: '요청이 너무 잦습니다. 잠시 뒤에 다시 해 주세요.'
 }
 
-const COMMAND = /^ezshell-(list|open|tab|chat|places|start|pair|unpair)(?: ([^\u0000-\u001f]{1,200}))?$/
+const COMMAND = /^ezshell-(list|open|tab|chat|places|start|run|pair|unpair)(?: ([^\u0000-\u001f]{1,200}))?$/
 
 /**
  * @param {object} deps
@@ -231,9 +231,10 @@ function createPcLinkServer({ store, backend, onPair, onUnpair = () => {}, isLoc
     if (name === 'list') {
       const channel = accept()
       if (!channel) return undefined
-      channel.write(JSON.stringify({ name: store.name, ...backend.list() }))
-      channel.exit(0)
-      return channel.end()
+      return void Promise.resolve()
+        .then(() => backend.list())
+        .then((list) => answer(channel, isAllowed(client) ? { name: store.name, ...list } : {}))
+        .catch((err) => { log('error', { message: String(err.message).slice(0, 200) }); channel.close() })
     }
     if (name === 'unpair') {
       finish(accept(), 0)
@@ -244,6 +245,7 @@ function createPcLinkServer({ store, backend, onPair, onUnpair = () => {}, isLoc
     if (name === 'tab') return serveTab(client, argument, size, accept)
     if (name === 'chat') return followChat(client, argument, accept, reject)
     if (name === 'start') return backend.starter ? void serveStart(client, argument, accept) : reject()
+    if (name === 'run') return backend.runs ? void serveRun(client, argument, accept) : reject()
     // Kept for the connection: splitting the pane asks for a plain shell, which is the same session again
     client.sessionId = argument
     return void serveShell(client, argument, size, accept).catch((err) => log('error', { message: String(err.message).slice(0, 200) }))
@@ -280,6 +282,18 @@ function createPcLinkServer({ store, backend, onPair, onUnpair = () => {}, isLoc
     } catch (err) {
       answer(channel, { ok: false, error: String(err.message).slice(0, 200) })
     }
+  }
+
+  /** Starting or stopping one of this PC's run configurations: the chat requests' limit is shared */
+  async function serveRun(client, argument, accept) {
+    const channel = accept()
+    if (!channel) return
+    if (!takeChatRequest(client)) return answer(channel, { ok: false, error: MESSAGES.tooManyRequests })
+    const [action, treeId, presetId] = argument.split(' ')
+    const result = await backend.runs.act(treeId, presetId, action, () => isAllowed(client))
+      .catch(() => ({ ok: false }))
+    if (result.ok) log('run', { pc: client.peerName, action, treeId, presetId })
+    answer(channel, result)
   }
 
   /** peerId → { since, count } of the chat requests in the running minute */
