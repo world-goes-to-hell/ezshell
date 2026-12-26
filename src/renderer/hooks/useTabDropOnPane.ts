@@ -74,10 +74,10 @@ function hoverAt(draggingId: string, point: DragPoint, hasEdgeZones: boolean, he
   if (!source) return null
   const strip = underPointer.find(candidate => candidate.matches(TAB_STRIPS))
   const tabElement = tabAt(underPointer)
-  const mergeOnTab = (altKey || heldTab === tabElement) && !source.db && !source.browser && tabElement && tabElement.dataset.tabId !== draggingId
+  const mergeOnTab = (altKey || heldTab === tabElement) && !source.db && !source.browser && !source.remoteAgent && tabElement && tabElement.dataset.tabId !== draggingId
   if (strip instanceof HTMLElement && !mergeOnTab) return tabOrderAt(strip, draggingId, x)
   // A DB tab is never a pane: no marker at all rather than a refusal on every terminal it passes
-  if (source.db || source.browser) return null
+  if (source.db || source.browser || source.remoteAgent) return null
   // A held-over tab or an Alt-drop uses its first empty place or its largest pane.
   if (mergeOnTab) {
     const targetId = tabElement.dataset.tabId ?? ''
@@ -102,7 +102,7 @@ function hoverAt(draggingId: string, point: DragPoint, hasEdgeZones: boolean, he
   const element = underPointer.find(candidate => candidate.matches(PANES))
   if (!(element instanceof HTMLElement)) return null
   const targetId = Array.from(tabs.keys()).find(id => tabHost(id).contains(element))
-  if (!targetId || targetId === draggingId || tabs.get(targetId)?.db || tabs.get(targetId)?.browser) return null
+  if (!targetId || targetId === draggingId || tabs.get(targetId)?.db || tabs.get(targetId)?.browser || tabs.get(targetId)?.remoteAgent) return null
   const vacant = element.dataset.vacant
   const rect = element.getBoundingClientRect()
   const paneBox = { x: rect.left, y: rect.top, w: rect.width, h: rect.height }
@@ -166,7 +166,7 @@ export function useTabDropOnPane(draggingId: string | null, hasEdgeZones: boolea
       const tabs = useTerminalStore.getState().terminals
       const source = tabs.get(draggingId)
       const target = tab?.dataset.tabId ? tabs.get(tab.dataset.tabId) : undefined
-      if (!tab || tab.dataset.tabId === draggingId || !source || source.db || source.browser || !target || target.db || target.browser) return
+      if (!tab || tab.dataset.tabId === draggingId || !source || source.db || source.browser || source.remoteAgent || !target || target.db || target.browser || target.remoteAgent) return
       waiting = { tab, point }
       holdTimer = window.setTimeout(() => {
         if (!lastPoint || tabAt(document.elementsFromPoint(lastPoint.clientX, lastPoint.clientY)) !== tab) return

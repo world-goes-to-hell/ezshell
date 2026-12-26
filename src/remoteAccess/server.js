@@ -122,6 +122,7 @@ const STATIC = {
   '/tabs.js': ['tabs.js', 'text/javascript; charset=utf-8'],
   '/browser.js': ['browser.js', 'text/javascript; charset=utf-8'],
   '/agents.js': ['agents.js', 'text/javascript; charset=utf-8'],
+  '/agentQuestions.js': ['agentQuestions.js', 'text/javascript; charset=utf-8'],
   '/agents.css': ['agents.css', 'text/css; charset=utf-8'],
   '/sw.js': ['sw.js', 'text/javascript; charset=utf-8']
 }
@@ -602,6 +603,9 @@ function createAccessServer({ store, shells, listSessions, isLocked, approvals =
         }
         case 'chat-answer':
           return agentAction('chat-answer-result', shellId, {}, () => agents.answer(client.viewer, shellId, message.key, message.signature), 'chat-answer')
+        // Claude's question screen: the questions are the PC's own, only the choices come from the phone
+        case 'chat-questions':
+          return agentAction('chat-questions-result', shellId, {}, () => agents.answerQuestions(client.viewer, shellId, message.itemId, message.answers), 'chat-questions')
         case 'chat-interrupt':
           return agentAction('chat-interrupt-result', shellId, {}, () => agents.interrupt(client.viewer, shellId), 'chat-interrupt')
         default:
@@ -739,6 +743,7 @@ function createAccessServer({ store, shells, listSessions, isLocked, approvals =
         case 'chat-close':
         case 'chat-send':
         case 'chat-answer':
+        case 'chat-questions':
         case 'chat-interrupt':
           return handleAgents(message)
         default:

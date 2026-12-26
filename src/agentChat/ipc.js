@@ -752,4 +752,4 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
 }
 
 // The phone's chat (src/remoteAccess/agentBridge.js) uses the same checks and wording
-module.exports = { registerAgentChatIpc, cleanChatText, chatSendResult, CHAT_PROVIDERS, REASONS }
+module.exports = { registerAgentChatIpc, cleanChatText, chatPrompt, chatSendResult, CHAT_PROVIDERS, REASONS }

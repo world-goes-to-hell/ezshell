@@ -55,7 +55,10 @@ function releaseGuest(connections, stream) {
 function sameServer(a, b) {
   if (!a || !b) return false
   const jumpOf = (config) => (config.useJumpHost && config.jumpHost ? `${String(config.jumpHost).trim()}:${Number(config.jumpPort) || 22}` : '')
-  const key = (config) => JSON.stringify([config.host, Number(config.port) || 22, config.username, jumpOf(config)])
+  // A tab on a linked PC shows names, not an address: the PC and the entry tell them apart
+  const key = (config) => JSON.stringify(config.pcLink
+    ? ['pcLink', config.pcLink.peerId, config.pcLink.kind, config.pcLink.id]
+    : [config.host, Number(config.port) || 22, config.username, jumpOf(config)])
   return typeof a.host === 'string' && a.host !== '' && key(a) === key(b)
 }
 

@@ -1,0 +1,183 @@
+/* PC linking: the settings fields, and the linked PCs under the session list */
+.pc-link-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.pc-link-field :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.pc-link-field textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+}
+
+.pc-link-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pc-link-result code {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 72px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  word-break: break-all;
+  user-select: all;
+}
+
+.pc-link-peers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pc-link-peers li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.pc-link-peers li span {
+  flex: 1;
+  color: var(--text-muted);
+}
+
+.linked-pcs {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: 4px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar[data-sidebar-section="local"] .linked-pcs {
+  display: none;
+}
+
+.linked-pc-head {
+  display: flex;
+  align-items: center;
+}
+
+.linked-pc-name,
+.linked-pc-entries button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.linked-pc-name:hover,
+.linked-pc-entries button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.linked-pc-entries button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.linked-pc-name span,
+.linked-pc-entries button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linked-pc-entries button small {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.linked-pc-refresh {
+  display: flex;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.linked-pc-entries {
+  margin: 0;
+  padding: 0 0 4px 18px;
+  list-style: none;
+}
+
+.linked-pc-label,
+.linked-pc-note {
+  margin: 0;
+  padding: 4px 6px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+/* "AI 작업" with its add button, and the folders of the other PC to start in */
+.linked-pc-agents {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.linked-pc-entries .linked-pc-agents button {
+  width: auto;
+  padding: 2px 4px;
+}
+
+.linked-pc-places {
+  padding: 2px 0 6px;
+}
+
+.linked-pc-place {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+}
+
+.linked-pc-place span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linked-pc-entries .linked-pc-place button {
+  width: auto;
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  font-size: 0.85em;
+}

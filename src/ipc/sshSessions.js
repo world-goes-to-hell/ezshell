@@ -132,7 +132,66 @@ function registerSshSessionIpc(ctx) {
     return withHostKeyCheck({ store: hostKeyStore }, (verifierFor) => reconnectOnce(sessionId, connState, verifierFor));
   }
 
+  const isSuperseded = (sessionId, connState) => connectionStates.get(sessionId) !== connState || connState.state !== ConnectionState.RECONNECTING;
+
+  /** A tab's new shell after an automatic reconnect takes the place of the old one */
+  function resumeShell(sessionId, connState, conn, stream) {
+    const config = connState.config;
+    // Clean up old connection if exists
+    // (only this tab's channel when the old connection is shared with a tab made from a split shell)
+    const oldConn = sshConnections.get(sessionId);
+    closeSftpSession(sessionId);
+    if (oldConn) sharedConn.release(sshConnections, sessionId, oldConn);
+
+    const session = { conn, stream };
+    sshConnections.set(sessionId, session);
+    setupRemoteForwardHandler(sessionId, conn);
+    connState.retryCount = 0;
+    updateConnectionState(sessionId, ConnectionState.CONNECTED);
+
+    if (ctx.sessionLogger) ctx.sessionLogger.note(sessionId, '재연결됨');
+
+    stream.on('data', (data) => {
+      if (ctx.sessionLogger) ctx.sessionLogger.write(sessionId, data);
+      // A phone following this tab (remote access) gets the same output
+      ctx.tabOutput?.record(sessionId, data);
+      const targetWindow = getWindowForSession(sessionId);
+      if (targetWindow) {
+        targetWindow.webContents.send('ssh-data', { sessionId, data: data.toString() });
+      }
+    });
+
+    traceShellEnd(sessionId, config, stream, conn);
+    let shellExit = null;
+    stream.on('exit', (code, signal) => { shellExit = { code, signal }; });
+    stream.on('close', () => {
+      // A shell replaced by a newer connection (the tab's 재연결) closing late must not touch the new one
+      if (sshConnections.get(sessionId) !== session) return;
+      if (endedByItself(shellExit)) return reportShellExit(sessionId);
+      updateConnectionState(sessionId, ConnectionState.DISCONNECTED);
+      attemptReconnect(sessionId);
+    });
+
+    const reconnectWindow = getWindowForSession(sessionId);
+    if (reconnectWindow) {
+      reconnectWindow.webContents.send('ssh-reconnected', { sessionId });
+    }
+    // Back to root after an automatic reconnect too; a failure shows in the terminal itself
+    if (config.suRoot && config.suPassword) void switchToRoot(stream, { password: config.suPassword });
+  }
+
+  async function reconnectPeer(sessionId, connState) {
+    const { conn, stream } = await ctx.pcLink.openShell(connState.config.pcLink);
+    if (isSuperseded(sessionId, connState)) {
+      conn.end();
+      throw new Error('Superseded by a manual reconnect');
+    }
+    resumeShell(sessionId, connState, conn, stream);
+  }
+
   function reconnectOnce(sessionId, connState, verifierFor) {
+    // A tab on a linked PC: the other PC opens the SSH connection (src/pcLink)
+    if (connState.config.pcLink) return reconnectPeer(sessionId, connState);
     return new Promise((resolve, reject) => {
       const conn = new Client();
       const config = connState.config;
@@ -144,52 +203,12 @@ function registerSshSessionIpc(ctx) {
             return reject(err);
           }
           // The user pressed 재연결 while this automatic attempt was connecting: that connection wins
-          if (connectionStates.get(sessionId) !== connState || connState.state !== ConnectionState.RECONNECTING) {
+          if (isSuperseded(sessionId, connState)) {
             conn.end();
             return reject(new Error('Superseded by a manual reconnect'));
           }
 
-          // Clean up old connection if exists
-          // (only this tab's channel when the old connection is shared with a tab made from a split shell)
-          const oldConn = sshConnections.get(sessionId);
-          closeSftpSession(sessionId);
-          if (oldConn) sharedConn.release(sshConnections, sessionId, oldConn);
-
-          const session = { conn, stream };
-          sshConnections.set(sessionId, session);
-          setupRemoteForwardHandler(sessionId, conn);
-          connState.retryCount = 0;
-          updateConnectionState(sessionId, ConnectionState.CONNECTED);
-
-          if (ctx.sessionLogger) ctx.sessionLogger.note(sessionId, '재연결됨');
-
-          stream.on('data', (data) => {
-            if (ctx.sessionLogger) ctx.sessionLogger.write(sessionId, data);
-            // A phone following this tab (remote access) gets the same output
-            ctx.tabOutput?.record(sessionId, data);
-            const targetWindow = getWindowForSession(sessionId);
-            if (targetWindow) {
-              targetWindow.webContents.send('ssh-data', { sessionId, data: data.toString() });
-            }
-          });
-
-          traceShellEnd(sessionId, config, stream, conn);
-          let shellExit = null;
-          stream.on('exit', (code, signal) => { shellExit = { code, signal }; });
-          stream.on('close', () => {
-            // A shell replaced by a newer connection (the tab's 재연결) closing late must not touch the new one
-            if (sshConnections.get(sessionId) !== session) return;
-            if (endedByItself(shellExit)) return reportShellExit(sessionId);
-            updateConnectionState(sessionId, ConnectionState.DISCONNECTED);
-            attemptReconnect(sessionId);
-          });
-
-          const reconnectWindow = getWindowForSession(sessionId);
-          if (reconnectWindow) {
-            reconnectWindow.webContents.send('ssh-reconnected', { sessionId });
-          }
-          // Back to root after an automatic reconnect too; a failure shows in the terminal itself
-          if (config.suRoot && config.suPassword) void switchToRoot(stream, { password: config.suPassword });
+          resumeShell(sessionId, connState, conn, stream);
 
           resolve();
         });
@@ -256,12 +275,90 @@ function registerSshSessionIpc(ctx) {
       if (isHostKeyError(err)) return { success: false, error: hostKeyFailureText(err) };
       // The same Korean wording as the connection test, instead of Electron's raw "Error invoking remote method"
       console.error('SSH connect failed:', err);
+      if (config.pcLink) return { success: false, error: err.message };
       const { error, hint } = describeSshError(err);
       return { success: false, error: hint ? `${error} ${hint}` : error };
     }
   });
 
+  /** A tab's first shell: it is listed, its output goes to the window, and its end is handled */
+  function adoptShell(sessionId, config, { conn, stream, jumpConn = null }) {
+    const session = { conn, stream, jumpConn };
+    sshConnections.set(sessionId, session);
+    setupRemoteForwardHandler(sessionId, conn);
+
+    // Store connection state for reconnection
+    connectionStates.set(sessionId, {
+      state: ConnectionState.CONNECTED,
+      config: { ...config },
+      retryCount: 0,
+      autoReconnect: config.autoReconnect !== false
+    });
+
+    stream.on('data', (data) => {
+      if (ctx.sessionLogger) ctx.sessionLogger.write(sessionId, data);
+      // A phone following this tab (remote access) gets the same output
+      ctx.tabOutput?.record(sessionId, data);
+      const targetWindow = getWindowForSession(sessionId);
+      if (targetWindow) {
+        targetWindow.webContents.send('ssh-data', {
+          sessionId,
+          data: data.toString('utf-8')
+        });
+      }
+    });
+
+    traceShellEnd(sessionId, config, stream, conn);
+    let shellExit = null;
+    stream.on('exit', (code, signal) => { shellExit = { code, signal }; });
+    stream.on('close', () => {
+      // A shell replaced by a newer connection (the tab's 재연결) or closed with its tab is not this tab's news
+      if (sshConnections.get(sessionId) !== session) return;
+      const connState = connectionStates.get(sessionId);
+      if (endedByItself(shellExit)) return reportShellExit(sessionId);
+
+      // If auto-reconnect is enabled, don't send ssh-closed yet - let reconnection handle it
+      if (connState && connState.autoReconnect) {
+        updateConnectionState(sessionId, ConnectionState.RECONNECTING);
+        attemptReconnect(sessionId);
+      } else {
+        // No auto-reconnect, send ssh-closed immediately
+        const targetWindow = getWindowForSession(sessionId);
+        if (targetWindow) {
+          targetWindow.webContents.send('ssh-closed', { sessionId });
+        }
+        updateConnectionState(sessionId, ConnectionState.DISCONNECTED);
+        endSessionLog(sessionId);
+      }
+    });
+  }
+
+  function watchConnection(sessionId, conn) {
+    // Handle connection-level close (covers cases where connection drops without stream close)
+    conn.on('close', () => {
+      const connState = connectionStates.get(sessionId);
+      // Only handle if this connection is still the active one
+      const currentSession = sshConnections.get(sessionId);
+      if (currentSession && currentSession.conn === conn) {
+        // DISCONNECTED: the shell ended by itself, or reconnecting was given up; the user decides
+        if (connState && connState.autoReconnect && connState.state !== ConnectionState.RECONNECTING && connState.state !== ConnectionState.DISCONNECTED) {
+          updateConnectionState(sessionId, ConnectionState.RECONNECTING);
+          attemptReconnect(sessionId);
+        }
+      }
+    });
+  }
+
+  /** A shell on a linked PC, which connects to the server itself (src/pcLink) */
+  async function openPeerShell(sessionId, config) {
+    const { conn, stream } = await ctx.pcLink.openShell(config.pcLink);
+    adoptShell(sessionId, config, { conn, stream });
+    watchConnection(sessionId, conn);
+    return { success: true, sessionId };
+  }
+
   function openShellConnection(sessionId, config, verifierFor) {
+    if (config.pcLink) return openPeerShell(sessionId, config);
     return new Promise((resolve, reject) => {
       const connectFinalHost = (sock) => {
         const conn = new Client();
@@ -273,54 +370,7 @@ function registerSshSessionIpc(ctx) {
               reject(err);
               return;
             }
-            const session = { conn, stream, jumpConn: sock ? sock._client : null };
-            sshConnections.set(sessionId, session);
-            setupRemoteForwardHandler(sessionId, conn);
-
-            // Store connection state for reconnection
-            connectionStates.set(sessionId, {
-              state: ConnectionState.CONNECTED,
-              config: { ...config },
-              retryCount: 0,
-              autoReconnect: config.autoReconnect !== false
-            });
-
-            stream.on('data', (data) => {
-              if (ctx.sessionLogger) ctx.sessionLogger.write(sessionId, data);
-              // A phone following this tab (remote access) gets the same output
-              ctx.tabOutput?.record(sessionId, data);
-              const targetWindow = getWindowForSession(sessionId);
-              if (targetWindow) {
-                targetWindow.webContents.send('ssh-data', {
-                  sessionId,
-                  data: data.toString('utf-8')
-                });
-              }
-            });
-
-            traceShellEnd(sessionId, config, stream, conn);
-            let shellExit = null;
-            stream.on('exit', (code, signal) => { shellExit = { code, signal }; });
-            stream.on('close', () => {
-              // A shell replaced by a newer connection (the tab's 재연결) or closed with its tab is not this tab's news
-              if (sshConnections.get(sessionId) !== session) return;
-              const connState = connectionStates.get(sessionId);
-              if (endedByItself(shellExit)) return reportShellExit(sessionId);
-
-              // If auto-reconnect is enabled, don't send ssh-closed yet - let reconnection handle it
-              if (connState && connState.autoReconnect) {
-                updateConnectionState(sessionId, ConnectionState.RECONNECTING);
-                attemptReconnect(sessionId);
-              } else {
-                // No auto-reconnect, send ssh-closed immediately
-                const targetWindow = getWindowForSession(sessionId);
-                if (targetWindow) {
-                  targetWindow.webContents.send('ssh-closed', { sessionId });
-                }
-                updateConnectionState(sessionId, ConnectionState.DISCONNECTED);
-                endSessionLog(sessionId);
-              }
-            });
+            adoptShell(sessionId, config, { conn, stream, jumpConn: sock ? sock._client : null });
 
             opened = true;
             // "로그인 후 root 로 전환": su before answering, so the post-connect script runs as root.
@@ -343,19 +393,7 @@ function registerSshSessionIpc(ctx) {
           reject(err);
         });
 
-        // Handle connection-level close (covers cases where connection drops without stream close)
-        conn.on('close', () => {
-          const connState = connectionStates.get(sessionId);
-          // Only handle if this connection is still the active one
-          const currentSession = sshConnections.get(sessionId);
-          if (currentSession && currentSession.conn === conn) {
-            // DISCONNECTED: the shell ended by itself, or reconnecting was given up; the user decides
-            if (connState && connState.autoReconnect && connState.state !== ConnectionState.RECONNECTING && connState.state !== ConnectionState.DISCONNECTED) {
-              updateConnectionState(sessionId, ConnectionState.RECONNECTING);
-              attemptReconnect(sessionId);
-            }
-          }
-        });
+        watchConnection(sessionId, conn);
 
         // 연결 설정 구성
         const connectConfig = {
@@ -612,7 +650,7 @@ function registerSshSessionIpc(ctx) {
       // The saved config stays, so the user can press 재연결 again
       connState.state = ConnectionState.DISCONNECTED;
       if (isHostKeyError(err)) return { success: false, error: hostKeyFailureText(err) };
-      return { success: false, error: describeSshError(err).error };
+      return { success: false, error: connState.config.pcLink ? err.message : describeSshError(err).error };
     }
   });
 

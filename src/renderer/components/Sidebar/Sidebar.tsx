@@ -3,6 +3,7 @@ import { RiAddFill, RiFolderFill, RiArrowLeftDoubleLine, RiArrowRightLine, RiPus
 import { motion } from 'framer-motion'
 import { SessionList } from './SessionList'
 import { LocalTerminalList } from './LocalTerminalList'
+import { LinkedPcList } from '../PcLink/LinkedPcList'
 import { SessionSearchBox } from './SessionSearchBox'
 import { useWorkingLocalTabs } from '../Terminal/AgentMessages'
 import { sessionSearchTerms, searchSessions, stepMatch } from '../../lib/sessionSearch'
@@ -253,6 +254,7 @@ export function Sidebar({ tabGroupView, localTabLabels, autoFolded, onNewConnect
               onAddSession={onAddSession}
               onImportSession={onImportSession}
             />
+            <LinkedPcList />
             {onCloseTerminal && (
               <LocalTerminalList
                 tabLabels={localTabLabels}

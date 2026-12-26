@@ -375,3 +375,24 @@ describe('a notice box over the dialog', () => {
     expect(withoutOverlayBox('          ╰──────╯')).toBe('')
   })
 })
+
+describe('an answer that may no longer be given (a linked PC whose link was removed)', () => {
+  it('presses nothing when it was never allowed', async () => {
+    const dialog = fakeDialog([color])
+    const { answerer } = answererFor(dialog)
+    const result = await answerer.answer([color], [{ picks: [1], other: null }], { canPress: () => false })
+    expect(result.ok).toBe(false)
+    expect(dialog.state.keys).toEqual([])
+  })
+
+  it('presses no further key once it stops being allowed', async () => {
+    const dialog = fakeDialog([fruits, color])
+    const { answerer, held } = answererFor(dialog)
+    const result = await answerer.answer([fruits, color], [{ picks: [0, 2], other: null }, { picks: [1], other: null }],
+      { canPress: () => dialog.state.keys.length < 1 })
+    expect(result.ok).toBe(false)
+    expect(dialog.state.keys).toEqual(['1'])
+    expect(dialog.state.submitted).toBeNull()
+    expect(held).toEqual([true, false])
+  })
+})

@@ -21,7 +21,7 @@ interface Authenticator {
 const TITLE = '원격 접속'
 
 /** Always dark on white, whatever the theme: scanners need the contrast */
-function QrCode({ matrix, label }: { matrix: QrMatrix; label: string }) {
+export function QrCode({ matrix, label }: { matrix: QrMatrix; label: string }) {
   const side = matrix.size + QR_QUIET_ZONE * 2
   return (
     <svg className="remote-access-qr" viewBox={`0 0 ${side} ${side}`} role="img" aria-label={label} shapeRendering="crispEdges">
@@ -34,7 +34,7 @@ function QrCode({ matrix, label }: { matrix: QrMatrix; label: string }) {
 const dateLabel = (time?: number | null): string =>
   time ? new Date(time).toLocaleString('ko-KR', { dateStyle: 'short', timeStyle: 'short' }) : '없음'
 
-async function copyText(text: string, label: string): Promise<void> {
+export async function copyText(text: string, label: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text)
     toast.success('복사됨', `${label}을(를) 복사했습니다`)

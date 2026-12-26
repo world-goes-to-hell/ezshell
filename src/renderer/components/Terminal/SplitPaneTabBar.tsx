@@ -1,5 +1,5 @@
 import type { DragEvent, MouseEvent, ReactNode } from 'react'
-import { RiCloseLine, RiDatabase2Line, RiFolderLine, RiSplitCellsHorizontal, RiComputerLine, RiGlobalLine } from 'react-icons/ri'
+import { RiCloseLine, RiDatabase2Line, RiFolderLine, RiSplitCellsHorizontal, RiComputerLine, RiGlobalLine, RiRobot2Line } from 'react-icons/ri'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { AgentTabMessages } from './AgentMessages'
 import { useSessionLogStore } from '../../stores/sessionLogStore'
@@ -112,6 +112,7 @@ export function SplitPaneTabBar({
               style={tabStyle}
             >
               {terminal.db && <RiDatabase2Line size={12} className="tab-db-icon" aria-label="DB" />}
+              {terminal.remoteAgent && <RiRobot2Line size={12} className="tab-local-icon" aria-label="연동한 PC 의 AI 작업" />}
               {terminal.local && <RiComputerLine size={12} className="tab-local-icon" aria-label="로컬" />}
               {terminal.browser && <RiGlobalLine size={12} className="tab-local-icon" aria-hidden />}
               <button type="button" role="tab" className="split-pane-tab-name terminal-tab-select" data-tab-label

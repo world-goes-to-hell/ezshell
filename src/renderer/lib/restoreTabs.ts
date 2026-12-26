@@ -104,7 +104,8 @@ function tabOf(info: TerminalInfo, sftpPath: string | null, agents: RestoreAgent
     }
   }
   const config = info.connectConfig
-  if (!config) return null
+  // A tab on a linked PC has names where an address would be: it is not a login to offer again
+  if (!config || config.pcLink) return null
   const workGroup = path(config.workGroup)
   if (config.savedSessionId) {
     return {

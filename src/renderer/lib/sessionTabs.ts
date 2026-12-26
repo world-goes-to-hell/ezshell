@@ -62,7 +62,7 @@ export function badgeHint(status: TabStatus, count: number): string {
 
 /** A tab with an SSH shell supports SFTP, session logs, and duplicate connections. */
 export function isSshTab(terminal: TerminalInfo | null | undefined): boolean {
-  return Boolean(terminal) && !terminal?.db && !terminal?.local && !terminal?.browser
+  return Boolean(terminal) && !terminal?.db && !terminal?.local && !terminal?.browser && !terminal?.remoteAgent
 }
 
 export function countSshTabs(terminals: ReadonlyMap<string, TerminalInfo>): Record<TabStatus | 'reconnecting', number> {

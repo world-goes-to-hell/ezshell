@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { RiArrowLeftLine, RiArrowRightLine, RiCheckLine, RiLoader4Line, RiQuestionLine, RiSendPlane2Line, RiTerminalBoxLine } from 'react-icons/ri'
-import type { AgentAskQuestion, AgentChatItem } from '../../types'
+import type { AgentAskAnswer, AgentAskQuestion, AgentChatItem } from '../../types'
 import { answerOf, answersOf, answerText, emptyDraft, otherProblem, pick, toggleOther, type AskDraft } from '../../lib/askQuestion'
 import { useAskQuestionStore } from '../../stores/askQuestionStore'
 import { toast } from '../../stores/toastStore'
@@ -11,8 +11,15 @@ import './AskQuestionCard.css'
  * Claude's AskUserQuestion answered in the chat's own design (docs/plan/2026-11-23-chat-claude-question-card.md).
  * A step per question, a review when there is more than one, then main presses the keys of Claude's dialog.
  * The only question, a single choice, is sent with its choice (as its number does in the terminal).
+ * For an agent on a linked PC, `onAnswer` carries the answers there and there is no terminal to go to.
  */
-export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string; item: AgentChatItem; onTerminal: () => void }) {
+export function AskQuestionCard({ shellId, item, onTerminal, onAnswer }: {
+  /** The shell, or for a linked PC's chat a key of its own: the card's state is kept under it */
+  shellId: string
+  item: AgentChatItem
+  onTerminal?: () => void
+  onAnswer?: (itemId: string, answers: AgentAskAnswer[]) => Promise<{ ok: boolean; reason?: string; error?: string }>
+}) {
   const questions = item.tool?.question?.questions ?? []
   const [drafts, setDrafts] = useState<AskDraft[]>(() => questions.map(emptyDraft))
   const [step, setStep] = useState(0)
@@ -34,26 +41,29 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
 
   const toTerminal = () => {
     answerInTerminal(shellId, item.id)
-    onTerminal()
+    onTerminal?.()
   }
 
   const send = async (all: AskDraft[]) => {
     const answers = answersOf(questions, all)
     if (!answers || useAskQuestionStore.getState().sending.get(shellId)?.itemId === item.id) return
-    if (!window.electronAPI.agentChatAnswerQuestions) {
+    const ownPc = window.electronAPI.agentChatAnswerQuestions
+    const answerQuestions = onAnswer ?? (ownPc && ((itemId: string, chosen: AgentAskAnswer[]) => ownPc(shellId, itemId, chosen)))
+    if (!answerQuestions) {
       toast.error('답하지 못했습니다', '이 앱 버전에서는 쓸 수 없습니다.')
       return
     }
     setSending(shellId, { itemId: item.id, state: 'sending' })
-    const result = await window.electronAPI.agentChatAnswerQuestions(shellId, item.id, answers)
+    const result = await answerQuestions(item.id, answers)
     if (result.ok) {
       setSending(shellId, { itemId: item.id, state: 'sent' })
       return
     }
     setSending(shellId, null)
     toast.error('답하지 못했습니다', result.error)
-    // Keys may have stopped halfway: the dialog is finished in the terminal, where it was left
-    if (result.reason !== 'answered') toTerminal()
+    // Keys may have stopped halfway: the dialog is finished in the terminal, where it was left. On a
+    // linked PC only those reasons say keys were pressed: any other refusal can be tried again
+    if (onTerminal ? result.reason !== 'answered' : ['changed', 'stuck', 'mismatch'].includes(result.reason ?? '')) toTerminal()
   }
 
   const update = (next: AskDraft) => setDrafts(all => all.map((entry, index) => (index === step ? next : entry)))
@@ -126,10 +136,12 @@ export function AskQuestionCard({ shellId, item, onTerminal }: { shellId: string
               disabled={!armed || !answersOf(questions, drafts)} onClick={event => { if (canClick(event)) setStep(questions.length) }}>확인</button>
           </div>
         )}
-        <button type="button" className="agent-ask-terminal" disabled={!armed}
-          onClick={event => { if (canClick(event)) toTerminal() }} title="Claude 의 원래 질문 화면에서 답합니다">
-          <RiTerminalBoxLine aria-hidden />터미널에서 답하기
-        </button>
+        {onTerminal && (
+          <button type="button" className="agent-ask-terminal" disabled={!armed}
+            onClick={event => { if (canClick(event)) toTerminal() }} title="Claude 의 원래 질문 화면에서 답합니다">
+            <RiTerminalBoxLine aria-hidden />터미널에서 답하기
+          </button>
+        )}
       </div>
 
       {reviewing ? (

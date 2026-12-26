@@ -15,11 +15,15 @@ const localFolderKey = (tab: TerminalInfo) => tab.local?.cwd ? pathKey(tab.local
 
 /** Both tabs come from the same session */
 export function isSameSession(a: TerminalInfo, b: TerminalInfo): boolean {
-  if (a.db || b.db || a.browser || b.browser) return false
+  if (a.db || b.db || a.browser || b.browser || a.remoteAgent || b.remoteAgent) return false
   if (a.local || b.local) return Boolean(a.local && b.local && localFolderKey(a) === localFolderKey(b))
   const savedA = a.connectConfig?.savedSessionId
   const savedB = b.connectConfig?.savedSessionId
   if (savedA || savedB) return savedA === savedB
+  // A tab on a linked PC shows names, not an address: the PC and the entry tell them apart
+  const linkA = a.connectConfig?.pcLink
+  const linkB = b.connectConfig?.pcLink
+  if (linkA || linkB) return Boolean(linkA && linkB && linkA.peerId === linkB.peerId && linkA.kind === linkB.kind && linkA.id === linkB.id)
   // Quick connects have no saved session: the same account on the same server
   const login = (tab: TerminalInfo) => JSON.stringify([
     tab.connectConfig?.host ?? tab.host,
@@ -40,6 +44,7 @@ export function mergeBlock(tabs: Tabs, sourceId: string, targetId: string, hasPo
   if (sourceId === targetId) return '같은 탭에는 병합할 수 없습니다.'
   if (source.db || target.db) return 'DB 탭은 병합할 수 없습니다. 터미널 탭끼리만 한 탭의 칸으로 합칠 수 있습니다.'
   if (source.browser || target.browser) return '브라우저 탭은 화면 분할에서 나란히 열 수 있습니다.'
+  if (source.remoteAgent || target.remoteAgent) return '연동한 PC 의 채팅 탭은 화면 분할에서 나란히 열 수 있습니다.'
   if (source.local && target.local && localFolderKey(source) !== localFolderKey(target)) {
     return `같은 작업 폴더에서 연 로컬 탭만 병합할 수 있습니다.\n옮기는 탭 · ${source.local.cwd ?? '기본 폴더'}\n대상 탭 · ${target.local.cwd ?? '기본 폴더'}`
   }
@@ -73,7 +78,7 @@ export interface MergeChoice {
 /** The other tabs of the same session, as the targets offered in the tab's menu */
 export function mergeChoices(tabs: Tabs, sourceId: string): MergeChoice[] {
   const source = tabs.get(sourceId)
-  if (!source || source.db || source.browser) return []
+  if (!source || source.db || source.browser || source.remoteAgent) return []
   const order = Array.from(tabs.keys())
   return order
     .filter(id => id !== sourceId)

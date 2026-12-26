@@ -73,7 +73,7 @@ export async function mergeTabIntoPane(sourceId: string, targetId: string, place
   const source = before.get(sourceId)
   const isLocal = Boolean(source?.local)
   let hasPortForwards = false
-  if (source && !isLocal && !source.db && !source.browser) {
+  if (source && !isLocal && !source.db && !source.browser && !source.remoteAgent) {
     try {
       hasPortForwards = (await window.electronAPI.portForwardList(sourceId)).length > 0
     } catch {

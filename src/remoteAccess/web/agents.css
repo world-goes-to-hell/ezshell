@@ -374,6 +374,40 @@
   white-space: nowrap;
 }
 
+.remote-ask { display: flex; flex-direction: column; gap: 10px; }
+.remote-ask-group { display: flex; min-width: 0; margin: 0; padding: 0; flex-direction: column; gap: 4px; border: 0; }
+.remote-ask-question { padding: 0; font-weight: 600; white-space: pre-wrap; }
+.remote-ask-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+/* app.css makes every input a full-width text box: not the choice's box */
+.remote-ask-option input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; accent-color: var(--accent); }
+.remote-ask-text { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.remote-ask-description { color: var(--muted); font-size: 12px; }
+.remote-ask-preview { max-height: 140px; margin: 4px 0 0; overflow: auto; font: 12px/1.45 var(--font-mono); white-space: pre; }
+.remote-ask-other {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.remote-ask-send { flex: none; align-self: flex-end; }
+.remote-chat-approval:has(.remote-ask) { max-height: 60dvh; }
+.remote-chat-asked { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.remote-chat-asked p { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.remote-chat-asked-question { color: var(--muted); font-size: 12px; }
+.remote-chat-asked-answer { font-weight: 600; }
+
 .remote-chat-form {
   display: flex;
   flex: none;

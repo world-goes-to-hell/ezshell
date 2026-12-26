@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { sdkMode } from './lib/sdkChat'
-import { RiDatabase2Line, RiComputerLine, RiGlobalLine } from 'react-icons/ri'
+import { RiDatabase2Line, RiComputerLine, RiGlobalLine, RiRobot2Line } from 'react-icons/ri'
 import { Sidebar } from './components/Sidebar/Sidebar'
 import { Footer } from './components/Footer/Footer'
 import { McpApprovalDialog } from './components/Mcp/McpApprovalDialog'
@@ -133,6 +133,7 @@ const RemoteFileWindow = lazy(() => import('./components/RemoteFile/RemoteFileWi
 const DbClientWindow = lazy(() => import('./components/DbClient/DbClientWindow').then(module => ({ default: module.DbClientWindow })))
 const LocalTerminalTab = lazy(() => import('./components/Terminal/LocalTerminalTab'))
 const DbTab = lazy(() => import('./components/DbClient/DbTab'))
+const PeerChatTab = lazy(() => import('./components/PcLink/PeerChatTab').then(module => ({ default: module.PeerChatTab })))
 const BrowserReview = lazy(() => import('./components/Browser/BrowserReview'))
 const PinnedReplyWindow = lazy(() => import('./components/AgentChat/PinnedReplyWindow').then(module => ({ default: module.PinnedReplyWindow })))
 const RocketChatWindow = lazy(() => import('./components/RocketChat/RocketChatWindow').then(module => ({ default: module.RocketChatWindow })))
@@ -430,7 +431,7 @@ function App() {
     const tabGroups = localGroups.flatMap(({ key, label, tabIds }) =>
       tabIds.filter(id => {
         const tab = terminals.get(id)
-        return tab && !tab.local && !tab.db
+        return tab && !tab.local && !tab.db && !tab.remoteAgent
       }).map(id => ({ id, key, label })))
     const sendWorkspace = () => {
       const links = readProjectServers()
@@ -959,6 +960,11 @@ function App() {
         if (closed) removeTerminal(sessionId)
       }).catch(() => toast.error('브라우저 탭을 닫지 못했습니다.'))
     }
+    if (terminal.remoteAgent) {
+      // Only this view goes: the agent keeps working on the other PC
+      removeTerminal(sessionId)
+      return
+    }
     const db = terminal.db
     if (db) {
       // A DB tab: only its database connection closes, the SSH tab stays
@@ -1019,7 +1025,7 @@ function App() {
     }
   }
 
-  const addLocalTerminalTab = useCallback((result: { id: string; name: string; cwd?: string }, workspaceLabel?: string, pane?: number) => {
+  const addLocalTerminalTab = useCallback((result: { id: string; name: string; cwd?: string }, workspaceLabel?: string, pane?: number, background = false) => {
     const store = useTerminalStore.getState()
     const count = Array.from(store.terminals.values()).filter(info => info.local).length
     store.addTerminal(result.id, {
@@ -1029,7 +1035,9 @@ function App() {
         ? workspaceLabel
         : (count === 0 ? result.name : `${result.name} (${count + 1})`),
       local: { shell: result.name, cwd: result.cwd, workspaceLabel }
-    })
+    }, { background })
+    // Started from a linked PC: it stays in the first screen, behind what is being looked at
+    if (background) return result.id
     const { layout: current } = useTerminalStore.getState()
     const targetPane = pane ?? current.activePane
     if (current.mode === 'split' && targetPane !== null && current.panes[targetPane]) {
@@ -1040,7 +1048,7 @@ function App() {
   }, [])
 
   useEffect(() => window.electronAPI.onLocalAgentRequestOpened(opened => {
-    addLocalTerminalTab(opened, opened.workspaceLabel)
+    addLocalTerminalTab(opened, opened.workspaceLabel, undefined, opened.background === true)
   }), [addLocalTerminalTab])
 
   // A terminal of this PC as a new tab (the shell runs in the main process)
@@ -1406,6 +1414,14 @@ function App() {
         </Suspense>
       )
     }
+    const remoteAgent = terminals.get(sessionId)?.remoteAgent
+    if (remoteAgent) {
+      return (
+        <Suspense fallback={null}>
+          <PeerChatTab target={remoteAgent} />
+        </Suspense>
+      )
+    }
     const db = terminals.get(sessionId)?.db
     if (db) {
       return (
@@ -1458,7 +1474,7 @@ function App() {
     if (!isLocked) return
     const { terminals: current, removeTerminal: remove } = useTerminalStore.getState()
     for (const [id, info] of current) {
-      if (info.db || info.browser) remove(id)
+      if (info.db || info.browser || info.remoteAgent) remove(id)
     }
     // Agent conversations too (main stops following the transcripts): the panes show their terminals
     useAgentChatStore.getState().clearAll()
@@ -1537,7 +1553,7 @@ function App() {
 
   const popOutTab = async (sessionId: string) => {
     const terminal = terminals.get(sessionId)
-    if (!terminal || terminal.local || terminal.browser) return
+    if (!terminal || terminal.local || terminal.browser || terminal.remoteAgent) return
     if (terminal.db) {
       const result = await window.electronAPI.dbDetach?.(terminal.db.dbId)
       if (result?.success) removeTerminal(sessionId)
@@ -1870,6 +1886,7 @@ function App() {
                             )}
                             {terminal.db && <RiDatabase2Line size={13} className="tab-db-icon" aria-label="DB" />}
                             {terminal.local && <RiComputerLine size={13} className="tab-local-icon" aria-label="로컬" />}
+                            {terminal.remoteAgent && <RiRobot2Line size={13} className="tab-local-icon" aria-label="연동한 PC 의 AI 작업" />}
                             {terminal.browser && <RiGlobalLine size={13} className="tab-local-icon" aria-hidden />}
                             <button type="button" role="tab" className="terminal-tab-select" data-tab-label aria-selected={selected}
                               tabIndex={selected ? 0 : -1} title={displayName === tabTitle ? tabTitle : `${displayName} · ${tabTitle}`}
@@ -2147,7 +2164,7 @@ function App() {
         isBrowser={!!contextTab?.browser}
         onToggleLog={handleContextToggleLog}
         onOpenLogFolder={openSessionLogFolder}
-        mergeChoices={contextMenuTabId && contextTab && !contextTab.db && !contextTab.browser ? mergeChoices(terminals, contextMenuTabId) : undefined}
+        mergeChoices={contextMenuTabId && contextTab && !contextTab.db && !contextTab.browser && !contextTab.remoteAgent ? mergeChoices(terminals, contextMenuTabId) : undefined}
         onMergeInto={handleContextMergeInto}
         developmentActions={developmentActions}
       />

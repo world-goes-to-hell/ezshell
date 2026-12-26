@@ -2449,11 +2449,11 @@ function createLocalShells({
       return entry.inbox.answerApproval(key, signature);
     },
     /** Answers Claude's AskUserQuestion screen (questions from main's own transcript, answers checked) */
-    async answerQuestions(id, questions, answers) {
+    async answerQuestions(id, questions, answers, options) {
       const entry = shells.get(id);
       if (!hasAgent(entry) || !entry.questions) return { ok: false, reason: 'not-agent' };
       if (!entry.inbox?.approvalPrompt()?.usesTerminalInput) return { ok: false, reason: 'changed' };
-      return entry.questions.answer(questions, answers);
+      return entry.questions.answer(questions, answers, options);
     },
     /** The usage line's picker (agentPicker.js): the whole list the CLI offers (first read, refresh) */
     async pickerList(id, what) {

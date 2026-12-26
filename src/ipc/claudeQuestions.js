@@ -172,6 +172,9 @@ function sameAnswer(shown, expected) {
 function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor = () => false, pollMs = 40, stepTimeout = 2000, quietMs = 90, releaseMs = 400 }) {
   const sleep = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() })
   let activeQuestions = null
+  // Asked before every key: an answer from another device stops once that device may no longer give it
+  let canPress = () => true
+  const press1 = key => canPress() && write(key)
 
   async function until(check, timeout = stepTimeout) {
     const end = Date.now() + timeout
@@ -215,7 +218,7 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
     const matches = activeQuestions.filter(candidate => labelsMatch(screen, candidate))
     return matches.length === 1 && matches[0] === question ? screen : null
   }
-  const writeFor = (question, key) => on(question) && write(key)
+  const writeFor = (question, key) => on(question) && press1(key)
   /** A key while `question` shows, then the screen it led to once `done(screen)` says so */
   async function press(question, key, done) {
     if (!writeFor(question, key)) return null
@@ -302,18 +305,19 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
       const entries = now.entries.filter(item => reviewQuestionFits(item, question) && questions.filter(other => reviewQuestionFits(item, other)).length === 1)
       if (entries.length !== 1 || !reviewAnswerFits(entries[0], reviewText(question, answers[index]))) return 'mismatch'
     }
-    if (!write('1')) return 'changed'
+    if (!press1('1')) return 'changed'
     return (await until(() => !readReview(lines()))) ? null : 'stuck'
   }
 
   /**
    * Answers every question (answers checked with askQuestions.cleanAnswer): { ok } or { ok: false, reason }
    * ('busy', 'changed': not the screen expected, 'stuck': a key did not do what it does, 'mismatch': the
-   * review differs from the answers chosen, nothing submitted)
+   * review differs from the answers chosen, nothing submitted). `allowed`: asked before each key.
    */
-  async function answer(questions, answers) {
+  async function answer(questions, answers, { canPress: allowed = () => true } = {}) {
     if (activeQuestions) return { ok: false, reason: 'busy' }
     activeQuestions = questions
+    canPress = allowed
     hold(true)
     try {
       for (const [index, question] of questions.entries()) {

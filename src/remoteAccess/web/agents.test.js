@@ -1,6 +1,7 @@
 import { runInNewContext } from 'node:vm'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import script from './agents.js?raw'
+import questionsScript from './agentQuestions.js?raw'
 
 class Node extends EventTarget {
   constructor(tag, text = '') {
@@ -48,7 +49,9 @@ function openChat(status = 'idle', onOpen) {
     createElement: tag => new Node(tag), createElementNS: (_, tag) => new Node(tag),
     createTextNode: text => new Node('#text', text), createDocumentFragment: () => new Node('#fragment')
   })
-  runInNewContext(script, { window, document, setTimeout, clearTimeout, performance })
+  const context = { window, document, setTimeout, clearTimeout, performance }
+  runInNewContext(questionsScript, context)
+  runInNewContext(script, context)
   const chat = new Node('main')
   const send = vi.fn()
   const list = new Node('aside')
@@ -173,4 +176,85 @@ it('puts the working line by the input and keeps numbered approval buttons armed
   frame({ approval: { signature: 'trust', terminalOnly: 'folder-trust', options: [] } })
   expect(chat.querySelector('.remote-chat-approval-option')).toBeNull()
   expect(chat.querySelector('.remote-chat-approval').textContent).toContain('PC의 터미널에서 응답')
+})
+
+describe('Claude\'s question on the phone', () => {
+  const questions = [
+    { question: '어떤 과일을 넣을까요?', header: '과일', multiSelect: true, options: [{ label: 'Apple', description: '빨간' }, { label: 'Banana', description: '노란' }] },
+    { question: '어떤 색으로 할까요?', header: '색', multiSelect: false, options: [{ label: 'Red', description: '' }, { label: 'Green', description: '' }] }
+  ]
+  const item = (extra = {}) => ({ id: 'tool:toolu_1', kind: 'tool', tool: { name: 'AskUserQuestion', summary: '', input: '', question: { questions }, ...extra } })
+  const approval = { signature: 'q1', question: questions[0].question, detail: [], options: [], usesTerminalInput: true }
+  function ask() {
+    vi.useFakeTimers()
+    const view = openChat('blocked')
+    view.frame({ reset: true, items: [item()], approval })
+    const card = () => view.chat.querySelector('.remote-ask')
+    const picks = () => view.chat.querySelectorAll('.remote-ask-pick')
+    const submit = () => view.chat.querySelector('.remote-ask-send')
+    const change = (node, values) => { Object.assign(node, values); node.dispatchEvent(new Event(values.value === undefined ? 'change' : 'input')) }
+    const sent = () => view.send.mock.calls.map(([message]) => message).filter(message => message.type === 'chat-questions')
+    return { ...view, card, picks, submit, change, sent }
+  }
+
+  it('draws every question with its choices and takes no answer in its first moment', () => {
+    const { card, picks, submit, change, sent } = ask()
+    expect(card().textContent).toContain('어떤 과일을 넣을까요?')
+    expect(card().textContent).toContain('빨간')
+    expect(picks().map(input => input.type)).toEqual(['checkbox', 'checkbox', 'radio', 'radio'])
+    change(picks()[0], { checked: true })
+    change(picks()[3], { checked: true })
+    expect(submit().disabled).toBe(true)
+    submit().dispatchEvent(new Event('click'))
+    expect(sent()).toEqual([])
+    vi.advanceTimersByTime(800)
+    expect(submit().disabled).toBe(false)
+  })
+
+  it('sends the picked and typed answers by the question\'s id, once every question has one', () => {
+    const { chat, picks, submit, change, sent, message } = ask()
+    vi.advanceTimersByTime(800)
+    change(picks()[1], { checked: true })
+    expect(submit().disabled).toBe(true)
+    change(picks()[2], { checked: true })
+    const [fruitText, colorText] = chat.querySelectorAll('.remote-ask-other')
+    change(colorText, { value: '보라' })
+    // A typed answer of a single choice question replaces the picked choice
+    expect(picks()[2].checked).toBe(false)
+    change(fruitText, { value: ' 키위 ' })
+    submit().dispatchEvent(new Event('click'))
+    expect(sent()).toEqual([{ type: 'chat-questions', shellId: 'local:1', itemId: 'tool:toolu_1', answers: [{ picks: [1], other: '키위' }, { picks: [], other: '보라' }] }])
+    expect(submit().disabled).toBe(true)
+    message('chat-questions-result', { ok: true })
+    expect(chat.querySelector('.remote-chat-approval').textContent).toContain('답을 보냈습니다')
+  })
+
+  it('keeps the card while the screen on the PC moves through the questions, and drops it once answered', () => {
+    const { chat, card, picks, submit, change, frame } = ask()
+    vi.advanceTimersByTime(800)
+    change(picks()[0], { checked: true })
+    change(picks()[2], { checked: true })
+    submit().dispatchEvent(new Event('click'))
+    const before = card()
+    frame({ approval: { ...approval, signature: 'q2', question: questions[1].question } })
+    expect(card()).toBe(before)
+    frame({ approval: null })
+    frame({ items: [item({ result: 'answered', answers: ['Apple', 'Red'] })] })
+    expect(card()).toBeNull()
+    expect(chat.querySelector('.remote-chat-asked').textContent).toContain('Apple')
+  })
+
+  it('says to answer on the PC once the PC\'s screen could not be answered, and lets a refused send be tried again', () => {
+    const { chat, card, picks, submit, change, message } = ask()
+    vi.advanceTimersByTime(800)
+    change(picks()[0], { checked: true })
+    change(picks()[2], { checked: true })
+    submit().dispatchEvent(new Event('click'))
+    message('chat-questions-result', { ok: false, error: '잠시 뒤에 다시 해 주세요.' })
+    expect(submit().disabled).toBe(false)
+    submit().dispatchEvent(new Event('click'))
+    message('chat-questions-result', { ok: false, reason: 'stuck', error: '멈췄습니다.' })
+    expect(card()).toBeNull()
+    expect(chat.querySelector('.remote-chat-approval').textContent).toContain('PC의 터미널에서 응답')
+  })
 })

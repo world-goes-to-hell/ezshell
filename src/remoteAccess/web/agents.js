@@ -152,6 +152,7 @@
 
   function chatContent(item, expanded) {
     const text = typeof item.text === 'string' ? item.text : ''
+    if (item.kind === 'tool' && item.tool?.question) return ns.questionSummary(item.tool)
     if (item.kind === 'user') {
       const message = el('div', 'remote-chat-outgoing')
       appendTimestamp(message, item.sentAt ?? item.time)
@@ -205,6 +206,8 @@
     let current = null
     let armTimer = null
     const rows = new Map()
+    // Claude's question items of the chat, oldest first
+    const asks = new Map()
     const foldedProjects = new Set()
 
     chat.classList.add('remote-chat-view')
@@ -463,6 +466,7 @@
 
     function clearRows() {
       rows.clear()
+      asks.clear()
       turns.replaceChildren()
     }
 
@@ -496,6 +500,8 @@
       const fresh = new Map()
       for (const item of items) {
         if (typeof item?.id !== 'string') continue
+        // A part before what is here never holds the question being asked
+        if (item.tool?.question && (!frame.older || asks.has(item.id))) asks.set(item.id, item)
         const old = rows.get(item.id)
         const content = chatContent(item, old?.row.querySelector('details')?.open === true)
         if (!content) continue
@@ -526,6 +532,8 @@
       renderControls()
       if (frame.older) scroll.scrollTop = top + scroll.scrollHeight - before
       else if (frame.reset || atBottom) scroll.scrollTop = scroll.scrollHeight
+      // The question the card is for may have arrived, or its answer
+      if (current.ask || current.approval?.usesTerminalInput) renderApproval()
     }
 
     function armApproval() {
@@ -548,11 +556,48 @@
       const active = current
       const enabled = active?.connected && !active.answering && active.answered !== active.approval?.signature
         && !document.hidden && !chat.hidden && performance.now() >= active.armAt
+      if (active?.ask) {
+        active.ask.card.setEnabled(Boolean(active.connected) && !active.ask.sending && !document.hidden && !chat.hidden
+          && performance.now() >= active.armAt)
+        return
+      }
       for (const node of approvalCard.querySelectorAll('button')) node.disabled = !enabled || node.dataset.phoneBlocked === 'true'
+    }
+
+    /**
+     * The question the card is for: shown on the PC's screen now, or already being answered from here (the
+     * screen then moves through the questions). Once it could not be answered, it is the PC's to finish.
+     */
+    function askedItem(request) {
+      if (current?.agent.kind !== 'claude') return null
+      const item = ns.pendingQuestion(asks)
+      if (!item || item.id === current.askOnPc) return null
+      if (current.ask?.itemId === item.id && (current.ask.sending || current.ask.sent)) return item
+      return request?.usesTerminalInput && ns.isQuestionShown(item, request.question) ? item : null
+    }
+
+    function renderAsk(item) {
+      if (current.ask?.itemId !== item.id) {
+        const ask = { itemId: item.id, sending: false, sent: false }
+        ask.card = ns.createQuestionCard(item, answers => {
+          if (current?.ask !== ask || ask.sending || !current.connected) return
+          ask.sending = true
+          updateApprovalButtons()
+          send({ type: 'chat-questions', shellId: current.agent.shellId, itemId: ask.itemId, answers })
+        })
+        current.ask = ask
+      }
+      // Kept in place while it shows: putting it back would take the focus from the typed answer
+      if (approvalCard.firstElementChild !== current.ask.card.node) approvalCard.replaceChildren(current.ask.card.node)
+      approvalCard.hidden = false
+      armApproval()
     }
 
     function renderApproval() {
       const request = current?.approval
+      const asked = askedItem(request)
+      if (asked) return renderAsk(asked)
+      if (current) current.ask = null
       approvalCard.replaceChildren()
       approvalCard.hidden = !request
       if (request) {
@@ -687,6 +732,23 @@
             setNote(msg.ok ? '응답을 보냈습니다.' : msg.error || '응답을 보내지 못했습니다.', !msg.ok)
           }
           updateApprovalButtons()
+          break
+        }
+        case 'chat-questions-result': {
+          const ask = current.ask
+          if (!ask?.sending) return
+          ask.sending = false
+          if (msg.ok) {
+            ask.sent = true
+            ask.card.showSent()
+          } else if (['changed', 'stuck', 'mismatch'].includes(msg.reason)) {
+            // Keys may have stopped halfway: the dialog is finished on the PC, where it was left
+            current.askOnPc = ask.itemId
+          }
+          setNote(msg.ok ? '응답을 보냈습니다.' : msg.error || '응답을 보내지 못했습니다.', !msg.ok)
+          // Still the question on screen: the card stays as it is, to try again
+          if (msg.ok || askedItem(current.approval)?.id === ask.itemId) updateApprovalButtons()
+          else renderApproval()
           break
         }
         case 'chat-interrupt-result':

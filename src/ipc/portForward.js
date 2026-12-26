@@ -3,6 +3,7 @@
 // ready (also after a reconnect) and cleanupPortForwards when a tab disconnects.
 
 const net = require('net');
+const { isClaimed } = require('../forwardClaims.js');
 
 function registerPortForwardIpc(ctx) {
   const { ipcMain, sshConnections, getWindowForSession } = ctx;
@@ -95,6 +96,9 @@ function registerPortForwardIpc(ctx) {
   // This needs to be set up per-connection. We'll add a listener when connection is established.
   function setupRemoteForwardHandler(sessionId, conn) {
     conn.on('tcp connection', (info, accept, reject) => {
+      // A linked PC forwarded this port through the tab's connection: its own handler takes it
+      if (isClaimed(conn, info.destIP, info.destPort)) return;
+
       // Find matching remote forward
       let matched = null;
       for (const [id, fwd] of portForwards.entries()) {

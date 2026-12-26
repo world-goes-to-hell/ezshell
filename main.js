@@ -1878,6 +1878,61 @@ ipcMain.handle('oracle-client-license', (event) => {
   return { success: true };
 });
 
+// Tabs open on the PC, by the saved session they were opened from (the dots in a phone's or linked PC's list)
+function readOpenTabs() {
+  const tabs = new Map();
+  for (const connState of connectionStates.values()) {
+    const savedId = connState && connState.config && connState.config.savedSessionId;
+    if (!savedId) continue;
+    const count = tabs.get(savedId) || { connected: 0, disconnected: 0 };
+    if (connState.state === ConnectionState.CONNECTED) count.connected += 1;
+    else count.disconnected += 1;
+    tabs.set(savedId, count);
+  }
+  return tabs;
+}
+// The agents of this PC's local shells, for a phone or a linked PC (both go through their chats)
+const localAgentDeps = {
+  shells: () => localShells,
+  chats: agentChats,
+  agents: () => agentMessages.snapshot().agents,
+  // A linked PC starts a new agent here (src/pcLink): the folder is one main listed to it, the command
+  // the CLI itself. The window shows it as a tab without leaving the tab in front
+  history: () => agentHistory.list(),
+  // Pictures a linked PC sends to an agent's chat (the chat view's own store)
+  images: () => localTerminalClipboard,
+  async startAgent({ kind, cwd, isStillAllowed }) {
+    await Promise.race([freshPath.refresh(), new Promise(resolve => setTimeout(resolve, FRESH_PATH_WAIT_MS))]);
+    await agentMessages.ready();
+    if (isAppLocked) throw new Error('먼저 잠금을 해제해 주세요.');
+    if (!isStillAllowed()) throw new Error('연동이 해제되었습니다.');
+    const opened = getLocalShells().open({ cwd, agent: kind, cols: 120, rows: 30 });
+    sendToLocalWindow('local-agent-request-opened', { ...opened, workspaceLabel: path.basename(cwd) || cwd, background: true });
+    return { shellId: opened.id };
+  }
+};
+// The SSH tabs as a phone or a linked PC sees them: in the order they were opened, and typing reaches
+// the tab's main terminal only (split panes and local tabs are not listed)
+const sshTabs = {
+  list: () => Array.from(connectionStates, ([id, connState]) => ({
+    id,
+    savedSessionId: connState && connState.config ? connState.config.savedSessionId || null : null,
+    // A tab that is itself on a linked PC is not offered back to linked PCs
+    linked: Boolean(connState?.config?.pcLink),
+    connected: Boolean(connState && connState.state === ConnectionState.CONNECTED && sshConnections.get(id)?.stream)
+  })),
+  write: (id, data) => {
+    const session = sshConnections.get(id);
+    if (!session || !session.stream || typeof data !== 'string') return false;
+    session.stream.write(data);
+    return true;
+  },
+  // For a linked PC using the tab's server (sftp, forwarding: src/pcLink/proxy.js)
+  connection: (id) => sshConnections.get(id)?.conn || null,
+  // For a linked PC following the tab (a phone never resizes one)
+  resize: (id, cols, rows) => { sshConnections.get(id)?.stream?.setWindow(rows, cols, 0, 0); }
+};
+
 // ==================== Remote access (a phone's browser, over Tailscale) ====================
 // Off unless switched on in the settings. Listens only on this PC's Tailscale address, only while
 // the app is unlocked. Design: docs/plan/2026-11-13-remote-access-over-tailscale.md
@@ -1890,40 +1945,11 @@ const remoteAccess = require('./src/remoteAccess/controller.js').registerRemoteA
   readFolders: () => loadFromFile(foldersFilePath, []),
   readExpandedFolders: () => loadFromFile(path.join(userDataPath, 'folders-expanded.json'), []),
   // Tabs open on the PC, by the saved session they were opened from (the dots in the phone's list)
-  readOpenTabs: () => {
-    const tabs = new Map();
-    for (const connState of connectionStates.values()) {
-      const savedId = connState && connState.config && connState.config.savedSessionId;
-      if (!savedId) continue;
-      const count = tabs.get(savedId) || { connected: 0, disconnected: 0 };
-      if (connState.state === ConnectionState.CONNECTED) count.connected += 1;
-      else count.disconnected += 1;
-      tabs.set(savedId, count);
-    }
-    return tabs;
-  },
-  // The PC's SSH tabs for a phone that follows one (step 3): in the order they were opened, and
-  // typing reaches the tab's main terminal only (split panes and local tabs are not listed)
-  pcTabs: {
-    list: () => Array.from(connectionStates, ([id, connState]) => ({
-      id,
-      savedSessionId: connState && connState.config ? connState.config.savedSessionId || null : null,
-      connected: Boolean(connState && connState.state === ConnectionState.CONNECTED && sshConnections.get(id)?.stream)
-    })),
-    write: (id, data) => {
-      const session = sshConnections.get(id);
-      if (!session || !session.stream || typeof data !== 'string') return false;
-      session.stream.write(data);
-      return true;
-    }
-  },
+  readOpenTabs: () => readOpenTabs(),
+  pcTabs: sshTabs,
   browserReview: browserReview.remote,
   // The local agents for a phone (only while `휴대폰에서 에이전트 쓰기` is on): the same shells and chat follower as the PC's chat view
-  agentDeps: {
-    shells: () => localShells,
-    chats: agentChats,
-    agents: () => agentMessages.snapshot().agents
-  },
+  agentDeps: localAgentDeps,
   // What a phone notification says about a question: its kind and risk only (see approvalNotice.js)
   describeApproval: (request) => `${approvalNoticeTitle(request)} · 위험도 ${MCP_LEVEL_LABELS[request.level] || request.level}`,
   // Nobody at the PC for a minute: a question is announced on the phones without waiting
@@ -1948,6 +1974,32 @@ const remoteAccess = require('./src/remoteAccess/controller.js').registerRemoteA
   sealer
 });
 app.on('will-quit', () => remoteAccess.stop());
+// PC linking: the ezShell of another PC, over Tailscale or an SSH server. Off unless switched on,
+// only while unlocked. Design: docs/plan/2026-12-24-pc-link.md
+const pcLink = require('./src/pcLink/controller.js').registerPcLink({
+  agentDeps: localAgentDeps,
+  ipcMain,
+  userDataPath,
+  sealer,
+  hostKeys: hostKeyStore,
+  isLocked: () => isAppLocked,
+  readSessions: () => readDecryptedSessions(),
+  readFolders: () => loadFromFile(foldersFilePath, []),
+  readExpandedFolders: () => loadFromFile(path.join(userDataPath, 'folders-expanded.json'), []),
+  readOpenTabs: () => readOpenTabs(),
+  pcTabs: sshTabs,
+  fromMainWindow: (event) => fromMainWindow(event),
+  notify: (channel, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  }
+});
+app.on('will-quit', () => pcLink.stop());
+// Output and size of each SSH tab, for whoever follows it: a phone or a linked PC (memory only)
+const tabOutput = {
+  record: (id, data) => { remoteAccess.tabOutput.record(id, data); pcLink.tabOutput.record(id, data); },
+  resize: (id, cols, rows) => { remoteAccess.tabOutput.resize(id, cols, rows); pcLink.tabOutput.resize(id, cols, rows); },
+  ended: (id, reason) => { remoteAccess.tabOutput.ended(id, reason); pcLink.tabOutput.ended(id, reason); }
+};
 // The AI assistant API (the user's assistant, through their home server on Tailscale or the user's own
 // ngrok tunnel): off unless switched on, only while unlocked. Messages go to agents' inboxes only.
 // docs/architecture/assistant-api.md
@@ -1962,7 +2014,7 @@ const assistantApi = require('./src/assistantApi/controller.js').registerAssista
   appVersion: app.getVersion()
 });
 app.on('will-quit', () => assistantApi.stop());
-remoteTabOutput = remoteAccess.tabOutput;
+remoteTabOutput = tabOutput;
 ipcMain.on('quick-capture-theme', (event, theme) => {
   if (!fromMainWindow(event) || event.senderFrame !== event.sender.mainFrame) return;
   quickCapture.setTheme(theme);
@@ -2063,6 +2115,7 @@ ipcMain.handle('setup-master-password', async (event, { password }) => {
   runPresets.resumeReloads();
   localShells?.wakeInboxes();
   void remoteAccess.start();
+  void pcLink.start();
   void assistantApi.start();
   void openExplorerFiles();
 
@@ -2092,6 +2145,7 @@ ipcMain.handle('unlock-app', async (event, { password }) => {
     localShells?.wakeInboxes();
     resealSessionsFile();
     void remoteAccess.start();
+    void pcLink.start();
     void assistantApi.start();
     void openExplorerFiles();
     return { success: true };
@@ -2142,6 +2196,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   dbIpc.closeAll();
   // Remote devices are dropped and the port is closed until the app is unlocked again
   remoteAccess.stop({ wasLocked: true });
+  pcLink.stop();
   assistantApi.stop();
   return { success: true };
 });
@@ -2245,6 +2300,7 @@ ipcMain.handle('reset-master-password', async () => {
   dbIpc.closeAll();
   // Remote devices are dropped and the port is closed until the app is unlocked again
   remoteAccess.stop({ wasLocked: true });
+  pcLink.stop();
   assistantApi.stop();
   masterPasswordVerification = null;
   await browserReview.resetLogins();
@@ -2785,7 +2841,8 @@ const { attemptReconnect, endedByItself, reportShellExit } = require('./src/ipc/
   getWindowForSession, hostKeyStore, hostKeyPrompter, checkHostKeyAsking, hostKeyFailureText, setupRemoteForwardHandler, cleanupPortForwards, containers,
   getSessionLogger, notifySessionLog, endSessionLog, sessionLogDir, MAX_SESSION_LOG_NAME, closeSftpSession,
   // Output and size of each tab for a phone following it (remote access, memory only)
-  tabOutput: remoteAccess.tabOutput,
+  tabOutput,
+  pcLink,
   get mainWindow() { return mainWindow; },
   get isAppLocked() { return isAppLocked; },
   get sessionLogger() { return sessionLogger; }
@@ -2794,7 +2851,7 @@ const { attemptReconnect, endedByItself, reportShellExit } = require('./src/ipc/
 // write: the phone's copy of the output is taken there as well
 const splitTabOutput = {
   write: (sessionId, data) => {
-    remoteAccess.tabOutput.record(sessionId, data);
+    tabOutput.record(sessionId, data);
     if (sessionLogger) sessionLogger.write(sessionId, data);
   }
 };

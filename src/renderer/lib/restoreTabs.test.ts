@@ -115,6 +115,12 @@ describe('buildRestoreRecord', () => {
     expect(JSON.stringify(record)).not.toContain('secret-pw')
   })
 
+  it('leaves out tabs on a linked PC: they are not a login of this PC', () => {
+    const linked = ssh('1', null, { connectConfig: config({ host: 'office', username: '운영', pcLink: { peerId: 'p1', kind: 'session', id: 's1' } }) })
+    const record = buildRestoreRecord(source([linked]))
+    expect(record.tabs).toEqual([])
+  })
+
   it('keeps a quick connect\'s login without its password', () => {
     const record = buildRestoreRecord(source([ssh('1', null)]))
     expect(record.tabs[0]).toEqual({ kind: 'quick', title: undefined, host: '10.0.0.5', port: 22, username: 'deploy', authType: 'password', privateKeyPath: undefined })

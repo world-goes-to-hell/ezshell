@@ -212,6 +212,30 @@ const server = new Server({ hostKeys: [fs.readFileSync(keyFile)] }, (client) => 
         stream.end()
       })
     })
+    // Remote forwarding (ssh -R), which PC linking uses to open a way back
+    const listeners = new Map()
+    client.on('request', (accept, reject, name, info) => {
+      if (name === 'cancel-tcpip-forward') {
+        listeners.get(info.bindPort)?.close()
+        listeners.delete(info.bindPort)
+        return accept?.()
+      }
+      if (name !== 'tcpip-forward') return reject?.()
+      const listener = net.createServer((socket) => {
+        client.forwardOut(info.bindAddr, info.bindPort, socket.remoteAddress, socket.remotePort, (error, channel) => {
+          if (error) return socket.destroy()
+          socket.pipe(channel).pipe(socket)
+          channel.on('close', () => socket.destroy())
+          socket.on('error', () => channel.close())
+        })
+      })
+      listener.once('error', () => reject?.())
+      listener.listen(info.bindPort, '127.0.0.1', () => {
+        listeners.set(info.bindPort, listener)
+        accept?.(listener.address().port)
+      })
+    })
+    client.on('close', () => { for (const listener of listeners.values()) listener.close() })
     client.on('tcpip', (accept, reject, info) => {
       const socket = net.connect(info.destPort, info.destIP)
       socket.once('error', () => reject())

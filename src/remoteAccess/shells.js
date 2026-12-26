@@ -36,12 +36,48 @@ const endQuietly = (client) => {
   }
 }
 
+/** Connects and authenticates (through the jump host when the options have one): { client, clients } to end them all */
+function connectOnce(options, verifierFor, createClient = () => new Client()) {
+  return new Promise((resolve, reject) => {
+    const clients = []
+    let isSettled = false
+    const fail = (err) => {
+      if (isSettled) return
+      isSettled = true
+      clients.forEach(endQuietly)
+      reject(err)
+    }
+    const connectTarget = (sock) => {
+      const client = createClient()
+      clients.push(client)
+      client.on('ready', () => {
+        if (isSettled) return
+        isSettled = true
+        resolve({ client, clients })
+      })
+      client.on('error', fail)
+      client.connect({ ...KEEPALIVE_OPTIONS, ...options.target, hostVerifier: verifierFor(options.target.host, options.target.port), ...(sock ? { sock } : {}) })
+    }
+    if (!options.jump) {
+      connectTarget(null)
+      return
+    }
+    const jump = createClient()
+    clients.push(jump)
+    jump.on('ready', () => {
+      jump.forwardOut('127.0.0.1', 0, options.target.host, options.target.port, (err, stream) => (err ? fail(err) : connectTarget(stream)))
+    })
+    jump.on('error', fail)
+    jump.connect({ ...KEEPALIVE_OPTIONS, ...options.jump, hostVerifier: verifierFor(options.jump.host, options.jump.port) })
+  })
+}
+
 /**
  * @param {object} deps
  * @param {(id: string) => object | null} deps.findSession decrypted saved session (with its credentials)
  * @param {object} deps.hostKeys the app's host key store
  */
-function createRemoteShells({ findSession, hostKeys, createClient = () => new Client(), readFile = fs.readFileSync }) {
+function createRemoteShells({ findSession, hostKeys, createClient = () => new Client(), readFile = fs.readFileSync, maxShells = MAX_SHELLS }) {
   const shells = new Map()
   let nextId = 1
   /** Shells still connecting: they count toward the limit */
@@ -51,47 +87,12 @@ function createRemoteShells({ findSession, hostKeys, createClient = () => new Cl
   const goneOwners = new WeakSet()
   let epoch = 0
 
-  function connectOnce(options, verifierFor) {
-    return new Promise((resolve, reject) => {
-      const clients = []
-      let isSettled = false
-      const fail = (err) => {
-        if (isSettled) return
-        isSettled = true
-        clients.forEach(endQuietly)
-        reject(err)
-      }
-      const connectTarget = (sock) => {
-        const client = createClient()
-        clients.push(client)
-        client.on('ready', () => {
-          if (isSettled) return
-          isSettled = true
-          resolve({ client, clients })
-        })
-        client.on('error', fail)
-        client.connect({ ...KEEPALIVE_OPTIONS, ...options.target, hostVerifier: verifierFor(options.target.host, options.target.port), ...(sock ? { sock } : {}) })
-      }
-      if (!options.jump) {
-        connectTarget(null)
-        return
-      }
-      const jump = createClient()
-      clients.push(jump)
-      jump.on('ready', () => {
-        jump.forwardOut('127.0.0.1', 0, options.target.host, options.target.port, (err, stream) => (err ? fail(err) : connectTarget(stream)))
-      })
-      jump.on('error', fail)
-      jump.connect({ ...KEEPALIVE_OPTIONS, ...options.jump, hostVerifier: verifierFor(options.jump.host, options.jump.port) })
-    })
-  }
-
   /**
    * Opens a shell of a saved session. `onData` gets its output (text), `onClose` is called once
    * when it ends. Resolves with { shellId, name }; rejects with an Error whose message is for the screen.
    */
   async function open(sessionId, options) {
-    if (shells.size + opening >= MAX_SHELLS) throw new Error(MESSAGES.tooMany)
+    if (shells.size + opening >= maxShells) throw new Error(maxShells === MAX_SHELLS ? MESSAGES.tooMany : `원격 터미널은 ${maxShells}개까지 열 수 있습니다.`)
     opening += 1
     try {
       return await connectShell(sessionId, options)
@@ -114,7 +115,7 @@ function createRemoteShells({ findSession, hostKeys, createClient = () => new Cl
     }
     let connection
     try {
-      connection = await withHostKeyCheck({ store: hostKeys }, (verifierFor) => connectOnce(options, verifierFor))
+      connection = await withHostKeyCheck({ store: hostKeys }, (verifierFor) => connectOnce(options, verifierFor, createClient))
     } catch (err) {
       // The device is told why, without the server's address
       throw new Error(isHostKeyError(err) ? MESSAGES.hostKey : describeSshError(err).error)
@@ -148,7 +149,7 @@ function createRemoteShells({ findSession, hostKeys, createClient = () => new Cl
       connection.clients.forEach(endQuietly)
       onClose()
     }
-    shells.set(shellId, { stream, owner, close })
+    shells.set(shellId, { stream, owner, close, client: connection.client })
     // A character of several bytes (한글) can be cut by a chunk's end: the decoder keeps the first half
     const text = new StringDecoder('utf8')
     const errorText = new StringDecoder('utf8')
@@ -194,6 +195,12 @@ function createRemoteShells({ findSession, hostKeys, createClient = () => new Cl
     owned(shellId, owner)?.close()
   }
 
+  /** The SSH connection of a shell this owner has open, for a linked PC that uses its server (pcLink/proxy.js) */
+  function clientOf(owner) {
+    for (const shell of shells.values()) if (shell.owner === owner) return shell.client
+    return null
+  }
+
   /** Every shell of one device connection (when it disconnects), or all of them (lock, switch off) */
   function closeAll(owner) {
     if (owner === undefined) epoch += 1
@@ -203,7 +210,7 @@ function createRemoteShells({ findSession, hostKeys, createClient = () => new Cl
     }
   }
 
-  return { open, write, resize, setPaused, close, closeAll, count: () => shells.size }
+  return { open, write, resize, setPaused, close, closeAll, clientOf, count: () => shells.size }
 }
 
-module.exports = { createRemoteShells, MAX_SHELLS, MESSAGES }
+module.exports = { createRemoteShells, connectOnce, MAX_SHELLS, MESSAGES }

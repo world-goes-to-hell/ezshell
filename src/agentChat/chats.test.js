@@ -596,3 +596,15 @@ describe('the windows a Claude question took', () => {
     expect(frames.length).toBe(sent + 1)
   })
 })
+
+it('finds a remote device\'s pending question in that device\'s own chat', async () => {
+  const questions = [{ question: '어떤 색?', header: '색', multiSelect: false, options: [{ label: 'Red' }] }]
+  fs.writeFileSync(file, JSON.stringify({ type: 'assistant', uuid: 'q', message: { id: 'q', content: [{ type: 'tool_use', id: 'toolu_q', name: 'AskUserQuestion', input: { questions } }] } }) + '\n')
+  const phone = []
+  chats.open('local:1', { viewer: 'remote:a', onFrame: frame => phone.push(frame) })
+  await vi.waitFor(() => expect(phone.some(frame => frame.items?.length)).toBe(true))
+  expect(chats.pendingQuestion('local:1', 'tool:toolu_q', 'remote:a')?.questions[0].question).toBe('어떤 색?')
+  // Not through a chat that device does not have
+  expect(chats.pendingQuestion('local:1', 'tool:toolu_q', 'remote:b')).toBeNull()
+  expect(chats.pendingQuestion('local:1', 'tool:toolu_q')).toBeNull()
+})

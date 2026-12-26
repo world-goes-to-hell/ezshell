@@ -6,22 +6,41 @@
 // Design: docs/plan/2026-11-24-remote-access-tabs-and-agents.md
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS.
 const path = require('path')
-const { cleanChatText, chatSendResult, CHAT_PROVIDERS, REASONS } = require('../agentChat/ipc.js')
+const { cleanChatText, chatPrompt, chatSendResult, CHAT_PROVIDERS, REASONS } = require('../agentChat/ipc.js')
+const { createImageDrafts } = require('../agentChat/imageDrafts.js')
+const { cleanAnswer } = require('../agentChat/askQuestions.js')
 const { createProjectId } = require('./projectId.js')
 
 const SHELL_ID = /^local:\d+$/
+const QUESTION_ITEM_ID = /^tool:[\w-]{1,200}$/
 /** An answer is not taken sooner than this after the device was sent the prompt (as on the PC) */
 const ANSWER_ARM_MS = 800
 const MAX_SIGNATURE = 20_000
 const PROVIDER_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' }
+/** A CLI started a moment ago may not have drawn its input: how often and how long a send waits */
+const STARTING_TRIES = 30
+const STARTING_WAIT_MS = 500
+/** A picture from a linked PC: PNG or JPEG, told by its first bytes */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const isPicture = (data) => Buffer.isBuffer(data) && data.length <= MAX_IMAGE_BYTES
+  && (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) || (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff))
 /** Chats one device may follow at once (all devices together: chats.js's MAX_REMOTE_CHATS) */
 const MAX_CHATS_PER_DEVICE = 4
 /**
  * Choices that grant more than this one request (Claude's "don't ask again", Codex's "always" or
- * "for this session"): a phone may not pick them. Read from the label main read off the screen.
+ * "for this session") are the PC's to give. The CLIs add such choices with new words, so a phone or a
+ * linked PC may pick only a refusal or a label known to answer this one request: anything else is
+ * the PC's too. Read from the label main read off the screen.
  */
 const STANDING_GRANT = /don['’]?t ask again|do not ask again|always|for (?:this|the rest of the) session|for the session|remember|다시 묻지|묻지 않|항상|계속 허용|이 세션|세션 동안|기억/i
-const isStandingGrant = option => STANDING_GRANT.test(String(option?.label ?? ''))
+const ONE_TIME_CHOICE = /^(?:yes|yes, proceed|yes, just this once|yes, (?:and )?manually approve edits|allow|allow once|approve once|proceed|예|네)$/i
+const REFUSAL = /^(?:no\b|not now|cancel|deny|reject|decline|exit|go back|tell |아니|취소|거절)/i
+const KEY_HINT = /(?:\s*\((?:y|n|a|p|esc|enter|shift\+tab)\))+$/i
+function isStandingGrant(option) {
+  const label = String(option?.label ?? '').trim()
+  if (STANDING_GRANT.test(label)) return true
+  return !REFUSAL.test(label) && !ONE_TIME_CHOICE.test(label.replace(KEY_HINT, ''))
+}
 
 const ERRORS = {
   off: '휴대폰에서 에이전트 쓰기가 꺼져 있습니다. PC 의 설정 > 원격 접속에서 켜 주세요.',
@@ -36,7 +55,14 @@ const ERRORS = {
   notAsked: '이미 끝난 질문입니다.',
   tooSoon: '질문을 확인한 뒤 다시 눌러 주세요.',
   badAnswer: '답할 수 없는 선택입니다.',
-  standing: '"다시 묻지 않음"·"항상 허용" 같은 선택은 PC 에서 골라 주세요.',
+  noImages: '여기에서는 이미지를 보낼 수 없습니다.',
+  badImage: 'PNG 또는 JPG 이미지(10MB 까지)만 보낼 수 있습니다.',
+  standing: '"항상 허용"처럼 이번 한 번보다 넓게 허용하는 선택은 PC 에서 골라 주세요.',
+  questionGone: '이미 답한 질문입니다.',
+  questionBusy: '이 질문에 답하는 중입니다.',
+  questionChanged: '화면의 질문이 카드와 달라 답하지 않았습니다. PC 의 터미널에서 답해 주세요.',
+  questionStuck: '질문 화면이 예상대로 움직이지 않아 멈췄습니다. PC 의 터미널에서 이어서 답해 주세요.',
+  questionMismatch: '확인 화면의 답이 고른 답과 달라 제출하지 않았습니다. PC 의 터미널에서 확인해 주세요.',
   tooMany: `한 휴대폰에서는 채팅을 ${MAX_CHATS_PER_DEVICE}개까지 열 수 있습니다. 다른 채팅을 닫고 열어 주세요.`
 }
 
@@ -73,12 +99,14 @@ function projectForFolder(cwd, projects) {
   return name ? { key: cwd, name } : null
 }
 
+const QUESTION_ERRORS = { busy: 'questionBusy', changed: 'questionChanged', stuck: 'questionStuck', mismatch: 'questionMismatch' }
+
 /** A line the phone may send: as the PC would take it, and no command of any kind */
-function phoneText(value) {
+function phoneText(value, errors = ERRORS) {
   const text = cleanChatText(value)
-  if (!text) return { error: ERRORS.text }
+  if (!text) return { error: errors.text }
   const start = text.trimStart()
-  if (start.startsWith('/') || start.startsWith('!')) return { error: ERRORS.command }
+  if (start.startsWith('/') || start.startsWith('!')) return { error: errors.command }
   return { text }
 }
 
@@ -96,13 +124,27 @@ function phoneApproval(approval) {
  * @param {() => object[]} [deps.projects] the registered projects and their worktrees on the PC
  * @param {() => boolean} deps.isLocked
  * @param {() => boolean} deps.isEnabled `휴대폰에서 에이전트 쓰기` is on
+ * @param {() => object} [deps.images] the picture store (ipc/localTerminalClipboard.js); without it no pictures
+ * @param {(shellId: string) => boolean} [deps.isStarting] the shell's CLI was started a moment ago (for a linked PC)
  */
-function createAgentBridge({ shells, chats, agents = () => [], projects = () => [], projectId = createProjectId(), isLocked = () => false, isEnabled = () => false, now = Date.now }) {
+function createAgentBridge({ shells, chats, agents = () => [], projects = () => [], projectId = createProjectId(), isLocked = () => false, isEnabled = () => false, isStarting = () => false, images = null, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), now = Date.now, messages = {} }) {
+  const say = { ...ERRORS, ...messages }
   /** `${viewer}\u0000${shellId}` → { agentId, kind, asked: { signature, at } | null } */
   const opened = new Map()
   const keyOf = (viewer, shellId) => `${viewer}\u0000${shellId}`
+  /** Pictures each open chat has sent over and not yet entered, by the same key */
+  let drafts = null
+  const pictures = () => (drafts ??= createImageDrafts(images()))
+  const drafted = new Set()
+  function dropPictures(key) {
+    if (drafted.delete(key)) pictures().clear(key)
+  }
+  function forget(key) {
+    opened.delete(key)
+    dropPictures(key)
+  }
 
-  const refusal = () => (isLocked() ? ERRORS.locked : !isEnabled() ? ERRORS.off : null)
+  const refusal = () => (isLocked() ? say.locked : !isEnabled() ? say.off : null)
 
   /** The shell id if it names an open local shell with a chat agent in it */
   function liveShell(shellId) {
@@ -128,17 +170,17 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
     const blocked = refusal()
     if (blocked) return { error: blocked }
     const entry = opened.get(keyOf(viewer, shellId))
-    if (!entry || !chats.isOpen(shellId, viewer)) return { error: ERRORS.notOpen }
+    if (!entry || !chats.isOpen(shellId, viewer)) return { error: say.notOpen }
     const live = liveShell(shellId)
-    if (!live) return { error: ERRORS.noShell }
-    if (!isSameAgent(entry, live)) return { error: ERRORS.changed }
+    if (!live) return { error: say.noShell }
+    if (!isSameAgent(entry, live)) return { error: say.changed }
     if (!entry.sessionId) entry.sessionId = live.agent.sessionId ?? null
     return { ...live, entry }
   }
 
   return {
     get enabled() { return isEnabled() && !isLocked() },
-    ERRORS,
+    ERRORS: say,
 
     /** The agents running in the PC's local shells, in the shells' order */
     list() {
@@ -181,10 +223,10 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       const blocked = refusal()
       if (blocked) return { ok: false, error: blocked }
       const live = liveShell(shellId)
-      if (!live) return { ok: false, error: ERRORS.noShell }
+      if (!live) return { ok: false, error: say.noShell }
       const key = keyOf(viewer, shellId)
       const mine = [...opened.keys()].filter((other) => other !== key && other.startsWith(`${viewer}\u0000`)).length
-      if (mine >= MAX_CHATS_PER_DEVICE) return { ok: false, error: ERRORS.tooMany }
+      if (mine >= MAX_CHATS_PER_DEVICE) return { ok: false, error: say.tooMany }
       const entry = { agentId: live.agentId, kind: live.agent.kind, sessionId: live.agent.sessionId ?? null, asked: null }
       opened.set(key, entry)
       const result = chats.open(shellId, {
@@ -194,16 +236,18 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
           const unavailable = refusal()
           const running = liveShell(shellId)
           if (unavailable || !isSameAgent(entry, running)) {
-            opened.delete(key)
+            forget(key)
             chats.close(shellId, viewer)
-            onClosed(unavailable || ERRORS.changed)
+            onClosed(unavailable || say.changed)
             return
           }
           // The conversation became known after opening: later frames must stay in it
           if (!entry.sessionId) entry.sessionId = running.agent.sessionId ?? null
           // The prompt this device was shown, and when: an answer must name it and wait a moment
           if (Object.prototype.hasOwnProperty.call(frame, 'approval')) {
-            entry.asked = frame.approval?.signature ? { signature: frame.approval.signature, at: now() } : null
+            entry.asked = frame.approval?.signature
+              ? { signature: frame.approval.signature, at: now(), isQuestion: frame.approval.usesTerminalInput === true }
+              : null
             onFrame({ ...frame, approval: phoneApproval(frame.approval) })
             return
           }
@@ -223,13 +267,13 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
     },
 
     close(viewer, shellId) {
-      opened.delete(keyOf(viewer, shellId))
+      forget(keyOf(viewer, shellId))
       chats.close(shellId, viewer)
     },
 
     /** The device went away (or the app locked): all its chats stop */
     closeViewer(viewer) {
-      for (const key of [...opened.keys()]) if (key.startsWith(`${viewer}\u0000`)) opened.delete(key)
+      for (const key of [...opened.keys()]) if (key.startsWith(`${viewer}\u0000`)) forget(key)
       chats.closeViewer(viewer)
     },
 
@@ -240,27 +284,62 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       return agentId ?? (typeof shellId === 'string' && SHELL_ID.test(shellId) ? shellId : 'unknown')
     },
 
-    /** A line into the agent's composer, the way the PC's chat sends it (no images, no retry, no force) */
-    async send(viewer, shellId, value) {
+    /** A picture for the next line: decoded and kept as a file of this PC, named back by an id */
+    async attachImage(viewer, shellId, data) {
       const live = current(viewer, shellId)
       if (live.error) return { ok: false, error: live.error }
-      const checked = phoneText(value)
+      if (!images) return { ok: false, error: say.noImages }
+      if (!isPicture(data)) return { ok: false, error: say.badImage }
+      const key = keyOf(viewer, shellId)
+      const isStillOpen = () => !refusal() && opened.get(key) === live.entry
+      drafted.add(key)
+      const result = await pictures().bytes(key, isStillOpen, say.notOpen, data)
+      return result.ok ? { ok: true, imageId: result.images[0].id } : { ok: false, error: result.error }
+    },
+
+    /** A line into the agent's composer, the way the PC's chat sends it (no retry, no force) */
+    async send(viewer, shellId, value, imageIds = []) {
+      const live = current(viewer, shellId)
+      if (live.error) return { ok: false, error: live.error }
+      if (!Array.isArray(imageIds) || imageIds.some((id) => typeof id !== 'string')) return { ok: false, error: say.badImage }
+      // Pictures may go without words
+      const isBare = imageIds.length > 0 && typeof value === 'string' && value.trim() === ''
+      const checked = isBare ? { text: '' } : phoneText(value, say)
       if (checked.error) return { ok: false, error: checked.error }
       const { local, agent, entry } = live
+      let selected = null
+      if (imageIds.length) {
+        if (!images) return { ok: false, error: say.noImages }
+        selected = pictures().select(keyOf(viewer, shellId), imageIds)
+        if (!selected.ok) return { ok: false, error: selected.error }
+      }
+      const { prompt, images: attached } = chatPrompt(agent.kind, checked.text, selected?.files ?? [])
+      /** The picture files are held while the line goes in, and are spent once it did */
+      const deliver = (run) => (selected ? selected.send(run) : run())
       const stillSame = () => !refusal() && chats.isOpen(shellId, viewer) && opened.get(keyOf(viewer, shellId)) === entry
         && isSameAgent(entry, liveShell(shellId))
       if (agent.kind === 'antigravity') {
-        if (agent.status === 'blocked' || local.approvalOf?.(shellId)) return { ok: false, reason: 'unsupported', error: ERRORS.antigravityTerminal }
-        if (agent.status !== 'idle') return { ok: false, reason: 'busy', error: ERRORS.antigravityBusy }
+        if (agent.status === 'blocked' || local.approvalOf?.(shellId)) return { ok: false, reason: 'unsupported', error: say.antigravityTerminal }
+        if (agent.status !== 'idle') return { ok: false, reason: 'busy', error: say.antigravityBusy }
         const sessionId = agent.sessionId ?? null
         const isSameIdleEditor = () => {
           const active = local.agentOf(shellId)
           return stillSame() && active?.status === 'idle' && (active.sessionId ?? null) === sessionId && !local.approvalOf?.(shellId)
         }
-        const result = await local.chatSend(shellId, checked.text, undefined, undefined, undefined, { canSend: isSameIdleEditor })
+        const result = await deliver(() => local.chatSend(shellId, prompt, attached, undefined, undefined, { canSend: isSameIdleEditor }))
         return refusal() ? { ok: false, error: refusal() } : chatSendResult(result)
       }
-      const result = await local.chatSend(shellId, checked.text, undefined, undefined, stillSame)
+      const enter = () => local.chatSend(shellId, prompt, attached, undefined, stillSame)
+      const result = await deliver(async () => {
+        let entered = await enter()
+        // `no-composer` types nothing, so it can be tried again while the CLI is still coming up
+        for (let tries = 0; entered.reason === 'no-composer' && tries < STARTING_TRIES && isStarting(shellId) && stillSame(); tries += 1) {
+          await wait(STARTING_WAIT_MS)
+          if (!stillSame()) break
+          entered = await enter()
+        }
+        return entered
+      })
       return refusal() ? { ok: false, error: refusal() } : chatSendResult(result)
     },
 
@@ -269,21 +348,48 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       const live = current(viewer, shellId)
       if (live.error) return { ok: false, error: live.error }
       if (typeof key !== 'string' || !/^[1-9]$/.test(key) || typeof signature !== 'string' || !signature || signature.length > MAX_SIGNATURE) {
-        return { ok: false, error: ERRORS.badAnswer }
+        return { ok: false, error: say.badAnswer }
       }
-      if (live.agent.kind === 'antigravity') return { ok: false, error: ERRORS.antigravityTerminal }
+      if (live.agent.kind === 'antigravity') return { ok: false, error: say.antigravityTerminal }
       const asked = live.entry.asked
-      if (!asked || asked.signature !== signature) return { ok: false, error: ERRORS.notAsked }
-      if (now() - asked.at < ANSWER_ARM_MS) return { ok: false, error: ERRORS.tooSoon }
+      if (!asked || asked.signature !== signature) return { ok: false, error: say.notAsked }
+      if (now() - asked.at < ANSWER_ARM_MS) return { ok: false, error: say.tooSoon }
       // The choice's name as main read it off the screen (never the phone's): a standing grant is the PC's to give
       const prompt = live.local.approvalOf?.(shellId)
-      if (!prompt || prompt.signature !== signature) return { ok: false, error: ERRORS.notAsked }
+      if (!prompt || prompt.signature !== signature) return { ok: false, error: say.notAsked }
       const option = (prompt.options ?? []).find((choice) => String(choice?.key) === key)
-      if (!option) return { ok: false, error: ERRORS.badAnswer }
-      if (isStandingGrant(option)) return { ok: false, error: ERRORS.standing }
+      if (!option) return { ok: false, error: say.badAnswer }
+      if (isStandingGrant(option)) return { ok: false, error: say.standing }
       const result = await live.local.answerApproval(shellId, key, signature)
       if (refusal()) return { ok: false, error: refusal() }
       return result.ok ? { ok: true } : { ok: false, reason: result.reason, error: REASONS[result.reason] ?? '답하지 못했습니다.' }
+    },
+
+    /**
+     * Claude's AskUserQuestion screen the device was shown, answered as the PC's chat card does: the
+     * questions come from this PC's transcript, the device only names them and picks (or types) answers
+     */
+    async answerQuestions(viewer, shellId, itemId, answers) {
+      const live = current(viewer, shellId)
+      if (live.error) return { ok: false, error: live.error }
+      if (live.agent.kind !== 'claude' || typeof itemId !== 'string' || !QUESTION_ITEM_ID.test(itemId) || !Array.isArray(answers)) {
+        return { ok: false, error: say.badAnswer }
+      }
+      const { local, entry } = live
+      if (!entry.asked?.isQuestion) return { ok: false, error: say.notAsked }
+      if (now() - entry.asked.at < ANSWER_ARM_MS) return { ok: false, error: say.tooSoon }
+      const pending = chats.pendingQuestion?.(shellId, itemId, viewer)
+      if (!pending) return { ok: false, reason: 'answered', error: say.questionGone }
+      if (answers.length !== pending.questions.length) return { ok: false, error: say.badAnswer }
+      const checked = pending.questions.map((question, index) => cleanAnswer(question, answers[index]))
+      if (checked.some(answer => !answer)) return { ok: false, error: say.badAnswer }
+      // Typed text is held to what a line may hold: should the screen change, no command reaches the agent
+      if (checked.some(answer => answer.other && phoneText(answer.other, say).error)) return { ok: false, error: say.command }
+      const canPress = () => !refusal() && chats.isOpen(shellId, viewer) && opened.get(keyOf(viewer, shellId)) === entry
+        && isSameAgent(entry, liveShell(shellId))
+      const result = await local.answerQuestions(shellId, pending.questions, checked, { canPress })
+      if (refusal()) return { ok: false, error: refusal() }
+      return result.ok ? { ok: true } : { ok: false, reason: result.reason, error: say[QUESTION_ERRORS[result.reason]] ?? '답하지 못했습니다.' }
     },
 
     /** Esc: stops the agent's turn, as the PC's 중지 */
@@ -291,7 +397,7 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       const live = current(viewer, shellId)
       if (live.error) return { ok: false, error: live.error }
       // As on the PC (agent-chat-interrupt): Antigravity is stopped in its terminal
-      if (live.agent.kind === 'antigravity') return { ok: false, error: ERRORS.antigravityTerminal }
+      if (live.agent.kind === 'antigravity') return { ok: false, error: say.antigravityTerminal }
       return live.local.interruptAgent(shellId) ? { ok: true } : { ok: false, error: '중지하지 못했습니다.' }
     }
   }

@@ -133,6 +133,11 @@ function createImageDrafts(clipboard) {
       add(await clipboard.decodeImage(image))
       return { text }
     }),
+    /** A picture that came as bytes (from a linked PC) */
+    bytes: (scope, canUse, unavailable, data) => read(scope, canUse, unavailable, async (add, room) => {
+      if (!room()) throw new Error(IMAGE_LIMIT)
+      add(await clipboard.decodeImageBytes(data))
+    }),
     pick: (scope, canUse, unavailable, selectFiles) => read(scope, canUse, unavailable, async (add, room) => {
       if (!room()) throw new Error(IMAGE_LIMIT)
       const paths = await selectFiles()

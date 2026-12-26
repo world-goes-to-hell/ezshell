@@ -22,6 +22,7 @@ import { RunSummarySettings } from './RunSummarySettings'
 import { NestedRepositorySettings } from '../Sidebar/NestedRepositories'
 import { ClaudeProfilesSettings } from './ClaudeProfilesSettings'
 import { RemoteAccessSettings } from '../RemoteAccess/RemoteAccessSettings'
+import { PcLinkSettings } from '../PcLink/PcLinkSettings'
 import { AssistantApiSettings } from '../AssistantApi/AssistantApiSettings'
 import { DiagnosticsSettings } from './DiagnosticsSettings'
 import { BrowserAgentSettings } from './BrowserAgentSettings'
@@ -248,6 +249,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                   <Tabs.Content value="remote" className="settings-tab-content">
                     <div className="settings-content">
                       <RemoteAccessSettings />
+                      <PcLinkSettings />
                       <AssistantApiSettings />
                     </div>
                   </Tabs.Content>

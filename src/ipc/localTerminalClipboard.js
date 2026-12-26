@@ -14,6 +14,30 @@ function checkedText(text) {
   return text
 }
 
+/** Frame headers of JPEG: SOF0..SOF15 without the table segments that share the range */
+const isFrameHeader = (marker) => marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+
+/** The size a PNG or JPEG header names; null when it is one of them and names none, undefined for others */
+function namedSize(data) {
+  if (!Buffer.isBuffer(data)) return undefined
+  if (data.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    if (data.length < 24 || data.toString('latin1', 12, 16) !== 'IHDR') return null
+    return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
+  }
+  if (data[0] !== 0xff || data[1] !== 0xd8) return undefined
+  for (let at = 2; at + 9 <= data.length;) {
+    if (data[at] !== 0xff) return null
+    const marker = data[at + 1]
+    if (marker === 0xff) { at += 1; continue }
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { at += 2; continue }
+    if (isFrameHeader(marker)) return { width: data.readUInt16BE(at + 7), height: data.readUInt16BE(at + 5) }
+    // The picture data starts and no frame was named
+    if (marker === 0xda || marker === 0xd9) return null
+    at += 2 + data.readUInt16BE(at + 2)
+  }
+  return null
+}
+
 function createLocalTerminalClipboard(clipboard, nativeImage, platform = process.platform) {
   let directory
   const files = new Set()
@@ -44,6 +68,10 @@ function createLocalTerminalClipboard(clipboard, nativeImage, platform = process
   }
 
   function decodeBuffer(buffer) {
+    // A small file can name a huge picture: its size is checked before decoding takes the memory
+    const named = namedSize(buffer)
+    if (named === null) throw new Error('이미지를 읽지 못했습니다.')
+    if (named && named.width * named.height > MAX_PIXELS) throw new Error('이미지가 너무 큽니다.')
     const image = nativeImage.createFromBuffer(buffer)
     if (image.isEmpty()) throw new Error('이미지를 읽지 못했습니다.')
     const { width, height } = image.getSize()
@@ -68,6 +96,11 @@ function createLocalTerminalClipboard(clipboard, nativeImage, platform = process
 
   async function decodeImageFile(path) {
     return decodeBuffer(await readImageFile(path))
+  }
+
+  async function decodeImageBytes(data) {
+    if (data.length > MAX_IMAGE_BYTES) throw new Error('이미지가 너무 큽니다.')
+    return decodeBuffer(data)
   }
 
   async function readStoredImage(path) {
@@ -110,7 +143,7 @@ function createLocalTerminalClipboard(clipboard, nativeImage, platform = process
     directory = undefined
   }
 
-  return { read, readText, decodeImage, decodeImageFile, readStoredImage, storeImage, discardImage, saveImage, dispose }
+  return { read, readText, decodeImage, decodeImageFile, decodeImageBytes, readStoredImage, storeImage, discardImage, saveImage, dispose }
 }
 
 module.exports = { createLocalTerminalClipboard }

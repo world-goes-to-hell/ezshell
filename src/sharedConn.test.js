@@ -122,6 +122,14 @@ describe('sameServer', () => {
     expect(sameServer({ ...login, useJumpHost: true, jumpHost: 'gw' }, { ...login, useJumpHost: true, jumpHost: ' gw ', jumpPort: 22 })).toBe(true)
   })
 
+  it('compares tabs on a linked PC by the PC and the entry, not by the names shown', () => {
+    const linked = { host: 'office', port: 22, username: '운영', pcLink: { peerId: 'p1', kind: 'session', id: 's1' } }
+    expect(sameServer(linked, { ...linked })).toBe(true)
+    expect(sameServer(linked, { ...linked, pcLink: { ...linked.pcLink, id: 's2' } })).toBe(false)
+    expect(sameServer(linked, { ...linked, pcLink: { ...linked.pcLink, peerId: 'p2' } })).toBe(false)
+    expect(sameServer(linked, { host: 'office', port: 22, username: '운영' })).toBe(false)
+  })
+
   it('is false without a login', () => {
     expect(sameServer(undefined, login)).toBe(false)
     expect(sameServer({}, {})).toBe(false)

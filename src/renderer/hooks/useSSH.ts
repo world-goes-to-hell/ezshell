@@ -37,6 +37,8 @@ export interface SSHConnectConfig {
   jumpPassword?: string
   jumpPrivateKeyPath?: string
   jumpPassphrase?: string
+  /** A tab on a linked PC: its saved session or open tab. The other PC makes the SSH connection. */
+  pcLink?: { peerId: string; kind: 'session' | 'tab'; id: string }
 }
 
 export function useSSH() {
@@ -66,22 +68,25 @@ export function useSSH() {
         })
         setConnected(result.sessionId)
 
-        // Add to connection history
-        useHistoryStore.getState().addConnection({
-          sessionId: result.sessionId,
-          sessionName: config.sessionName || `${config.username}@${config.host}`,
-          host: config.host,
-          username: config.username
-        })
+        // A tab on a linked PC has no address to reconnect to from the history or to count in the stats
+        if (!config.pcLink) {
+          // Add to connection history
+          useHistoryStore.getState().addConnection({
+            sessionId: result.sessionId,
+            sessionName: config.sessionName || `${config.username}@${config.host}`,
+            host: config.host,
+            username: config.username
+          })
 
-        // Add to stats tracking
-        const statsId = useStatsStore.getState().addRecord({
-          sessionName: config.sessionName || `${config.username}@${config.host}`,
-          host: config.host,
-          username: config.username
-        })
-        // Store statsId in terminal for later disconnect tracking
-        updateTerminalMeta(result.sessionId, { statsId })
+          // Add to stats tracking
+          const statsId = useStatsStore.getState().addRecord({
+            sessionName: config.sessionName || `${config.username}@${config.host}`,
+            host: config.host,
+            username: config.username
+          })
+          // Store statsId in terminal for later disconnect tracking
+          updateTerminalMeta(result.sessionId, { statsId })
+        }
 
         toast.success('Connected', `Successfully connected to ${config.username}@${config.host}`)
         const rootNotice = rootSwitchNotice(result.rootSwitch)

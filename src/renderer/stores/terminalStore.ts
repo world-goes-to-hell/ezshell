@@ -42,6 +42,8 @@ export interface TerminalInfo {
   /** A local terminal. A reassigned main shell can have a different id from its tab. */
   /** `ended`: the tab's own shell (its first pane) has exited; the sidebar marks the tab 종료됨 */
   local?: { shell: string; shellId?: string; cwd?: string; workspaceLabel?: string; ended?: boolean }
+  /** The chat of an agent running on a linked PC: no shell and no connection of this tab's own */
+  remoteAgent?: { peerId: string; peerName: string; shellId: string; agentName: string }
 }
 
 export type SplitDirection = 'horizontal' | 'vertical' | 'quad' | 'tri-bottom' | 'tri-top' | 'tri-right' | 'tri-left'
@@ -80,7 +82,8 @@ interface TerminalState {
   fontSize: number
   fontFamily: string
 
-  addTerminal: (sessionId: string, info: TerminalInfo) => void
+  /** `background`: the tab joins the strip without coming to the front (nothing open: it does) */
+  addTerminal: (sessionId: string, info: TerminalInfo, options?: { background?: boolean }) => void
   removeTerminal: (sessionId: string) => void
   moveTabInStrip: (sessionId: string, position: TabStripPosition) => void
   /** Drop output buffered for a session whose screen now lives in another window */
@@ -184,20 +187,21 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   fontSize: DEFAULT_FONT_SIZE,
   fontFamily: DEFAULT_FONT_FAMILY,
 
-  addTerminal: (sessionId, info) => set((state) => {
+  addTerminal: (sessionId, info, options) => set((state) => {
     const newTerminals = new Map(state.terminals)
     newTerminals.set(sessionId, info)
+    const stays = options?.background === true && state.activeTerminalId !== null
 
     // A new tab joins the first screen (App moves it to the focused screen when the screen is split)
     const [first, ...rest] = state.layout.panes
     const panes = first && !first.terminalIds.includes(sessionId)
-      ? [{ terminalIds: [...first.terminalIds, sessionId], activeTerminalId: sessionId }, ...rest]
+      ? [{ terminalIds: [...first.terminalIds, sessionId], activeTerminalId: stays ? first.activeTerminalId : sessionId }, ...rest]
       : state.layout.panes
     const newLayout = screens(state, { panes, allIds: [...newTerminals.keys()] })
 
     return {
       terminals: newTerminals,
-      activeTerminalId: sessionId,
+      activeTerminalId: stays ? state.activeTerminalId : sessionId,
       layout: newLayout
     }
   }),

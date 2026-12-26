@@ -28,6 +28,15 @@ describe('isSameSession', () => {
     expect(isSameSession(ssh('a', undefined), ssh('b', undefined, { connectConfig: { host: '10.0.0.5', port: 22, username: 'root' } as TerminalInfo['connectConfig'] }))).toBe(false)
   })
 
+  it('matches tabs on a linked PC by the PC and the entry, not by the names shown', () => {
+    const linked = (id: string, entry: string, peerId = 'p1') => ssh(id, undefined, {
+      connectConfig: { host: 'office', port: 22, username: '운영', pcLink: { peerId, kind: 'session', id: entry } } as TerminalInfo['connectConfig']
+    })
+    expect(isSameSession(linked('a', 's1'), linked('b', 's1'))).toBe(true)
+    expect(isSameSession(linked('a', 's1'), linked('b', 's2'))).toBe(false)
+    expect(isSameSession(linked('a', 's1'), linked('b', 's1', 'p2'))).toBe(false)
+  })
+
   it('matches terminals of this PC only with each other', () => {
     expect(isSameSession(local('local:1'), local('local:2'))).toBe(true)
     expect(isSameSession(local('local:1'), ssh('a', 's1'))).toBe(false)

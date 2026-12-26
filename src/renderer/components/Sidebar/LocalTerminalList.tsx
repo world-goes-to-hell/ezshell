@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckboxCircleLine, RiCloseLine, RiComputerLine, RiDatabase2Line, RiErrorWarningLine, RiFolderAddLine, RiGlobalLine, RiRefreshLine, RiServerLine, RiSubtractLine } from 'react-icons/ri'
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckboxCircleLine, RiCloseLine, RiComputerLine, RiDatabase2Line, RiErrorWarningLine, RiFolderAddLine, RiGlobalLine, RiRefreshLine, RiServerLine, RiRobot2Line, RiSubtractLine } from 'react-icons/ri'
 import { useTerminalStore, type TerminalInfo } from '../../stores/terminalStore'
 import { useSessionStore, type Session } from '../../stores/sessionStore'
 import type { SessionTabGroup } from '../../lib/sessionTabs'
@@ -374,7 +374,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
     if (!terminal.local) {
       // A browser, SSH or DB tab of the work: goes to the tab, closes as its tab does
       const name = otherTabName(terminal)
-      const Icon = terminal.browser ? RiGlobalLine : terminal.db ? RiDatabase2Line : RiServerLine
+      const Icon = terminal.browser ? RiGlobalLine : terminal.db ? RiDatabase2Line : terminal.remoteAgent ? RiRobot2Line : RiServerLine
       const state = terminal.connected ? 'connected' : 'disconnected'
       const { label: connectionLabel, Icon: StatusIcon } = SERVER_STATES[state]
       // An SSH or DB tab keeps its session's color (the saved session now, else the color it opened with)

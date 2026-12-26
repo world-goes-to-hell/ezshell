@@ -1,3 +1,5 @@
+import type { PeerChatFrame } from '../lib/peerChat'
+import type { PcLinkResult, PcLinkStatus, PcLinkVia, PcLinkAgentKind, PcLinkPlace, PcLinkRemoteList } from '../lib/pcLink'
 import type { RootSwitchOutcome } from '../lib/rootSwitch'
 import type { DesktopPointerConfig } from '../lib/pointerDesktop'
 import type { ChatLinkPreviewResult } from './chatLinkPreview'
@@ -1770,7 +1772,8 @@ declare global {
       claudeProfileSwitchInPlace?: (request: { shellId: string; profileId: string }) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>
       agentChatRestartStatus?: (id: string) => Promise<{ success: true } | { success: false; error: string }>
       agentChatRestart?: (id: string) => Promise<{ success: true; id: string; name: string; cwd?: string } | { success: false; error: string }>
-      onLocalAgentRequestOpened: (callback: (opened: { id: string; name: string; cwd: string; workspaceLabel: string }) => void) => () => void
+      /** `background`: started from a linked PC, so the tab in front stays in front */
+      onLocalAgentRequestOpened: (callback: (opened: { id: string; name: string; cwd: string; workspaceLabel: string; background?: boolean }) => void) => () => void
       localProjectInspect: (folder: string) => Promise<({ success: true } & LocalProjectInfo) | { success: false; error: string }>
       localProjectDevelopmentTasks: (folder: string) => Promise<{ success: true; tasks: LocalDevelopmentTask[] } | { success: false; error: string }>
       localProjectOpenFolder?: (folder: string) => Promise<{ success: true } | { success: false; error: string }>
@@ -2125,6 +2128,22 @@ declare global {
       assistantApiSetNgrokAuthtoken?: (authtoken: string | null) => Promise<AssistantApiStatus | { success: false; error: string }>
       assistantApiOpenPage?: (page: 'ngrok-signup' | 'ngrok-authtoken' | 'vc-redist') => Promise<{ success: boolean; error?: string }>
       onRemoteAccessChanged?: (callback: () => void) => () => void
+      pcLinkStatus?: () => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkSetEnabled?: (enabled: boolean) => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkSetName?: (name: string) => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkSetRelay?: (sessionId: string | null) => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkCreateLink?: () => Promise<PcLinkResult<{ success: true; link: string; expiresAt: number }>>
+      pcLinkAuthenticator?: () => Promise<PcLinkResult<{ success: true; secret: string; qr: QrMatrix }>>
+      pcLinkAdd?: (link: string, via: { kind: PcLinkVia; sessionId: string | null }, otp: string) => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkRemove?: (peerId: string) => Promise<PcLinkResult<PcLinkStatus>>
+      pcLinkPeerList?: (peerId: string) => Promise<PcLinkResult<PcLinkRemoteList>>
+      pcLinkPlaces?: (peerId: string) => Promise<PcLinkResult<{ success: true; places: PcLinkPlace[] }>>
+      pcLinkStart?: (peerId: string, kind: PcLinkAgentKind, key: string) => Promise<PcLinkResult<{ success: true; shellId: string }>>
+      pcLinkChatOpen?: (peerId: string, shellId: string, chatId: string) => Promise<PcLinkResult<{ success: true }>>
+      pcLinkChatAct?: (request: { chatId: string; action: 'send' | 'image' | 'answer' | 'questions' | 'interrupt' | 'older'; text?: string; key?: string; signature?: string; itemId?: string; answers?: AgentAskAnswer[]; data?: string; imageIds?: string[] }) => Promise<PcLinkResult<{ success: true; ok: boolean; reason?: string; error?: string; imageId?: string }>>
+      pcLinkChatClose?: (chatId: string) => Promise<{ success: boolean }>
+      onPcLinkChatEvent?: (callback: (event: { chatId: string } & ({ type: 'frame'; frame: PeerChatFrame } | { type: 'closed'; error?: string })) => void) => () => void
+      onPcLinkChanged?: (callback: () => void) => () => void
       /** Saves an exported query result where the user picks (text, or the bytes of a spreadsheet file) */
       /** Where a File dropped from the OS is on this PC (webUtils.getPathForFile); '' when it cannot be told */
       getPathForFile?: (file: File) => string

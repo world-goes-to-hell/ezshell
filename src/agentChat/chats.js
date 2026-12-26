@@ -599,7 +599,7 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
       const key = keyOf(shellId, viewer)
       if (!chats.has(key)) {
         const remote = [...chats.values()].filter(chat => chat.viewer).length
-        if (viewer && remote >= MAX_REMOTE_CHATS) return { ok: false, error: `휴대폰에서는 채팅을 ${MAX_REMOTE_CHATS}개까지 열 수 있습니다.` }
+        if (viewer && remote >= MAX_REMOTE_CHATS) return { ok: false, error: `원격에서는 채팅을 ${MAX_REMOTE_CHATS}개까지 열 수 있습니다.` }
         if (!viewer && chats.size - remote >= MAX_CHATS) return { ok: false, error: `채팅 보기는 ${MAX_CHATS}개까지 열 수 있습니다.` }
       }
       const chat = { shellId, key, viewer, onFrame: viewer ? onFrame : null, chain: Promise.resolve(), pending: false, file: null, kind: null, parser: null, state: null, status: null, title: null, lookup: null, approval: null, codexSpeed: null, backgroundShells: null, links: new Set() }
@@ -822,9 +822,12 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
     },
     /** The folder of the shell's agent (relative links are read against it), or null */
     cwdOf: shellId => chats.get(shellId)?.cwd ?? null,
-    /** A Claude AskUserQuestion of the shell's conversation not answered yet (`tool:<id>`): its questions, or null */
-    pendingQuestion: (shellId, itemId) => {
-      const chat = chats.get(shellId)
+    /**
+     * A Claude AskUserQuestion of the shell's conversation not answered yet (`tool:<id>`): its questions, or
+     * null. A remote device's is looked up in the chat that device follows.
+     */
+    pendingQuestion: (shellId, itemId, viewer = null) => {
+      const chat = chats.get(keyOf(shellId, viewer))
       return chat?.kind === 'claude' ? chat.parser?.question?.(itemId) ?? null : null
     },
     count: () => [...chats.values()].filter(chat => !chat.viewer).length,

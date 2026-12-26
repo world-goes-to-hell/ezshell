@@ -638,6 +638,31 @@ contextBridge.exposeInMainWorld('electronAPI', {
   remoteAccessPairing: () => ipcRenderer.invoke('remote-access-pairing'),
   remoteAccessAuthenticator: () => ipcRenderer.invoke('remote-access-authenticator'),
   remoteAccessRevoke: (deviceId) => ipcRenderer.invoke('remote-access-revoke', deviceId),
+  // PC linking: the ezShell of another PC (settings page and the sidebar list)
+  pcLinkStatus: () => ipcRenderer.invoke('pc-link-status'),
+  pcLinkSetEnabled: (enabled) => ipcRenderer.invoke('pc-link-set-enabled', { enabled }),
+  pcLinkSetName: (name) => ipcRenderer.invoke('pc-link-set-name', { name }),
+  pcLinkSetRelay: (sessionId) => ipcRenderer.invoke('pc-link-set-relay', { sessionId }),
+  pcLinkCreateLink: () => ipcRenderer.invoke('pc-link-create-link'),
+  pcLinkAuthenticator: () => ipcRenderer.invoke('pc-link-authenticator'),
+  pcLinkAdd: (link, via, otp) => ipcRenderer.invoke('pc-link-add', { link, via, otp }),
+  pcLinkRemove: (peerId) => ipcRenderer.invoke('pc-link-remove', { peerId }),
+  pcLinkPeerList: (peerId) => ipcRenderer.invoke('pc-link-peer-list', { peerId }),
+  pcLinkPlaces: (peerId) => ipcRenderer.invoke('pc-link-places', { peerId }),
+  pcLinkStart: (peerId, kind, key) => ipcRenderer.invoke('pc-link-start', { peerId, kind, key }),
+  pcLinkChatOpen: (peerId, shellId, chatId) => ipcRenderer.invoke('pc-link-chat-open', { peerId, shellId, chatId }),
+  pcLinkChatAct: (request) => ipcRenderer.invoke('pc-link-chat-act', request),
+  pcLinkChatClose: (chatId) => ipcRenderer.invoke('pc-link-chat-close', { chatId }),
+  onPcLinkChatEvent: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('pc-link-chat-event', listener);
+    return () => ipcRenderer.removeListener('pc-link-chat-event', listener);
+  },
+  onPcLinkChanged: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('pc-link-changed', handler);
+    return () => ipcRenderer.removeListener('pc-link-changed', handler);
+  },
   assistantApiStatus: () => ipcRenderer.invoke('assistant-api-status'),
   assistantApiSetEnabled: (isEnabled) => ipcRenderer.invoke('assistant-api-set-enabled', isEnabled),
   assistantApiSetPort: (port) => ipcRenderer.invoke('assistant-api-set-port', port),

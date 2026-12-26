@@ -1010,6 +1010,7 @@ describe('createAccessServer under a name (HTTPS by the tailnet name)', () => {
       older: vi.fn(async () => { frameTo({ shellId: 'local:1', older: true, items: [] }); return { ok: true } }),
       send: vi.fn(async () => ({ ok: false, reason: 'busy', error: '다른 입력을 넣는 중입니다.' })),
       answer: vi.fn(async () => ({ ok: true })),
+      answerQuestions: vi.fn(async () => ({ ok: false, reason: 'stuck', error: '멈췄습니다.' })),
       interrupt: vi.fn(() => ({ ok: true })),
       close: vi.fn(),
       closeViewer: vi.fn(),
@@ -1036,6 +1037,9 @@ describe('createAccessServer under a name (HTTPS by the tailnet name)', () => {
     expect(await client.next()).toEqual({ type: 'chat-answer-result', shellId: 'local:1', ok: true })
     client.send({ type: 'chat-interrupt', shellId: 'local:1' })
     expect(await client.next()).toEqual({ type: 'chat-interrupt-result', shellId: 'local:1', ok: true })
+    client.send({ type: 'chat-questions', shellId: 'local:1', itemId: 'tool:toolu_1', answers: [{ picks: [0], other: '비밀' }] })
+    expect(await client.next()).toEqual({ type: 'chat-questions-result', shellId: 'local:1', ok: false, reason: 'stuck', error: '멈췄습니다.' })
+    expect(agents.answerQuestions).toHaveBeenCalledWith(expect.stringMatching(/^remote:/), 'local:1', 'tool:toolu_1', [{ picks: [0], other: '비밀' }])
     expect(agents.send).toHaveBeenCalledWith(expect.stringMatching(/^remote:/), 'local:1', '비밀 문장')
     const events = context.log.mock.calls.map(([event, detail]) => [event, detail])
     expect(events).toEqual(expect.arrayContaining([
