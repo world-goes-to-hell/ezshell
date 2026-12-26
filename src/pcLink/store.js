@@ -7,7 +7,10 @@ const fs = require('fs')
 const { utils } = require('ssh2')
 const totp = require('../remoteAccess/totp.js')
 
-const DEFAULT_PORT = 8723
+/** 8722 is the phone's remote access, 8723 the AI assistant API */
+const DEFAULT_PORT = 8724
+/** 2.49.0 used the assistant API's port: nothing but the default ever wrote it, so it is moved */
+const FIRST_DEFAULT_PORT = 8723
 /** The link may be made at one PC and pasted at the other hours later; the authenticator code is asked too */
 const PAIRING_MS = 24 * 60 * 60 * 1000
 const MAX_PAIRING_FAILURES = 5
@@ -59,7 +62,7 @@ function createPcLinkStore({ filePath, sealer, now = Date.now, randomBytes = cry
     if (saved && typeof saved === 'object') {
       state = {
         enabled: saved.enabled === true,
-        port: isPort(saved.port) ? saved.port : DEFAULT_PORT,
+        port: isPort(saved.port) && saved.port !== FIRST_DEFAULT_PORT ? saved.port : DEFAULT_PORT,
         name: typeof saved.name === 'string' ? saved.name : '',
         identity: saved.identity && typeof saved.identity.hostPublic === 'string' ? saved.identity : null,
         relay: saved.relay && typeof saved.relay.sessionId === 'string' && isPort(saved.relay.port) ? saved.relay : null,

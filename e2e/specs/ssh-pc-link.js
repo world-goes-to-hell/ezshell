@@ -19,7 +19,7 @@ const session = (id, name) => ({ id, name, host: '127.0.0.1', port, username: 't
 async function startSecondApp() {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'ezshell-e2e-pc-link-b-'))
   // Its own link port: both apps run on this PC
-  fs.writeFileSync(path.join(profile, 'pc-link.json'), JSON.stringify({ port: 8724 }))
+  fs.writeFileSync(path.join(profile, 'pc-link.json'), JSON.stringify({ port: 8725 }))
   const packaged = process.env.E2E_APP
   const child = spawn(packaged || require('electron'), [
     ...(packaged ? [] : [path.join(ROOT, 'e2e/support/agentChatApp.js')]),

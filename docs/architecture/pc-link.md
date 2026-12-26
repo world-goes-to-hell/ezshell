@@ -14,7 +14,7 @@
 ## 연결
 
 - ezShell 끼리는 SSH 프로토콜이다 (`ssh2` 의 `Server`/`Client`). 중계 서버를 거쳐도 내용이 보이지 않는다.
-- 듣는 곳: `127.0.0.1:8723`, Tailscale 주소가 있으면 그 주소의 8723 (Tailscale 대역에서 온 접속만).
+- 듣는 곳: `127.0.0.1:8724`, Tailscale 주소가 있으면 그 주소의 8724 (Tailscale 대역에서 온 접속만). 8722 는 휴대폰 원격 접속, 8723 은 AI 비서 API 가 쓰므로 겹치면 안 된다.
 - 방식 셋. `direct`: Tailscale 주소끼리. `ssh`: 붙이는 쪽이 상대 PC 의 저장 세션으로 `forwardOut`, 되돌아오는 길은 같은 서버에 `forwardIn`. `relay`: 두 PC 가 중계 세션 서버의 127.0.0.1 에 각각 `forwardIn` (접속받을 쪽이 링크를 만들기 전에 중계 세션을 고른다).
 - 중계·되돌아오는 포트는 21000~28999 에서 고르고, 링크를 만들 때 서버가 열어 주는지 먼저 확인한다 (Windows 의 예약 포트 구간과 겹치면 열리지 않는다).
 - 경로의 SSH 접속은 저장된 호스트 키만 받는다. 처음 쓰는 서버는 먼저 일반 탭으로 접속해 키를 신뢰해야 한다.
@@ -81,4 +81,4 @@
 
 ## 시험
 
-`npx vitest run src/pcLink src/renderer/lib/peerChat.test.ts`, `npm run e2e -- ssh-pc-link` (임시 프로필의 앱 두 개를 띄우고 시험 sshd 를 거쳐 연동한다. 두 번째 앱은 가짜 Claude 가 있는 `e2e/support/agentChatApp.js` 로 띄운다. Tailscale 직접 방식은 자동 시험이 없다).
+`npx vitest run src/pcLink src/renderer/lib/peerChat.test.ts`, `npm run e2e -- ssh-pc-link` (임시 프로필의 앱 두 개를 띄우고 시험 sshd 를 거쳐 연동한다. 두 번째 앱은 가짜 Claude 가 있는 `e2e/support/agentChatApp.js` 로 띄운다. Tailscale 직접 방식은 자동 시험이 없다). 첫 번째 앱은 기본 포트 8724 를 쓰므로, 이 PC 의 설치본이 PC 연동을 켠 채 떠 있으면 `home turns linking on` 이 실패한다.
