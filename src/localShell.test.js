@@ -10,6 +10,8 @@ import { PROMPT } from './ipc/agentInboxPrompts.js'
 import { createLocalShells, defaultShell, BACKLOG_CHARS } from './localShell.js'
 import { portFilter } from './ipc/hotReload.js'
 
+const agyScreens = JSON.parse(readFileSync(new URL('./ipc/fixtures/antigravity-prompts/screens.json', import.meta.url), 'utf8'))
+
 function fakePty() {
   const pty = {
     write: vi.fn(),
@@ -466,8 +468,11 @@ printf "run:<%s><%s><%s><%s>\n" "$AGY_CLI_OSC7501" "$AGY_CLI_OSC7501_MESSAGES" "
     const otherId = 'd13ee880-0dde-49af-a4c9-7a3620649d7b'
     mkdirSync(join(antigravityRoot, sessionId))
     mkdirSync(join(antigravityRoot, otherId))
-    const report = (pty, pid, conversation_id = '', fields = {}, token = pty.options.env.EZSHELL_SHELL_TOKEN) => rpc({
-      method: 'antigravity-status', pid,
+    const usage = { agent: 'antigravity', model: 'Gemini Neon', effort: 'high', sessionId: null, context: { percent: 14, size: 1048576 },
+      fiveHour: { percent: 25, resetsAt: 1798538606000 }, sevenDay: { percent: 1, resetsAt: null } }
+    const usageOf = shellId => agents.usageSnapshot().find(item => item.shellId === shellId)?.usage
+    const report = (pty, pid, conversation_id = '', fields = {}, token = pty.options.env.EZSHELL_SHELL_TOKEN, reported = usage) => rpc({
+      method: 'antigravity-status', pid, usage: reported,
       value: { product: 'antigravity', cwd, conversation_id, agent_state: 'idle', ...fields }
     }, { pipe: pty.options.env.EZSHELL_AGENT_PIPE, token })
     try {
@@ -487,16 +492,55 @@ printf "run:<%s><%s><%s><%s>\n" "$AGY_CLI_OSC7501" "$AGY_CLI_OSC7501_MESSAGES" "
       expect(await report(firstPty, 14)).toMatchObject({ stored: true })
       expect(shells.agentOf(first)).toEqual({ kind: 'antigravity', cwd, sessionId: null, status: 'blocked' })
       expect(await report(firstPty, 14, sessionId)).toMatchObject({ stored: true })
-      expect(await report(firstPty, 23, otherId)).toMatchObject({ stored: false })
+      expect(await report(firstPty, 23, otherId, {}, undefined, { ...usage, model: 'From a tool' })).toMatchObject({ stored: false })
+      expect(usageOf(first)).toEqual(usage)
+      // A frame without quota keeps the windows of the same model, and drops them for another one
+      const bare = { ...usage, fiveHour: null, sevenDay: null }
+      await report(firstPty, 14, sessionId, {}, undefined, bare)
+      expect(usageOf(first)).toMatchObject({ fiveHour: usage.fiveHour, sevenDay: usage.sevenDay })
+      await report(firstPty, 14, sessionId, {}, undefined, { ...bare, model: 'Other' })
+      expect(usageOf(first)).toMatchObject({ model: 'Other', fiveHour: null, sevenDay: null })
+      expect(await report(firstPty, 14, sessionId, {}, undefined, { ...usage, agent: 'claude' })).toMatchObject({ stored: true })
+      expect(usageOf(first)?.model).toBe('Other')
       expect(shells.agentOf(first)?.sessionId).toBe(sessionId)
-      expect(shells.approvalOf(first)).toEqual({ question: null, detail: [], options: [], signature: 'antigravity-terminal', usesTerminalInput: true })
+      expect(shells.approvalOf(first)).toEqual({ question: null, detail: [], options: [], selected: null, signature: 'antigravity-terminal', usesTerminalInput: true })
       firstPty.write.mockClear()
       expect((await shells.answerApproval(first, '1', 'antigravity-terminal')).ok).toBe(false)
       expect((await shells.chatSend(first, 'text')).ok).toBe(false)
       expect(shells.interruptAgent(first)).toBe(false)
       expect(firstPty.write).not.toHaveBeenCalled()
-      firstPty.emit('\x1b]7501;state=idle:app=antigravity\x07')
-      expect(shells.approvalOf(first)).toBeNull()
+      // agy's own prompt can be read: its number, once, and nothing after it
+      const { rows, cols } = agyScreens.command
+      shells.resize(first, cols, rows.length)
+      firstPty.emit('\x1b[2J\x1b[H' + rows.join('\r\n'))
+      await vi.waitFor(() => expect(shells.approvalOf(first)?.options).toHaveLength(4))
+      const card = shells.approvalOf(first)
+      expect(card).toMatchObject({ question: 'Run this command?', detail: ['git --version'] })
+      expect(await shells.answerApproval(first, '1', card.signature + 'x')).toMatchObject({ ok: false, reason: 'changed' })
+      expect(await shells.answerApproval(first, '9', card.signature)).toMatchObject({ ok: false, reason: 'changed' })
+      expect(firstPty.write).not.toHaveBeenCalled()
+      // The same text still shows after the answer: it may be agy's next request, so the old card is spent
+      expect(await shells.answerApproval(first, '1', card.signature)).toEqual({ ok: false, reason: 'again' })
+      expect(await shells.answerApproval(first, '1', card.signature)).toEqual({ ok: false, reason: 'changed' })
+      expect(firstPty.write.mock.calls).toEqual([['1']])
+      const next = shells.approvalOf(first)
+      expect(next.signature).not.toBe(card.signature)
+      // Answered in the terminal a moment ago: the screen has not followed yet
+      shells.write(first, '4')
+      expect(await shells.answerApproval(first, '1', next.signature)).toEqual({ ok: false, reason: 'changed' })
+      firstPty.emit('\x1b[2J\x1b[H' + rows.join('\r\n'))
+      await vi.waitFor(() => expect(shells.approvalOf(first)?.options).toHaveLength(4))
+      // The redraw is parsed on a later tick
+      await new Promise(resolve => setTimeout(resolve, 100))
+      firstPty.write.mockClear()
+      const answered = shells.answerApproval(first, '1', shells.approvalOf(first).signature)
+      await new Promise(resolve => setTimeout(resolve, 900))
+      expect(firstPty.write.mock.calls).toEqual([['1']])
+      firstPty.emit('\x1b]7501;state=idle:app=antigravity\x07\x1b[2J\x1b[Hdone')
+      expect(await answered).toEqual({ ok: true })
+      await vi.waitFor(() => expect(shells.approvalOf(first)).toBeNull())
+      expect(await shells.answerApproval(first, '1', card.signature)).toMatchObject({ ok: false })
+      expect(firstPty.write).toHaveBeenCalledTimes(1)
       expect(await report(secondPty, 16, otherId)).toMatchObject({ stored: true })
       expect(shells.agentOf(first)?.sessionId).toBe(sessionId)
       expect(shells.agentOf(second)?.sessionId).toBe(otherId)

@@ -430,7 +430,7 @@ export interface AgentUsageWindow {
 }
 
 export interface AgentUsage {
-  agent: LocalAgent
+  agent: AgentChatProvider
   model: string | null
   /** Reasoning effort of the session (low, medium, high, xhigh, max, ...), when the model has it */
   effort: string | null
@@ -547,6 +547,8 @@ export interface AgentChatApproval {
   detail: string[]
   options: { key: string; label: string }[]
   selected: string | null
+  /** Only a part of the command or change shows (agy cuts long ones, and the whole of it was not found) */
+  partial?: boolean
   /** Input goes to the CLI's own question screen embedded in chat. */
   usesTerminalInput?: boolean
   /** A startup screen that only accepts input directly in the terminal. */
@@ -1676,6 +1678,11 @@ declare global {
       setWorkOverviewKey?: (keys: string[]) => void
       setProjectDiskKey?: (keys: string[]) => void
       onGlobalProjectSearch?: (callback: (mode: 'file' | 'disk') => void) => () => void
+      /** The disk search window over another program (src/ipc/diskSearchWindow.js) */
+      onDiskSearchRequest?: (callback: (requestId: number) => void) => () => void
+      publishDiskSearch?: (requestId: number, state: import('./diskSearch').DiskSearchState) => void
+      onDiskSearchClosed?: (callback: (kept: import('./diskSearch').DiskSearchKept) => void) => () => void
+      onDiskSearchHandoff?: (callback: (text: string) => void) => () => void
       setQuickCaptureKeys?: (keys: [string[], string[]]) => void
       startQuickCapture?: () => void
       /** The app's pointer set in other programs (Windows only; main checks each PNG). false: refused */

@@ -88,6 +88,7 @@ function Question({ approval, disabled, onAnswer }: {
     <div className="peer-chat-question" role="group" aria-label="확인 요청">
       <p>{approval.question ?? '에이전트가 확인을 요청했습니다.'}</p>
       {approval.detail.length > 0 && <pre>{approval.detail.join('\n')}</pre>}
+      {approval.partial && <p className="peer-chat-hint">내용이 길어 일부만 보입니다. 전체 내용은 상대 PC 에서 확인해 주세요.</p>}
       {/* A question of the CLI's own screen (Claude's choices) comes without options: it is answered there */}
       {approval.terminalOnly || approval.options.length === 0 ? <p className="peer-chat-hint">이 질문은 상대 PC 에서 답해 주세요.</p> : (
         <div className="peer-chat-options">
@@ -260,7 +261,7 @@ export function PeerChatTab({ target }: { target: PeerChatTarget }) {
           <button type="button" className="btn-secondary" onClick={() => setAttempt(value => value + 1)}>다시 연결</button>
         </div>
       )}
-      {askCard && <AskQuestionCard key={askCard.id} shellId={askKey} item={askCard} onAnswer={answerQuestions} />}
+      {askCard && <AskQuestionCard key={askCard.id} shellId={askKey} item={askCard} agentName={askCard.tool?.name === 'AskUserQuestion' ? 'Claude' : 'Antigravity'} onAnswer={answerQuestions} />}
       {view.approval && !askCard && closed === null && (
         <Question key={view.approval.signature} approval={view.approval} disabled={!isLive} onAnswer={key => void act('answer', { key, signature: view.approval!.signature })} />
       )}

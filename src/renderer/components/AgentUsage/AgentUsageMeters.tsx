@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties, type Ref } from 'react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { RiBrainLine } from 'react-icons/ri'
 import { useAgentUsageStore } from '../../stores/agentUsageStore'
-import { timeLeft, usageLevel, usageSummary } from '../../lib/agentUsageView'
+import { timeLeft, usageLevel, usageModelName, usageSummary } from '../../lib/agentUsageView'
 import { shellAgentOf } from '../../lib/agentChatItems'
 import type { AgentUsage, AgentUsageWindow } from '../../types'
 import { AgentPickerMenu } from './AgentPickerMenu'
@@ -95,7 +95,9 @@ function UsageDetails({ usage, model, now }: { usage: AgentUsage; model: string;
  */
 export function AgentUsageMeters({ usage, now, shellId }: { usage: AgentUsage; now: number; shellId?: string }) {
   const hasMeters = usage.fiveHour || usage.sevenDay || usage.context
-  const model = usage.model ?? (usage.agent === 'claude' ? 'Claude' : 'Codex')
+  const model = usageModelName(usage)
+  // Antigravity changes its model on its own screen (/model), not through the picker
+  const picker = shellId && usage.agent !== 'antigravity' ? { shellId, kind: usage.agent } : null
   const effort = usage.effort && (
     <>
       <RiBrainLine size={11} aria-hidden="true" />
@@ -105,11 +107,11 @@ export function AgentUsageMeters({ usage, now, shellId }: { usage: AgentUsage; n
   return (
     <>
       <span className={`agent-usage-identity is-${usage.agent}`}>
-        {shellId
-          ? <AgentPickerMenu shellId={shellId} what="model" kind={usage.agent} current={usage.model} model={usage.model} className="agent-usage-model">{model}</AgentPickerMenu>
+        {picker
+          ? <AgentPickerMenu {...picker} what="model" current={usage.model} model={usage.model} className="agent-usage-model">{model}</AgentPickerMenu>
           : <span className="agent-usage-model">{model}</span>}
-        {effort && (shellId
-          ? <AgentPickerMenu shellId={shellId} what="effort" kind={usage.agent} current={usage.effort} model={usage.model} className="agent-usage-effort">{effort}</AgentPickerMenu>
+        {effort && (picker
+          ? <AgentPickerMenu {...picker} what="effort" current={usage.effort} model={usage.model} className="agent-usage-effort">{effort}</AgentPickerMenu>
           : <span className="agent-usage-effort">{effort}</span>)}
       </span>
       {hasMeters && (

@@ -62,7 +62,13 @@ async function run() {
     check('a live Antigravity is visible before there is a transcript and has no message MCP',
       (await js(snapshot(first))).mcpConnected === false && !fs.existsSync(path.join(profile, 'agy-home', '.gemini', 'antigravity-cli', 'brain')))
     await showChat(first)
+    check('the left panel lists the agy session', await until(`!!document.querySelector('.local-agent-chip[data-agent-kind="antigravity"]:not([data-messages])')`))
+    check('the pane shows the agy model, both quota windows and the context', await until(`(() => {
+      const text = ${pane(first)}?.querySelector('.agent-pane-usage')?.textContent ?? ''
+      return ['Gemini Neon', 'high', '5H25%', '7D60%', 'CTX14%'].every(part => text.includes(part))
+    })()`))
     check('the live chat shows the Antigravity provider', await until(`${chat(first)}?.textContent.includes('Antigravity')`))
+    await driver.shot('antigravity-usage')
 
     const input = `${chat(first)}?.querySelector('.agent-chat-input')`
     if (!await until(`!!${input}`)) throw new Error('The Antigravity composer did not open')
@@ -100,12 +106,52 @@ async function run() {
         result.ok && result.questions.length === 2 && result.questions[0].text === 'hold')
     `))
 
+    // agy's own prompts, answered on the chat's cards
+    const card = `${chat(first)}?.querySelector('.agent-chat-approval')`
+    const cardButton = text => `[...(${card}?.querySelectorAll('button:not(:disabled)') ?? [])].find(button => button.textContent.includes(${literal(text)}))`
+    const press = async text => {
+      if (!await until(`!!${cardButton(text)}`)) throw new Error(`No ${text} button. Card ${await js(`${card}?.textContent`)}`)
+      await click(...await center(cardButton(text)))
+    }
+    const embedded = `${pane(first)}?.querySelector('[data-chat-question]')`
+    action(1, 'ask-command')
+    check('a command prompt shows its choices, with the whole command from the transcript', await until(`
+      ${card}?.querySelectorAll('.agent-chat-approval-option').length === 3 && ${card}.textContent.includes('the-end-of-the-command') && !${card}.textContent.includes('일부만')`),
+      await js(`${chat(first)}?.textContent.slice(-300)`))
+    check('the terminal stays out of the chat while the card can answer', !(await js(`!!${embedded}`)))
+    await driver.shot('antigravity-command-card')
+    const keysBefore = read(1, 'keys')
+    const wrongCard = await js(`window.electronAPI.agentChatAnswer(${literal(first)}, '1', 'another prompt')`)
+    const sentAtPrompt = await sendText(first, 'must never reach the prompt')
+    check('another prompt’s answer and chat text press nothing', !wrongCard.ok && !sentAtPrompt.ok && read(1, 'keys') === keysBefore)
+    await press('Yes, run command')
+    check('the button answers with its number alone', await waitForFile(() => read(1, 'answers') === '1\n') && await until(`!${card}`)
+      && read(1, 'keys') === keysBefore + '"1"\n', read(1, 'keys').slice(keysBefore.length))
+    action(1, 'ask-command')
+    await press('터미널에서 답하기')
+    check('the card hands the prompt to the terminal inside the chat', await until(`!!${embedded} && !${chat(first)}.querySelector('.agent-chat-approval-option')`))
+    await js(`window.electronAPI.localShellWrite(${literal(first)}, '3')`)
+    check('the terminal answer closes it', await waitForFile(() => read(1, 'answers') === '1\n3\n') && await until(`!${embedded}`))
+
+    action(1, 'ask-question')
+    await press('Green')
+    await press('Apple')
+    await press('Cherry')
+    await click(...await center(`${card}?.querySelector('.agent-ask-input')`))
+    await send('Input.insertText', { text: '망고' })
+    await driver.shot('antigravity-question-card')
+    await press('다음')
+    await press('보내기')
+    check('the question card answers a choice, boxes and typed text', await waitForFile(() =>
+      read(1, 'answers').endsWith('["Green - Calm","Apple, Cherry, 망고"]\n')), read(1, 'answers'))
+    check('the answers stay in the conversation', await until(`!${card} && ${chat(first)}?.querySelector('.agent-ask-summary')?.textContent.includes('Apple, Cherry, 망고')`))
+
     const previousIdleReports = idleReports(1)
     action(1, 'block')
     check('OSC question state keeps chat blocked even after the reporter sends idle',
       await waitForFile(() => idleReports(1) > previousIdleReports) && await until(`${snapshot(first)}.then(agent => agent?.status === 'blocked')`))
     const handoff = `${chat(first)}?.querySelector('.agent-chat-approval button, .agent-chat-banner button')`
-    check('the confirmation offers a terminal handoff without choice buttons',
+    check('a prompt that cannot be read offers a terminal handoff without choice buttons',
       await until(`!!${handoff} && !${chat(first)}.querySelector('.agent-chat-approval-option')`))
     check('the same terminal can receive a direct answer inside the chat', await until(`
       !!${pane(first)}?.querySelector('[data-chat-question] [aria-label="Antigravity 터미널 입력"]') &&

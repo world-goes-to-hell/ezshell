@@ -313,14 +313,13 @@ describe('createAgentBridge', () => {
     expect(onClosed).toHaveBeenCalledExactlyOnceWith(bridge.ERRORS.off)
   })
 
-  it('keeps Antigravity to plain text while idle, and its prompts and stopping to the PC terminal', async () => {
+  it('keeps Antigravity to plain text while idle, and stopping to the PC terminal', async () => {
     const { bridge, local, state } = setup({ kind: 'antigravity' })
     bridge.open('v1', 'local:1', vi.fn())
     expect(await bridge.send('v1', 'local:1', 'hi')).toEqual({ ok: true })
     state.status = 'working'
     expect(await bridge.send('v1', 'local:1', 'hi')).toMatchObject({ ok: false, reason: 'busy' })
     expect(bridge.interrupt('v1', 'local:1')).toMatchObject({ ok: false })
-    expect(await bridge.answer('v1', 'local:1', '1', 'sig')).toMatchObject({ ok: false })
     expect(local.interruptAgent).not.toHaveBeenCalled()
   })
 
@@ -332,6 +331,39 @@ describe('createAgentBridge', () => {
     bridge.closeViewer('v1')
     expect(chats.closeViewer).toHaveBeenCalledWith('v1')
     expect(bridge.interrupt('v1', 'local:1')).toMatchObject({ ok: false })
+  })
+})
+
+describe('answering agy from a phone or a linked PC', () => {
+  const options = ['Yes, run command', "Yes, and always allow in this conversation for commands that start with 'git'", 'No, cancel', 'No, and always deny (Persist to settings.json)']
+    .map((label, at) => ({ key: String(at + 1), label }))
+  const approval = { question: 'Run this command?', detail: ['git status'], options, selected: '1', signature: '0:run' }
+
+  it('takes this one request, and leaves standing grants to the PC', async () => {
+    const { bridge, local, frames, tick } = setup({ kind: 'antigravity', status: 'blocked', approval })
+    const onFrame = vi.fn()
+    bridge.open('v1', 'local:1', onFrame)
+    frames.get('v1')({ approval })
+    expect(onFrame.mock.calls[0][0].approval.options.map(option => option.phoneBlocked === true)).toEqual([false, true, false, true])
+    expect((await bridge.answer('v1', 'local:1', '1', '0:run')).ok).toBe(false)
+    tick(ANSWER_ARM_MS)
+    expect((await bridge.answer('v1', 'local:1', '2', '0:run')).ok).toBe(false)
+    expect((await bridge.answer('v1', 'local:1', '1', '0:other')).ok).toBe(false)
+    expect(local.answerApproval).not.toHaveBeenCalled()
+    expect(await bridge.answer('v1', 'local:1', '1', '0:run')).toEqual({ ok: true })
+    expect(local.answerApproval).toHaveBeenCalledExactlyOnceWith('local:1', '1', '0:run')
+  })
+
+  it('only refuses a request that shows in part', async () => {
+    const { bridge, local, frames, tick } = setup({ kind: 'antigravity', status: 'blocked', approval })
+    const onFrame = vi.fn()
+    bridge.open('v1', 'local:1', onFrame)
+    frames.get('v1')({ approval: { ...approval, partial: true } })
+    expect(onFrame.mock.calls[0][0].approval.options.map(option => option.phoneBlocked === true)).toEqual([true, true, false, true])
+    tick(ANSWER_ARM_MS)
+    expect(await bridge.answer('v1', 'local:1', '1', '0:run')).toEqual({ ok: false, error: bridge.ERRORS.unseen })
+    expect(await bridge.answer('v1', 'local:1', '3', '0:run')).toEqual({ ok: true })
+    expect(local.answerApproval).toHaveBeenCalledOnce()
   })
 })
 
@@ -353,8 +385,8 @@ describe('answering Claude\'s question screen from a linked PC', () => {
   }
   const answer = (context, itemId = 'tool:toolu_1', answers = picked) => context.bridge.answerQuestions('pc', 'local:1', itemId, answers)
 
-  it('gives the questions of this PC\'s own transcript and the checked choices to the shell', async () => {
-    const context = open()
+  it.each(['claude', 'antigravity'])('gives the questions of this PC\'s own transcript and the checked choices to the shell (%s)', async kind => {
+    const context = open({ kind })
     expect(await answer(context)).toEqual({ ok: true })
     expect(context.chats.pendingQuestion).toHaveBeenCalledWith('local:1', 'tool:toolu_1', 'pc')
     expect(context.local.answerQuestions).toHaveBeenCalledWith('local:1', questions, [{ picks: [1], other: null }], { canPress: expect.any(Function) })

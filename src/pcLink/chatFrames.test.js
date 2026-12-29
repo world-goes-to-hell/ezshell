@@ -84,3 +84,14 @@ describe('Claude\'s questions in a frame', () => {
     expect(long.extra).toBeUndefined()
   })
 })
+
+describe('a prompt carried to the other PC', () => {
+  const carried = detail => cleanChatFrame({ approval: { question: 'Run this command?', detail, options: [], signature: 's' } }).approval
+
+  it('keeps every character of a long command, and says so when it cannot', () => {
+    const command = 'echo ' + 'x'.repeat(2500) + ' && echo the-end'
+    expect(carried([command]).detail.join('')).toBe(command)
+    expect(carried([command]).partial).toBeUndefined()
+    expect(carried(Array(201).fill('line'))).toMatchObject({ partial: true })
+  })
+})

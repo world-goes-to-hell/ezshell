@@ -192,6 +192,22 @@ describe('following a local Antigravity transcript', () => {
     expect(await chats.transcriptForCopy('local:1')).toEqual({ ok: true, items: [] })
   })
 
+  it('sends a prompt with the whole command, and offers the waiting question', async () => {
+    const { full } = agyLogs()
+    const call = (index, name, args) => JSON.stringify({ step_index: index, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name, args }] }) + '\n'
+    fs.writeFileSync(full, agyUser(0, 'Go') + call(1, 'run_command', { CommandLine: 'npm run build && npm test' }))
+    const approval = { question: 'Run this command?', detail: ['npm run build && npm...'], command: 'npm run build && npm...', partial: true, options: [], signature: '0:a' }
+    target = { kind: 'antigravity', status: 'blocked', sessionId: SESSION, approval }
+    chats.open('local:1')
+    await vi.waitFor(() => expect(frames.at(-1)).toEqual({ channel: 'agent-chat-frame', shellId: 'local:1',
+      approval: { question: 'Run this command?', detail: ['npm run build && npm test'], partial: false, options: [], signature: '0:a' } }))
+    target.approval = null
+    fs.appendFileSync(full, agyStep(2, 'MODEL', 'GENERIC', 'ok') + call(3, 'ask_question', { questions: [{ question: 'Which?', options: ['A', 'B'] }] }))
+    chats.tick()
+    await vi.waitFor(() => expect(frames.at(-1)).toEqual({ channel: 'agent-chat-frame', shellId: 'local:1', approval: null }))
+    expect(chats.pendingQuestion('local:1', 'tool:agy-3-0')?.questions[0].question).toBe('Which?')
+  })
+
   it('uses the same parser for older pages and resets after same-path rewrite and replacement', async () => {
     const { full } = agyLogs()
     const filler = Array.from({ length: 500 }, (_, i) => agyStep(i + 1, 'MODEL', 'GENERIC', 'x'.repeat(4200))).join('')

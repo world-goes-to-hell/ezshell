@@ -15,7 +15,22 @@ if (path.basename(profile).startsWith('ezshell-e2e-rocketchat-send-')) {
     fs.writeFileSync(path.join(profile, 'test-rocketchat-open-external'), url)
   }
 }
-if (path.basename(profile).startsWith('ezshell-e2e-local-work-overview-')) {
+const isSpec = name => path.basename(profile).startsWith(`ezshell-e2e-${name}-`)
+if (isSpec('global-disk-search')) {
+  // Fixed answers instead of the Windows service of this PC
+  const file = path.join(profile, 'probe-report.txt')
+  fs.writeFileSync(file, 'probe')
+  require('../../out/main/src/diskIndex/client.js').createDiskIndexClient = () => ({
+    close() {},
+    request: async (op, { query = '' } = {}) => op === 'status' ? { ready: true, version: 'test', volumes: [] }
+      : op === 'search' ? { results: file.includes(query) ? [{ path: file, folder: false }] : [], total: 1 }
+        : { results: [{ path: file, time: Date.now(), kind: 'added' }] }
+  })
+  require('../../out/main/src/diskIndex/setup.js').createDiskIndexSetup = () => ({
+    exists: () => true, bundledVersion: async () => 'test', enable: async () => ({ success: true }), disable: async () => ({ success: true })
+  })
+}
+if (isSpec('local-work-overview') || isSpec('global-disk-search')) {
   const globalShortcut = require('../../out/main/src/globalDoubleTab.js')
   const createGlobalShortcut = globalShortcut.createGlobalDoubleTab
   globalShortcut.createGlobalDoubleTab = options => {

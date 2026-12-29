@@ -52,6 +52,20 @@
 .agent-delivery-text strong { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; }
 .agent-delivery-party { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .agent-delivery-party .agent-identity-badge { max-width: 100%; }
+/* The same arrival in the status bar, between its two groups, when the receiver is not on screen */
+.agent-delivery-slot { flex: 1 1 0; min-width: 0; padding: 0 12px; overflow: hidden; }
+.agent-delivery-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.agent-delivery-line > svg { flex: none; color: var(--accent); }
+.agent-delivery-line > strong { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; }
+.agent-delivery-line > span { flex: none; color: var(--text-secondary); }
 /* The message flying from the sender's pane to the receiver's (then the card above shows) */
 .agent-message-flight {
   position: fixed;

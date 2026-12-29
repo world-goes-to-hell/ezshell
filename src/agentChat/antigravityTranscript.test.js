@@ -180,3 +180,50 @@ describe('Antigravity transcript parser', () => {
     ])
   })
 })
+
+describe('agy questions and waiting tool calls', () => {
+  const ask = { name: 'ask_question', args: { questions: [
+    { question: 'Which color?', is_multi_select: false, options: ['Red - Warm, vibrant', 'Green'] },
+    { question: 'Which fruits?', is_multi_select: true, options: ['Apple', 'Cherry'] }] } }
+  const result = (index, content, status = 'DONE') => ({ ...step(index, 'MODEL', 'GENERIC', { content }), status })
+
+  it('offers a question until its answers arrive', () => {
+    const parser = createAntigravityParser()
+    const [item] = parser.feed(model(8, { tool_calls: [ask] })).items
+    expect(item).toMatchObject({ id: 'tool:agy-8-0', tool: { input: '', question: { questions: [
+      { question: 'Which color?', multiSelect: false, options: [{ label: 'Red', description: 'Warm, vibrant' }, { label: 'Green', description: '' }] },
+      { question: 'Which fruits?', multiSelect: true }] } } })
+    expect(parser.question('tool:agy-8-0')).toBe(item.tool.question)
+    expect(parser.question('tool:agy-8-1')).toBeNull()
+    expect(parser.feed(result(9, 'Created At: x\nDuration: 29s\nA1: Red - Warm, vibrant\nA2: Apple, 망고')).items)
+      .toEqual([{ ...item, tool: { ...item.tool, result: 'answered', answers: ['Red - Warm, vibrant', 'Apple, 망고'] } }])
+    expect(parser.question('tool:agy-8-0')).toBeNull()
+  })
+
+  it('ends a cancelled question, and one the conversation went past', () => {
+    for (const later of [result(9, 'Step was canceled', 'CANCELED'), user(9, 'never mind')]) {
+      const parser = createAntigravityParser()
+      parser.feed(model(8, { tool_calls: [ask] }))
+      expect(parser.feed(later).items[0]).toMatchObject({ id: 'tool:agy-8-0', tool: { isError: true } })
+      expect(parser.question('tool:agy-8-0')).toBeNull()
+    }
+  })
+
+  it('shows no card for the compact log, too many choices, or an older page', () => {
+    const many = { ...ask, args: { questions: [{ question: 'Q?', options: Array.from({ length: 9 }, (_, i) => 'o' + i) }] } }
+    for (const [call, options] of [[{ ...ask, args: { questions: JSON.stringify(ask.args.questions) } }], [many], [ask, { older: true }]]) {
+      const parser = createAntigravityParser()
+      expect(parser.feed(model(8, { tool_calls: [call] }), options).items[0].tool.question).toBeUndefined()
+      expect(parser.question('tool:agy-8-0')).toBeNull()
+    }
+  })
+
+  it('completes a cut command only while its call waits', () => {
+    const parser = createAntigravityParser()
+    const prompt = { command: 'npm run build && npm...', detail: ['npm run build && npm...'], partial: true, signature: 's' }
+    parser.feed(model(3, { tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run build && npm test' } }] }))
+    expect(parser.approval(prompt)).toMatchObject({ detail: ['npm run build && npm test'], partial: false, signature: 's' })
+    parser.feed(result(4, 'done'))
+    expect(parser.approval(prompt)).toBe(prompt)
+  })
+})

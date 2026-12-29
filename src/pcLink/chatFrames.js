@@ -15,6 +15,8 @@ const STATUSES = new Set(['idle', 'starting', 'working', 'blocked', 'error', 'un
 const text = (value, max = MAX_TEXT) => (typeof value === 'string' ? value.slice(0, max) : undefined)
 const list = (value, max) => (Array.isArray(value) ? value.slice(0, max) : [])
 const lines = (value, max) => list(value, max).filter((line) => typeof line === 'string').map((line) => line.slice(0, 2000))
+/** Every character of long lines, over more rows: a cut command must not pass for the whole of it */
+const wholeLines = (value) => list(value, 2000).filter((line) => typeof line === 'string').flatMap((line) => line.match(/[^]{1,2000}/g) ?? [''])
 /** Diff lines up to a total length */
 function diffLines(value) {
   const kept = []
@@ -118,14 +120,16 @@ function cleanItem(item) {
 
 function cleanApproval(approval) {
   if (!approval || typeof approval !== 'object' || typeof approval.signature !== 'string') return null
+  const detail = wholeLines(approval.detail)
   return compact({
     question: text(approval.question, 4000) ?? null,
-    detail: lines(approval.detail, 200),
+    detail: detail.slice(0, 200),
     options: list(approval.options, 20)
       .filter((option) => option && typeof option.key === 'string' && typeof option.label === 'string')
       .map((option) => compact({ key: option.key.slice(0, 4), label: option.label.slice(0, 500), phoneBlocked: option.phoneBlocked === true ? true : undefined })),
     selected: text(approval.selected, 4) ?? null,
     signature: approval.signature.slice(0, 20_000),
+    partial: approval.partial === true || detail.length > 200 ? true : undefined,
     usesTerminalInput: approval.usesTerminalInput === true ? true : undefined,
     terminalOnly: approval.terminalOnly === 'folder-trust' ? 'folder-trust' : undefined
   })

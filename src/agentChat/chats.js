@@ -455,6 +455,16 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
     }
   }
 
+  /** The agent's prompt with choices (or its end), sent when it changes */
+  function syncApproval(chat, shown = null) {
+    // The command and file rows the reader keeps for the transcript are not the window's
+    const { command, file, ...approval } = (shown && chat.kind === 'antigravity' && chat.parser?.approval?.(shown)) || shown || {}
+    const state = shown ? JSON.stringify([approval.partial === true, approval.signature, approval.detail]) : null
+    if (state === chat.approval) return
+    chat.approval = state
+    frame(chat, { approval: shown ? approval : null })
+  }
+
   async function sync(chat) {
     if (isGone(chat.shellId)) {
       // The shell was closed (its tab or pane): nothing more to follow
@@ -467,12 +477,8 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
     if (!live(chat)) return
     // The agent's folder: relative links in its answers ("docs/x.md") are read against it
     if (target?.cwd) chat.cwd = target.cwd
-    // The agent's prompt with choices (or its end), sent when it changes
-    const approval = target?.approval ?? null
-    if ((approval?.signature ?? null) !== chat.approval) {
-      chat.approval = approval?.signature ?? null
-      frame(chat, { approval })
-    }
+    // agy's transcript is read first: it has what its prompt cuts off the screen
+    if (target?.kind !== 'antigravity') syncApproval(chat, target?.approval)
     const codexSpeed = target?.codexSpeed ?? null
     if (codexSpeed?.speed !== chat.codexSpeed?.speed || codexSpeed?.ultrafastAvailable !== chat.codexSpeed?.ultrafastAvailable) {
       chat.codexSpeed = codexSpeed
@@ -497,7 +503,11 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
     }
     if (target.kind === 'antigravity') {
       syncShells(chat)
-      await syncAntigravity(chat, target)
+      try {
+        await syncAntigravity(chat, target)
+      } finally {
+        if (live(chat)) syncApproval(chat, target.approval)
+      }
       return
     }
     if (chat.kind === 'antigravity') resetTranscript(chat, target.kind, null, 'waiting')
@@ -823,12 +833,12 @@ function createAgentChats({ resolve, send, claudeRoot, antigravityRoot = antigra
     /** The folder of the shell's agent (relative links are read against it), or null */
     cwdOf: shellId => chats.get(shellId)?.cwd ?? null,
     /**
-     * A Claude AskUserQuestion of the shell's conversation not answered yet (`tool:<id>`): its questions, or
+     * A question to the user (Claude's AskUserQuestion, agy's ask_question) of the shell's conversation not answered yet (`tool:<id>`): its questions, or
      * null. A remote device's is looked up in the chat that device follows.
      */
     pendingQuestion: (shellId, itemId, viewer = null) => {
       const chat = chats.get(keyOf(shellId, viewer))
-      return chat?.kind === 'claude' ? chat.parser?.question?.(itemId) ?? null : null
+      return chat?.kind === 'claude' || chat?.kind === 'antigravity' ? chat.parser?.question?.(itemId) ?? null : null
     },
     count: () => [...chats.values()].filter(chat => !chat.viewer).length,
     tick

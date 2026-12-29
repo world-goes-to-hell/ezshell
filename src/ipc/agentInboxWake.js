@@ -2,6 +2,7 @@ const { createHash, randomUUID } = require('node:crypto')
 const { Terminal } = require('@xterm/headless')
 const { hasCodexSpeedChoice } = require('./codexSpeed.js')
 const { readAntigravityScreen } = require('./antigravityInboxScreen.js')
+const { readAntigravityPrompt, ANTIGRAVITY_TERMINAL } = require('./antigravityPrompts.js')
 const { isAgentPickerScreen } = require('./agentPicker.js')
 const { PROMPT, BUSY_PROMPT, REMIND_PROMPT } = require('./agentInboxPrompts.js')
 const { claudeQueueVisible, claudeLoginStage } = require('../agentChat/commandScreen.js')
@@ -160,7 +161,7 @@ function claudeQuestionPrompt(rows, bare, bottom, previous) {
 /**
  * write: our wake lines (gated on mail by the caller); rawWrite: a chat line the user sent (submitText)
  */
-function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMessages = () => [], isWorking, isRunningTask = () => false, isStarting = () => false, isUnknown = () => false, isLive = () => true, isBlocked = () => false, isHookWorking = () => false, messageSeenAt = () => null, quietMs = QUIET_MS, draftNoticeMs = WAKE_DRAFT_NOTICE_AFTER, write, rawWrite = write, parentInput = () => true, onApprovalChange, onDraftBlockChange, wakeRecovery = { blocked: false } }) {
+function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMessages = () => [], isWorking, isRunningTask = () => false, isStarting = () => false, isUnknown = () => false, isLive = () => true, isBlocked = () => false, isHookWorking = () => false, messageSeenAt = () => null, quietMs = QUIET_MS, draftNoticeMs = WAKE_DRAFT_NOTICE_AFTER, write, rawWrite = write, answerWrite = rawWrite, parentInput = () => true, onApprovalChange, onDraftBlockChange, wakeRecovery = { blocked: false } }) {
   const screen = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true })
   const antigravity = kind === 'antigravity'
   const dispatched = new Set()
@@ -479,9 +480,16 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       return null
     }
     if (antigravity) {
-      return readAntigravityScreen(screen, false, chat?.agyCommand).blocked
-        ? { question: null, detail: [], options: [], selected: null, signature: 'antigravity-terminal', usesTerminalInput: true }
-        : null
+      const prompt = readAntigravityPrompt(screenLines(), screen.cols)
+      if (prompt?.type === 'permission') {
+        const { type, kind: of, ...card } = prompt
+        return { ...card, signature: JSON.stringify([of, card.question, card.detail, card.options]) }
+      }
+      if (prompt) {
+        return { question: prompt.question, detail: [], options: [], selected: null, usesTerminalInput: true,
+          signature: JSON.stringify(['antigravity-question', prompt.index, prompt.question]) }
+      }
+      return readAntigravityScreen(screen, false, chat?.agyCommand).blocked ? ANTIGRAVITY_TERMINAL : null
     }
     // Claude draws a numbered draft as "❯ 1. …", just like the selected row of a dialog.
     // Exclude the ruled editor with its footer, or a frameless editor showing the chat paste.
@@ -773,6 +781,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   let noticeEnterVersion
   let noticeWait
   let approvalWatch = null
+  // An answer typed into agy's terminal: until agy draws, the screen still shows the prompt it answered
+  let terminalAnswer = null
   // An answer waiting for a notice box to leave the choices
   let approvalBox = null
   const PASTED_PLACEHOLDER = /^\[Pasted(?:text|Content)[^\]]*\]$/i
@@ -784,6 +794,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     if (!watch) return
     clearTimeout(watch.timer)
     approvalWatch = null
+    // agy's next prompt can read just like the one answered: a card answers once, whatever came of it
+    if (antigravity && watch.occurrence === approvalOccurrence) approvalOccurrence++
     watch.resolve(result)
   }
 
@@ -821,7 +833,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
           // If the same selected choice returns, the number may have completed the earlier request.
           // Give that prompt a fresh identity and never confirm it with this request's Enter.
           const returnedUnchanged = watch.sawAbsence && current.selected === watch.initialSelection
-          if (current.selected === watch.key && !current.hidden) {
+          // agy takes the number alone: an Enter would answer whatever it asks next
+          if (!antigravity && current.selected === watch.key && !current.hidden) {
             const quietAt = outputVersion === watch.startVersion ? watch.startedAt + APPROVAL_NO_OUTPUT_MS : lastOutputAt + APPROVAL_QUIET_MS
             if (now >= quietAt) {
               if (returnedUnchanged) return finishDepartedApproval()
@@ -838,7 +851,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         nextCheck = Math.min(nextCheck, watch.absentSince + APPROVAL_ABSENCE_MS)
       }
     }
-    if (now >= watch.deadline) return finishApprovalAnswer({ ok: false, reason: 'stuck' })
+    if (now >= watch.deadline) return finishApprovalAnswer({ ok: false, reason: antigravity ? 'again' : 'stuck' })
     watch.timer = setTimeout(checkApprovalAnswer, nextCheck - now)
     watch.timer.unref?.()
   }
@@ -1416,6 +1429,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     // The terminal's own replies are not typing: they used to drop the attempt while a new Codex had not
     // drawn the paste yet, and the notice went in again on each focus change (2026-11-27 user report)
     if (TERMINAL_REPORTS.test(data)) return
+    if (antigravity && /^[\r1-9]/.test(data)) terminalAnswer = { at: Date.now(), version: outputVersion }
     noticeEnterVersion = undefined
     rememberUnseenPaste()
     const editingQueue = kind === 'claude' && /^(?:\x1b\[A|\x1bOA|\x10)$/.test(data) && composer()?.queueHint
@@ -1493,6 +1507,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
         if (stopped || !isLive()) return resolve({ ok: false, reason: 'not-agent' })
         if (approvalWatch || approvalBox) return resolve({ ok: false, reason: 'busy' })
         if (chat || stage || held || composing || parsedOutputVersion !== outputVersion) return resolve({ ok: false, reason: 'changed' })
+        if (terminalAnswer?.version === outputVersion && Date.now() - terminalAnswer.at < APPROVAL_ANSWER_TIMEOUT) return resolve({ ok: false, reason: 'changed' })
         const isCard = prompt => Boolean(prompt) && !prompt.usesTerminalInput && !prompt.terminalOnly &&
           approvalIdentity(prompt.signature) === signature && prompt.options.some(option => option.key === key)
         const press = prompt => {
@@ -1501,7 +1516,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
             key, signature: prompt.signature, occurrence: approvalOccurrence, resolve, startedAt, startVersion: outputVersion, initialSelection: prompt.selected,
             absentSince: null, sawAbsence: false, deadline: startedAt + APPROVAL_ANSWER_TIMEOUT, timer: null
           }
-          if (!rawWrite(key)) return finishApprovalAnswer({ ok: false, reason: 'write-failed' })
+          if (!answerWrite(key)) return finishApprovalAnswer({ ok: false, reason: 'write-failed' })
           checkApprovalAnswer()
         }
         const prompt = readApprovalScreen()

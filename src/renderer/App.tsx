@@ -70,6 +70,7 @@ import { useAgentUsageStore } from './stores/agentUsageStore'
 import { UpdateNotification } from './components/Update/UpdateNotification'
 import { CommandPalette } from './components/CommandPalette'
 import { ProjectSearch, ProjectSearchKeys } from './components/ProjectSearch/ProjectSearch'
+import { DiskSearchHost } from './components/ProjectSearch/DiskSearchHost'
 import { TabContextMenu } from './components/Terminal/TabContextMenu'
 import { DevelopmentTabDots } from './components/Terminal/DevelopmentRunStatus'
 import { changeDevelopmentRun, developmentRunsForTab, useDevelopmentRunEvents, useDevelopmentRuns } from './lib/developmentRun'
@@ -2124,6 +2125,7 @@ function App() {
 
       {/* Shift twice, Ctrl+Shift+F: files of the local tab's project (docs/plan/2026-11-26-project-search.md) */}
       <ProjectSearchKeys />
+      <DiskSearchHost />
       <ProjectSearch />
       <CommandPalette
         onNewConnection={handleNewConnection}

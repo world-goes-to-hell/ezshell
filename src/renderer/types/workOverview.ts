@@ -1,3 +1,4 @@
+import type { WindowTheme } from '../lib/windowTheme'
 import type { AgentMessageKind, LocalAgentStatus } from './index'
 
 export interface WorkOverviewAgent {
@@ -18,7 +19,7 @@ export interface WorkOverviewSection<Entry> {
 
 export interface WorkOverviewState {
   sections: WorkOverviewSection<WorkOverviewAgent>[]
-  theme: { id: string; scheme: string; tokens: Record<string, string> }
+  theme: WindowTheme
 }
 
 export type WorkOverviewWindowState = WorkOverviewState & { id: number }

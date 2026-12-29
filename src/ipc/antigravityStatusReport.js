@@ -2,6 +2,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { rpc } = require('./agentMessageCli.js')
+const { antigravityUsageFromStatus } = require('./agentUsage.js')
 
 const MAX_INPUT_BYTES = 256 * 1024
 const MAX_OUTPUT_BYTES = 64 * 1024
@@ -11,7 +12,7 @@ const STATES = {
   working: 'working', tool_use: 'working', reviewing: 'working', error: 'error'
 }
 
-/** Only the status needed by the live shell crosses the pipe. The CLI's transcript_path can point at the App's store. */
+/** Only the status needed by the live shell and the usage numbers cross the pipe (never the account). The CLI's transcript_path can point at the App's store. */
 function antigravityStatusFromInput(value, platform = process.platform) {
   if (value?.product !== 'antigravity' || typeof value.cwd !== 'string' || value.cwd.length > 4096 || /[\x00-\x1f\x7f]/.test(value.cwd)) return null
   const windows = platform === 'win32'
@@ -96,7 +97,7 @@ async function runStatusReporter({ stdin = process.stdin, stdout = process.stdou
       const { product, cwd, conversation_id, session_id, agent_state, tool_confirmation_pending } = value
       await request({ method: 'antigravity-status', pid: process.pid, value: {
         product, cwd, conversation_id, session_id, agent_state, tool_confirmation_pending
-      } }, { pipe, token })
+      }, usage: antigravityUsageFromStatus(value) }, { pipe, token })
     }
   } catch { /* A status line keeps rendering while the app is locked or shutting down. */ }
   await display

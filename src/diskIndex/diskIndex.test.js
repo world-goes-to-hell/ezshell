@@ -319,3 +319,19 @@ test('open runs ezShell for viewable files, Explorer for binaries and folders, a
   }
   expect(opener.openFile).toHaveBeenCalledOnce()
 })
+
+test('each window can open only the paths of its own latest answer', async () => {
+  const bridge = fakeBridge({ reply: request => ({ id: request.id, results: [{ path: `C:\\${request.query}.txt`, folder: false }], total: 1 }) })
+  const { call, event, reveal, diskClient } = harness({ bridge })
+  const frame = {}
+  const other = { fromMain: true, senderFrame: frame, sender: { mainFrame: frame, isDestroyed: () => false } }
+  await call('disk-index-search', { query: 'mine' })
+  await call('disk-index-search', { query: 'theirs' }, other)
+  expect(await call('disk-index-reveal', 'C:\\theirs.txt')).toMatchObject({ success: false })
+  expect(await call('disk-index-reveal', 'C:\\mine.txt')).toEqual({ success: true })
+  expect(await call('disk-index-paths', { paths: ['C:\\mine.txt'], mode: 'search' }, other)).toMatchObject({ success: false })
+  expect(await call('disk-index-paths', { paths: ['C:\\theirs.txt'], mode: 'search' }, other)).toMatchObject({ success: true })
+  expect(reveal).toHaveBeenCalledOnce()
+  expect(event.sender).not.toBe(other.sender)
+  diskClient.close()
+})

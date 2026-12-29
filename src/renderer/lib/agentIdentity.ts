@@ -38,10 +38,11 @@ export function agentIdentityTooltip(agent: AgentMessageSession, location?: Agen
 
 /**
  * A running agent of a local terminal whose message MCP is not connected (list_agents shows it as connected: false,
- * send refuses it). Not while it starts (its MCP connects a moment later) or sleeps (a message wakes it).
+ * send refuses it). Not while it starts (its MCP connects a moment later) or sleeps (a message wakes it), and not
+ * for Antigravity: ezShell gives it no message MCP, so there is nothing for the user to repair.
  */
-export function messagesUnreachable(agent: Pick<AgentMessageSession, 'active' | 'shellId' | 'mcpConnected' | 'status'>, archived = false): boolean {
-  return !archived && agent.active && !!agent.shellId && agent.mcpConnected === false &&
+export function messagesUnreachable(agent: Pick<AgentMessageSession, 'active' | 'shellId' | 'kind' | 'mcpConnected' | 'status'>, archived = false): boolean {
+  return !archived && agent.active && agent.kind !== 'antigravity' && !!agent.shellId && agent.mcpConnected === false &&
     !['unknown', 'starting', 'sleeping', 'ended'].includes(agent.status)
 }
 

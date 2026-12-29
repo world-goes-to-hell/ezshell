@@ -85,7 +85,8 @@ type PanelMode = ProjectSearchMode | 'disk' | 'recent'
 const MODES: PanelMode[] = ['file', 'content', 'disk', 'recent']
 const NO_HISTORY: string[] = []
 
-export function ProjectSearch({ docId }: { docId?: string } = {}) {
+/** `onHandoff`: the panel alone over another program (disk-search.tsx), without a project or the agents */
+export function ProjectSearch({ docId, onHandoff }: { docId?: string; onHandoff?: (text: string) => void } = {}) {
   const open = useProjectSearchStore(state => state.open)
   const close = useProjectSearchStore(state => state.close)
   const keep = useProjectSearchStore(state => state.keep)
@@ -93,12 +94,14 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   const forget = useProjectSearchStore(state => state.forget)
   const hideRecentAgentFiles = useProjectSearchStore(state => state.hideRecentAgentFiles)
   const setHideRecentAgentFiles = useProjectSearchStore(state => state.setHideRecentAgentFiles)
-  const { folder, isLoading } = useWorkspaceDirectory(Boolean(open) && !docId)
+  const { folder, isLoading } = useWorkspaceDirectory(Boolean(open) && !docId && !onHandoff)
   const [project, setProject] = useState<{ docId?: string; root: string } | { docId: string; error: string } | null>(null)
   const root = project?.docId === docId && project && 'root' in project ? project.root : null
   const scope = useMemo<WorkspaceSearchScope | null>(() => root && (docId ? { docId } : root), [root, docId])
   const [mode, setMode] = useState<PanelMode>('file')
-  const modes = useMemo(() => (docId ? MODES.filter(value => value === 'file' || value === 'content') : MODES), [docId])
+  const alone = Boolean(onHandoff)
+  const modes = useMemo(() => alone ? MODES.filter(value => value === 'disk' || value === 'recent')
+    : docId ? MODES.filter(value => value === 'file' || value === 'content') : MODES, [alone, docId])
   const diskMode = mode === 'disk' || mode === 'recent'
   const [query, setQuery] = useState('')
   const [regex, setRegex] = useState(false)
@@ -354,7 +357,7 @@ export function ProjectSearch({ docId }: { docId?: string } = {}) {
   const sendPaths = (paths: string[]) => void usePaths(paths, verified => {
     const { text, omitted } = fileHandoffText(verified, MAX_COPIED_TEXT_LENGTH)
     if (omitted) toast.info(`${omitted}개는 길이 제한으로 뺐습니다`)
-    if (text) setHandoff(text)
+    if (text) (onHandoff ?? setHandoff)(text)
   })
 
   // A "이 PC" result: in ezShell when it shows the file (the panel closes), else in Explorer

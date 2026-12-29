@@ -23,8 +23,8 @@ const { spawn: spawnProcess } = require('child_process')
 const { gzipSync } = require('node:zlib')
 
 const MAX_RESTARTS = 3
-// "overview", or "overview <x> <y>": where the window in front was (screen pixels)
-const OVERVIEW_LINE = /^overview(?: (-?\d{1,6}) (-?\d{1,6}))?$/
+// "overview" or "disk", with "<x> <y>": where the window in front was (screen pixels)
+const PLACE_LINE = /^(overview|disk)(?: (-?\d{1,6}) (-?\d{1,6}))?$/
 const DEFAULT_OVERVIEW_KEYS = ['Ctrl', 'Alt', 'Space']
 const DEFAULT_CAPTURE_KEYS = [['Ctrl', 'Alt', 'Shift'], ['Ctrl', 'Win', 'Alt']]
 const MODIFIER_BITS = { ctrl: 1, control: 1, win: 2, alt: 4, shift: 8 }
@@ -112,6 +112,8 @@ public static class EzShellDoubleTab {
   // The window that was in front, while the overview waits for the modifiers to be released
   static long overviewFront;
   static long overviewFrontAt;
+  // The waiting chord is the disk search's, not the overview's
+  static volatile bool frontIsDisk;
   static int modifiers;
   static volatile bool captureArmed;
   static bool captureBlocked;
@@ -307,10 +309,12 @@ public static class EzShellDoubleTab {
         long front = Interlocked.Exchange(ref overviewFront, 0);
         if (front != 0 && FrontStillWaiting(clock.ElapsedMilliseconds)) {
           if (front == -1) captureMessages.Add("capture-release");
-          else if (front == -2) captureMessages.Add("disk");
-          else ThreadPool.QueueUserWorkItem(_ => {
-            if (enabled) captureMessages.Add("overview" + Where(new IntPtr(front)));
-          });
+          else {
+            string name = frontIsDisk ? "disk" : "overview";
+            ThreadPool.QueueUserWorkItem(_ => {
+              if (enabled) captureMessages.Add(name + Where(new IntPtr(front)));
+            });
+          }
         }
       }
     }
@@ -327,8 +331,9 @@ public static class EzShellDoubleTab {
     overviewHeldAt = now;
     // Keep the program in front from opening its menu bar when Alt is released
     if ((modifiers & 4) != 0 && !dryRun) { keybd_event(0xE8, 0, 0, UIntPtr.Zero); keybd_event(0xE8, 0, 2, UIntPtr.Zero); }
-    if (Interlocked.CompareExchange(ref overviewFront, capture ? -1 : disk ? -2 : Math.Max(1, GetForegroundWindow().ToInt64()), 0) == 0) {
+    if (Interlocked.CompareExchange(ref overviewFront, capture ? -1 : Math.Max(1, GetForegroundWindow().ToInt64()), 0) == 0) {
       Interlocked.Exchange(ref overviewFrontAt, now);
+      frontIsDisk = disk;
       if (capture) StartCapture("capture-press");
     }
     return new IntPtr(1);
@@ -409,6 +414,7 @@ function handleNumber(buffer) {
  * @param {object} deps
  * @param {(point: { x: number, y: number } | null) => void} deps.onOverview the overview shortcut while another
  *   program was in front, with the middle of that program's window in screen pixels
+ * @param {(mode: 'file' | 'disk', point?: { x: number, y: number } | null) => void} deps.onSearch
  */
 function createGlobalDoubleTab({ onOverview, onSearch = () => {}, onCapture = () => {}, onCaptureCancel = () => {}, platform = process.platform, allowNativeHook = true, spawn = spawnProcess, env = process.env }) {
   let child = null
@@ -445,8 +451,8 @@ function createGlobalDoubleTab({ onOverview, onSearch = () => {}, onCapture = ()
           if (disk) send(`disk ${bindingNumbers(disk)}`)
           send(enabled ? 'on' : 'off')
         } else if (enabled) {
-          if (line === 'file' || (line === 'disk' && disk)) {
-            onSearch(line)
+          if (line === 'file') {
+            onSearch('file')
             continue
           }
           if (line === 'capture-press') {
@@ -471,8 +477,11 @@ function createGlobalDoubleTab({ onOverview, onSearch = () => {}, onCapture = ()
             onCaptureCancel()
             continue
           }
-          const overview = OVERVIEW_LINE.exec(line)
-          if (overview) onOverview(overview[1] === undefined ? null : { x: Number(overview[1]), y: Number(overview[2]) })
+          const place = PLACE_LINE.exec(line)
+          if (!place) continue
+          const point = place[2] === undefined ? null : { x: Number(place[2]), y: Number(place[3]) }
+          if (place[1] === 'overview') onOverview(point)
+          else if (disk) onSearch('disk', point)
         }
       }
       if (pending.length > 1024) pending = ''

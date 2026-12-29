@@ -12,6 +12,7 @@ import { useShortcutsStore } from '../../stores/shortcutsStore'
 import { QUICK_CAPTURE_SHORTCUTS, WORK_OVERVIEW_SHORTCUT } from '../../lib/shortcutCapture'
 import { matchesBinding } from '../../lib/shortcutMatch'
 import type { AgentMessageSession } from '../../types'
+import { documentTheme } from '../../lib/windowTheme'
 import type { WorkOverviewSection, WorkOverviewState } from '../../types/workOverview'
 import { useAgentMessagesStore } from '../Terminal/AgentMessages'
 import { localAgentAppearance } from './LocalSessionAgents'
@@ -130,7 +131,6 @@ function focusAgent(entry: AgentEntry) {
 function WorkOverviewPublication({ requestId, groupView }: { requestId: number; groupView: WorkView }) {
   const { entries, sections } = useWorkOverviewEntries(groupView)
   useLayoutEffect(() => {
-    const root = document.documentElement
     const state: WorkOverviewState = {
       sections: sections.map(section => ({ ...section, worktrees: section.worktrees.map(tree => ({
         ...tree, entries: tree.entries.map(({ agent }) => {
@@ -138,11 +138,7 @@ function WorkOverviewPublication({ requestId, groupView }: { requestId: number; 
           return { id: agent.id, kind: agent.kind, name, label, description, status }
         })
       })) })),
-      theme: {
-        id: root.dataset.theme ?? '', scheme: root.dataset.scheme ?? '',
-        tokens: Object.fromEntries(Array.from(root.style).filter(key => key.startsWith('--'))
-          .map(key => [key, root.style.getPropertyValue(key)]))
-      }
+      theme: documentTheme()
     }
     window.electronAPI.publishWorkOverview(requestId, state)
   }, [requestId, sections])

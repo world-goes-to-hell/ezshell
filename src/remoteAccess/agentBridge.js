@@ -33,7 +33,7 @@ const MAX_CHATS_PER_DEVICE = 4
  * the PC's too. Read from the label main read off the screen.
  */
 const STANDING_GRANT = /don['’]?t ask again|do not ask again|always|for (?:this|the rest of the) session|for the session|remember|다시 묻지|묻지 않|항상|계속 허용|이 세션|세션 동안|기억/i
-const ONE_TIME_CHOICE = /^(?:yes|yes, proceed|yes, just this once|yes, (?:and )?manually approve edits|allow|allow once|approve once|proceed|예|네)$/i
+const ONE_TIME_CHOICE = /^(?:yes|yes, proceed|yes, just this once|yes, run command|yes, grant permission|yes, allow creation|yes, accept this change|yes, (?:and )?manually approve edits|allow|allow once|approve once|proceed|예|네)$/i
 const REFUSAL = /^(?:no\b|not now|cancel|deny|reject|decline|exit|go back|tell |아니|취소|거절)/i
 const KEY_HINT = /(?:\s*\((?:y|n|a|p|esc|enter|shift\+tab)\))+$/i
 function isStandingGrant(option) {
@@ -57,6 +57,7 @@ const ERRORS = {
   badAnswer: '답할 수 없는 선택입니다.',
   noImages: '여기에서는 이미지를 보낼 수 없습니다.',
   badImage: 'PNG 또는 JPG 이미지(10MB 까지)만 보낼 수 있습니다.',
+  unseen: '내용이 일부만 보여 여기서는 허용할 수 없습니다. PC 에서 전체 내용을 확인해 주세요.',
   standing: '"항상 허용"처럼 이번 한 번보다 넓게 허용하는 선택은 PC 에서 골라 주세요.',
   questionGone: '이미 답한 질문입니다.',
   questionBusy: '이 질문에 답하는 중입니다.',
@@ -110,9 +111,12 @@ function phoneText(value, errors = ERRORS) {
   return { text }
 }
 
+/** Only a part of the request shows: from afar it can be refused, not allowed */
+const isUnseenGrant = (approval, option) => approval.partial === true && !REFUSAL.test(String(option?.label ?? '').trim())
+
 function phoneApproval(approval) {
   if (!Array.isArray(approval?.options)) return approval
-  const options = approval.options.map(option => isStandingGrant(option) ? { ...option, phoneBlocked: true } : option)
+  const options = approval.options.map(option => isStandingGrant(option) || isUnseenGrant(approval, option) ? { ...option, phoneBlocked: true } : option)
   return { ...approval, options }
 }
 
@@ -246,7 +250,7 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
           // The prompt this device was shown, and when: an answer must name it and wait a moment
           if (Object.prototype.hasOwnProperty.call(frame, 'approval')) {
             entry.asked = frame.approval?.signature
-              ? { signature: frame.approval.signature, at: now(), isQuestion: frame.approval.usesTerminalInput === true }
+              ? { signature: frame.approval.signature, partial: frame.approval.partial === true, at: now(), isQuestion: frame.approval.usesTerminalInput === true }
               : null
             onFrame({ ...frame, approval: phoneApproval(frame.approval) })
             return
@@ -350,9 +354,9 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       if (typeof key !== 'string' || !/^[1-9]$/.test(key) || typeof signature !== 'string' || !signature || signature.length > MAX_SIGNATURE) {
         return { ok: false, error: say.badAnswer }
       }
-      if (live.agent.kind === 'antigravity') return { ok: false, error: say.antigravityTerminal }
       const asked = live.entry.asked
       if (!asked || asked.signature !== signature) return { ok: false, error: say.notAsked }
+      const { partial } = asked
       if (now() - asked.at < ANSWER_ARM_MS) return { ok: false, error: say.tooSoon }
       // The choice's name as main read it off the screen (never the phone's): a standing grant is the PC's to give
       const prompt = live.local.approvalOf?.(shellId)
@@ -360,19 +364,20 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
       const option = (prompt.options ?? []).find((choice) => String(choice?.key) === key)
       if (!option) return { ok: false, error: say.badAnswer }
       if (isStandingGrant(option)) return { ok: false, error: say.standing }
+      if (isUnseenGrant({ partial }, option)) return { ok: false, error: say.unseen }
       const result = await live.local.answerApproval(shellId, key, signature)
       if (refusal()) return { ok: false, error: refusal() }
       return result.ok ? { ok: true } : { ok: false, reason: result.reason, error: REASONS[result.reason] ?? '답하지 못했습니다.' }
     },
 
     /**
-     * Claude's AskUserQuestion screen the device was shown, answered as the PC's chat card does: the
+     * The question screen (Claude's AskUserQuestion, agy's ask_question) the device was shown, answered as the PC's chat card does: the
      * questions come from this PC's transcript, the device only names them and picks (or types) answers
      */
     async answerQuestions(viewer, shellId, itemId, answers) {
       const live = current(viewer, shellId)
       if (live.error) return { ok: false, error: live.error }
-      if (live.agent.kind !== 'claude' || typeof itemId !== 'string' || !QUESTION_ITEM_ID.test(itemId) || !Array.isArray(answers)) {
+      if (!['claude', 'antigravity'].includes(live.agent.kind) || typeof itemId !== 'string' || !QUESTION_ITEM_ID.test(itemId) || !Array.isArray(answers)) {
         return { ok: false, error: say.badAnswer }
       }
       const { local, entry } = live

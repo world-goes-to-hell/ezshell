@@ -569,7 +569,7 @@
      * screen then moves through the questions). Once it could not be answered, it is the PC's to finish.
      */
     function askedItem(request) {
-      if (current?.agent.kind !== 'claude') return null
+      if (current?.agent.kind !== 'claude' && current?.agent.kind !== 'antigravity') return null
       const item = ns.pendingQuestion(asks)
       if (!item || item.id === current.askOnPc) return null
       if (current.ask?.itemId === item.id && (current.ask.sending || current.ask.sent)) return item
@@ -584,7 +584,7 @@
           ask.sending = true
           updateApprovalButtons()
           send({ type: 'chat-questions', shellId: current.agent.shellId, itemId: ask.itemId, answers })
-        })
+        }, PROVIDERS[current.agent.kind])
         current.ask = ask
       }
       // Kept in place while it shows: putting it back would take the focus from the typed answer
@@ -605,8 +605,9 @@
         if (Array.isArray(request.detail) && request.detail.length) {
           approvalCard.append(el('pre', 'remote-chat-approval-detail', request.detail.join('\n')))
         }
+        if (request.partial) approvalCard.append(el('p', 'remote-chat-note', '내용이 길어 일부만 보입니다. 전체 내용은 PC에서 확인해 주세요.'))
         const options = Array.isArray(request.options) ? request.options.filter(option => /^[1-9]$/.test(option?.key)) : []
-        if (current.agent.kind === 'antigravity' || request.usesTerminalInput || request.terminalOnly || !options.length || typeof request.signature !== 'string') {
+        if (request.usesTerminalInput || request.terminalOnly || !options.length || typeof request.signature !== 'string') {
           approvalCard.append(el('p', 'remote-chat-note', '이 확인 요청은 PC의 터미널에서 응답해 주세요.'))
         } else {
           const choices = el('div', 'remote-chat-choices')
@@ -650,7 +651,7 @@
       if (msg.title !== undefined) current.title = msg.title
       if (msg.hasOlder !== undefined) current.hasOlder = msg.hasOlder
       if (msg.approval !== undefined && (Boolean(msg.approval) !== Boolean(current.approval)
-        || msg.approval?.signature !== current.approval?.signature)) {
+        || msg.approval?.signature !== current.approval?.signature || msg.approval?.partial !== current.approval?.partial)) {
         current.approval = msg.approval
         current.answered = null
         renderApproval()

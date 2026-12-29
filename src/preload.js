@@ -50,6 +50,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('global-project-search', listener);
     return () => ipcRenderer.removeListener('global-project-search', listener);
   },
+  // The disk search window over another program takes the theme and the last search from this window
+  publishDiskSearch: (id, state) => ipcRenderer.send('disk-search-publish', id, state),
+  onDiskSearchRequest: callback => {
+    const listener = (_event, id) => callback(id);
+    ipcRenderer.on('disk-search-request', listener);
+    return () => ipcRenderer.removeListener('disk-search-request', listener);
+  },
+  onDiskSearchClosed: callback => {
+    const listener = (_event, kept) => callback(kept);
+    ipcRenderer.on('disk-search-closed', listener);
+    return () => ipcRenderer.removeListener('disk-search-closed', listener);
+  },
+  onDiskSearchHandoff: callback => {
+    const listener = (_event, text) => callback(text);
+    ipcRenderer.on('disk-search-handoff', listener);
+    return () => ipcRenderer.removeListener('disk-search-handoff', listener);
+  },
   setQuickCaptureKeys: (keys) => ipcRenderer.send('quick-capture-keys', keys),
   startQuickCapture: () => ipcRenderer.send('quick-capture-start'),
   // The app's pointer set in other programs (Windows): PNGs per state, checked by main (src/globalPointer.js)

@@ -1,5 +1,7 @@
 /* 프로젝트 검색: the command palette's place and look, wider for paths and lines */
 .project-search-overlay { position: fixed; inset: 0; z-index: 9998; background: rgba(0, 0, 0, 0.45); }
+/* The panel alone over another program (disk-search.tsx): that program shows behind it, whatever the theme paints */
+html.disk-search-window, html.disk-search-window :is(body, #root) { background: transparent !important; }
 .project-search {
   /* Keep the context menu's fixed anchor relative to the viewport. */
   position: fixed; top: 12%; inset-inline: 0; margin-inline: auto; z-index: 9999;

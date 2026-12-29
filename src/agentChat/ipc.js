@@ -68,6 +68,7 @@ const REASONS = {
   busy: '다른 입력을 넣는 중입니다. 잠시 뒤 다시 시도해 주세요.',
   changed: '화면의 질문이 바뀌었습니다. 새 질문을 보고 다시 골라 주세요.',
   stuck: '선택이 반영되지 않았습니다. 다시 골라 주세요.',
+  again: '확인 요청이 아직 화면에 있습니다. 새 요청일 수 있으니 내용을 다시 확인하고 골라 주세요.',
   covered: '알림 상자가 질문을 가리고 있어 보내지 않았습니다. 상자가 사라진 뒤 다시 골라 주세요.',
   'target-changed': 'CLI의 입력 대상이 바뀌었습니다. 터미널에서 현재 대화를 확인해 주세요.',
   'retry-not-idle': '에이전트가 입력을 기다릴 때 다시 보내 주세요.',
@@ -487,7 +488,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     if (!id || !key || !signature) return { ok: false, error: '답할 수 없는 선택입니다.' }
     const local = shells()
     if (!local) return { ok: false, error: REASONS['not-agent'] }
-    if (local.agentOf(id)?.kind === 'antigravity') return antigravityTerminal
     const result = await local.answerApproval(id, key, signature)
     return result.ok ? { ok: true } : { ok: false, reason: result.reason, error: REASONS[result.reason] ?? '답하지 못했습니다.' }
   })
@@ -498,7 +498,6 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     const id = shellIdOf(request?.shellId)
     const itemId = typeof request?.itemId === 'string' && /^tool:[\w-]{1,200}$/.test(request.itemId) ? request.itemId : null
     if (!id || !itemId || !Array.isArray(request?.answers)) return { ok: false, error: '답할 수 없는 선택입니다.' }
-    if (shells()?.agentOf?.(id)?.kind === 'antigravity') return antigravityTerminal
     const pending = chats.pendingQuestion(id, itemId)
     if (!pending) return { ok: false, reason: 'answered', error: QUESTION_REASONS.answered }
     const { questions } = pending

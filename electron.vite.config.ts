@@ -102,6 +102,7 @@ export default defineConfig({
           index: path.resolve(__dirname, 'src/preload.js'),
           'project-hud': path.resolve(__dirname, 'src/preloadProjectHud.js'),
           'work-overview': path.resolve(__dirname, 'src/preloadWorkOverview.js'),
+          'disk-search': path.resolve(__dirname, 'src/preloadDiskSearch.js'),
           'pointer-effects': path.resolve(__dirname, 'src/preloadPointerEffects.js')
         }
       }
@@ -127,6 +128,7 @@ export default defineConfig({
           index: path.resolve(__dirname, 'src/renderer/index.html'),
           'project-hud': path.resolve(__dirname, 'src/renderer/project-hud.html'),
           'work-overview': path.resolve(__dirname, 'src/renderer/work-overview.html'),
+          'disk-search': path.resolve(__dirname, 'src/renderer/disk-search.html'),
           startup: path.resolve(__dirname, 'src/renderer/startup.html'),
           'pointer-effects': path.resolve(__dirname, 'src/renderer/pointer-effects.html')
         }

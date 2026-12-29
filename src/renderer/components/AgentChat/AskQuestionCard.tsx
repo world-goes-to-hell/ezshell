@@ -8,15 +8,17 @@ import { isApprovalClick, isApprovalShortcut, useApprovalArming } from './useApp
 import './AskQuestionCard.css'
 
 /**
- * Claude's AskUserQuestion answered in the chat's own design (docs/plan/2026-11-23-chat-claude-question-card.md).
- * A step per question, a review when there is more than one, then main presses the keys of Claude's dialog.
+ * Claude's AskUserQuestion (docs/plan/2026-11-23-chat-claude-question-card.md) and agy's ask_question
+ * (docs/plan/2026-12-29-agy-question-cards.md), answered in the chat's own design.
+ * A step per question, a review when there is more than one, then main presses the keys of the CLI's dialog.
  * The only question, a single choice, is sent with its choice (as its number does in the terminal).
  * For an agent on a linked PC, `onAnswer` carries the answers there and there is no terminal to go to.
  */
-export function AskQuestionCard({ shellId, item, onTerminal, onAnswer }: {
+export function AskQuestionCard({ shellId, item, agentName = 'Claude', onTerminal, onAnswer }: {
   /** The shell, or for a linked PC's chat a key of its own: the card's state is kept under it */
   shellId: string
   item: AgentChatItem
+  agentName?: string
   onTerminal?: () => void
   onAnswer?: (itemId: string, answers: AgentAskAnswer[]) => Promise<{ ok: boolean; reason?: string; error?: string }>
 }) {
@@ -120,7 +122,7 @@ export function AskQuestionCard({ shellId, item, onTerminal, onAnswer }: {
 
   const problem = otherProblem(draft)
   return (
-    <div className="agent-chat-approval agent-ask" role="group" aria-label="Claude 의 질문" tabIndex={0} onKeyDown={onKeyDown}>
+    <div className="agent-chat-approval agent-ask" role="group" aria-label={`${agentName} 의 질문`} tabIndex={0} onKeyDown={onKeyDown}>
       <div className="agent-ask-head">
         <span className="agent-ask-state"><RiQuestionLine aria-hidden />답변 대기 중</span>
         {questions.length > 1 && (
@@ -138,7 +140,7 @@ export function AskQuestionCard({ shellId, item, onTerminal, onAnswer }: {
         )}
         {onTerminal && (
           <button type="button" className="agent-ask-terminal" disabled={!armed}
-            onClick={event => { if (canClick(event)) toTerminal() }} title="Claude 의 원래 질문 화면에서 답합니다">
+            onClick={event => { if (canClick(event)) toTerminal() }} title={`${agentName} 의 원래 질문 화면에서 답합니다`}>
             <RiTerminalBoxLine aria-hidden />터미널에서 답하기
           </button>
         )}

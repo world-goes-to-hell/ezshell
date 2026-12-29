@@ -513,7 +513,7 @@ describe('Antigravity chat', () => {
     expect(sent).toEqual([])
   })
 
-  it('sends owned images by path, supports commands, and keeps confirmation in the terminal', async () => {
+  it('sends owned images by path, and supports commands', async () => {
     const { call, sent } = harness('antigravity')
     const image = await call('agent-chat-drop-images', shellId, ['C:\\a.png'])
     expect(image.ok).toBe(true)
@@ -523,8 +523,6 @@ describe('Antigravity chat', () => {
     expect(sent.pop().prompt).toBe('/model')
     expect(await call('agent-chat-send', { ...message, imageIds: ['foreign'] })).toMatchObject({ ok: false })
     expect(await call('agent-chat-send', { ...message, retry: retryRequest() })).toMatchObject({ ok: false, reason: 'retry-transcript' })
-    expect(await call('agent-chat-answer', { shellId, key: '1', signature: 'antigravity-terminal' }))
-      .toMatchObject({ ok: false, reason: 'unsupported' })
     expect(await call('agent-chat-subagent-conversation', shellId, 'other')).toBeNull()
     expect(sent).toEqual([])
   })

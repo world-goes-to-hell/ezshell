@@ -616,7 +616,9 @@ ipcMain.handle('local-file-choose', async (event) => {
   const diskIndexClient = createDiskIndexClient({ exePath });
   registerDiskIndexIpc({
     ipcMain,
-    fromMainWindow: (event) => fromMainWindow(event),
+    // Also the search panel over another program, while it is open
+    fromMainWindow: (event) => fromMainWindow(event) || diskSearchWindow.owns(event),
+    onElevating: (elevating) => diskSearchWindow.hold(elevating),
     isLocked: () => isAppLocked,
     client: diskIndexClient,
     setup: createDiskIndexSetup({ exePath }),
@@ -709,7 +711,8 @@ const dbIpc = registerDbIpc({
 // Shells of this PC (src/localShell.js). Only the main window opens and drives them.
 const fromMainWindow = (event) => Boolean(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents);
 const desktopCapturer = hiddenTestWindows ? { getSources: async () => [] } : electron.desktopCapturer;
-const workOverview = require('./src/ipc/workOverview.js').registerWorkOverviewIpc({
+// The two windows shown over another program, on its monitor: each has the page and preload of its name
+const programOverlay = (name) => ({
   ipcMain, BrowserWindow,
   getWindow: () => mainWindow,
   getDisplay: (point, owner) => point
@@ -717,14 +720,16 @@ const workOverview = require('./src/ipc/workOverview.js').registerWorkOverviewIp
     : electron.screen.getDisplayMatching(owner.getBounds()),
   isLocked: () => isAppLocked,
   focusWindow: win => globalDoubleTab.focusOverview(win.getNativeWindowHandle()),
-  preload: path.join(__dirname, '../preload/work-overview.js'),
+  preload: path.join(__dirname, `../preload/${name}.js`),
   loadPage: win => {
     const url = process.env.ELECTRON_RENDERER_URL ||
       ((process.env.NODE_ENV === 'development' || process.argv.includes('--dev')) ? DEV_RENDERER_URL : null);
-    return url ? win.loadURL(new URL('work-overview.html', url).href)
-      : win.loadFile(path.join(__dirname, '../renderer/work-overview.html'));
+    return url ? win.loadURL(new URL(`${name}.html`, url).href)
+      : win.loadFile(path.join(__dirname, `../renderer/${name}.html`));
   }
 });
+const workOverview = require('./src/ipc/workOverview.js').registerWorkOverviewIpc(programOverlay('work-overview'));
+const diskSearchWindow = require('./src/ipc/diskSearchWindow.js').registerDiskSearchWindow(programOverlay('disk-search'));
 let shortcutRecorder = null;
 ipcMain.on('shortcut-recording', (event, recording) => {
   if (!fromMainWindow(event) || event.senderFrame !== event.sender.mainFrame || typeof recording !== 'boolean') return;
@@ -827,8 +832,10 @@ const quickCapture = require('./src/quickCapture.js').createQuickCapture({
 // The external shortcut reports the foreground program's position to the overview overlay.
 const globalDoubleTab = require('./src/globalDoubleTab.js').createGlobalDoubleTab({
   allowNativeHook: !hiddenTestWindows,
-  onSearch: mode => {
+  onSearch: (mode, point) => {
     if (isAppLocked || shortcutRecorder || !mainWindow || mainWindow.isDestroyed()) return;
+    // The PC search needs nothing of the main window: it shows over the program in front
+    if (mode === 'disk') { diskSearchWindow.open(point); return; }
     revealMainWindow();
     globalDoubleTab.focusOverview(mainWindow.getNativeWindowHandle());
     mainWindow.webContents.focus();
@@ -2180,6 +2187,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   shortcutRecorder = null;
   globalDoubleTab.setEnabled(false);
   workOverview.cancel();
+  diskSearchWindow.cancel();
   quickCapture.cancel();
   browserReview.close();
   savedSessionRecords = null;
@@ -2287,6 +2295,7 @@ ipcMain.handle('reset-master-password', async () => {
   shortcutRecorder = null;
   globalDoubleTab.setEnabled(false);
   workOverview.cancel();
+  diskSearchWindow.cancel();
   quickCapture.cancel();
   browserReview.close();
   savedSessionRecords = null;

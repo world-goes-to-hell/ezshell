@@ -878,7 +878,11 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     const status = antigravityStatusFromInput(request.value, platform)
     if (!isCurrent() || !status || !Number.isSafeInteger(request.pid) || request.pid <= 0) return { stored: false }
     const sequence = ++antigravityReportSequence
-    return { stored: Boolean(await reportLocalAntigravity?.({ shellId, pid: request.pid, status, sequence, isCurrent })) }
+    const stored = Boolean(await reportLocalAntigravity?.({ shellId, pid: request.pid, status, sequence, isCurrent }))
+    // Only after the process check above: a tool run by agy holds the same shell token
+    const agent = stored && isCurrent() && [...agents.values()].find(item => item.active && item.shellId === shellId && item.kind === 'antigravity')
+    if (agent) setUsage(agent.id, request.usage)
+    return { stored }
   }
 
   function authenticReconnect(id, token, sameDisconnectedCli = false) {
@@ -1303,6 +1307,11 @@ function createAgentMessages({ notify, isLocked, onInboxChanged = () => {}, onUr
     if (agent.kind === 'codex' && previous && previous.sessionId === clean.sessionId) {
       clean.model ??= previous.model
       if (clean.model === previous.model) clean.effort ??= previous.effort
+    }
+    // Some agy frames come without the quota: the same model keeps its last windows
+    if (agent.kind === 'antigravity' && previous?.model === clean.model) {
+      clean.fiveHour ??= previous.fiveHour
+      clean.sevenDay ??= previous.sevenDay
     }
     if (sameUsage(previous, clean)) return true
     usages.set(agentId, clean)

@@ -33,7 +33,9 @@ export function agentsOfPanes(
     if (!shell) return []
     const usage = byShell.get(shell)
     const chat = isChat(shell) ? { chat: true as const } : {}
-    const agent = usage?.agent ?? kinds.get(shell)
+    const agent = usage ? usage.agent : kinds.get(shell)
+    // Not started again after a restart: the record knows only Claude and Codex (restoreTabs.ts)
+    if (agent === 'antigravity') return []
     const claudeProfileId = agent === 'claude' ? profiles.get(shell) : undefined
     return agent ? [{ pane, agent, ...(usage?.sessionId && { sessionId: usage.sessionId }), ...chat,
       ...(claudeProfileId && { claudeProfileId }) }] : []

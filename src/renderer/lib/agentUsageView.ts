@@ -1,5 +1,9 @@
 import type { AgentUsage } from '../types'
 
+/** The model, or the CLI's name until it is known */
+export const usageModelName = (usage: AgentUsage): string =>
+  usage.model ?? { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }[usage.agent]
+
 export type UsageLevel = 'ok' | 'warn' | 'high'
 
 /** Yellow from 70%, red from 90% */
@@ -22,7 +26,7 @@ export function timeLeft(resetsAt: number | null, now: number): string | null {
 
 /** One line for the tooltip, also what a screen reader reads */
 export function usageSummary(usage: AgentUsage, now: number): string {
-  const name = usage.model ?? (usage.agent === 'claude' ? 'Claude' : 'Codex')
+  const name = usageModelName(usage)
   const parts = [usage.effort ? `${name} (effort ${usage.effort})` : name]
   const window = (label: string, value: AgentUsage['fiveHour']) => {
     if (!value) return

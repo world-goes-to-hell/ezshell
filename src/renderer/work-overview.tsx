@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { RiArrowLeftLine, RiArrowRightUpLine, RiCloseLine } from 'react-icons/ri'
 import { positionPreview, WorkOverviewCards } from './components/Sidebar/WorkOverviewCards'
 import { LocalAgentStatusIcons } from './components/ui/LocalAgentStatusIcons'
+import { applyDocumentTheme } from './lib/windowTheme'
 import type { WorkOverviewWindowState } from './types/workOverview'
 import './styles/variables.css'
 import './styles/fonts.css'
@@ -23,13 +24,7 @@ function Overview({ id, sections, theme }: WorkOverviewWindowState) {
   const agent = preview && sections.flatMap(section => section.worktrees.flatMap(tree => tree.entries))
     .find(agent => agent.id === preview.agentId)
 
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    root.dataset.theme = theme.id
-    root.dataset.scheme = theme.scheme
-    for (const [name, value] of Object.entries(theme.tokens)) root.style.setProperty(name, value)
-    return () => { for (const name of Object.keys(theme.tokens)) root.style.removeProperty(name) }
-  }, [theme])
+  useLayoutEffect(() => applyDocumentTheme(theme), [theme])
 
   useLayoutEffect(() => {
     title.current?.focus({ preventScroll: true })

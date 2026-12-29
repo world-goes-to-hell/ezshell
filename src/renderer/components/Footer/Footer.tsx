@@ -11,6 +11,7 @@ import { OpacityStatus } from './OpacityStatus'
 import { DbIndicator } from '../DbClient/DbIndicator'
 import { countSshTabs } from '../../lib/sessionTabs'
 import { ByteDaemonStatus } from '../ByteDaemon/ByteDaemonStatus'
+import { AgentDeliverySlot } from '../Terminal/AgentMessages'
 import { toast } from '../../stores/toastStore'
 
 export function Footer({ projectHudOpen }: { projectHudOpen: boolean }) {
@@ -39,6 +40,7 @@ export function Footer({ projectHudOpen }: { projectHudOpen: boolean }) {
         {/* Usage reports of the agents; each local terminal shows its own below it (AgentPaneUsage) */}
         <AgentUsageFeed />
       </div>
+      <AgentDeliverySlot />
       <div className="footer-right">
         <WorkspaceIndicator />
         {typeof window.electronAPI.projectHudToggle === 'function' && <button type="button"

@@ -421,6 +421,7 @@ function developmentEnvironment(env, task, platform) {
 }
 
 const PROGRAM_STATUS_REPLY = '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\';
+const { ANTIGRAVITY_TERMINAL } = require('./ipc/antigravityPrompts.js');
 const PROGRAM_STATES = { idle: 'idle', working: 'working', done: 'idle', blocked: 'blocked', error: 'error', clear: 'unknown' };
 const PROGRESS_STATES = ['idle', 'working', 'error', 'working', 'working'];
 
@@ -858,11 +859,31 @@ function createLocalShells({
           }
           return true;
         } catch { return false; }
-      }
+      },
+      // The number that answers agy's own prompt (the screen was just compared with the user's card)
+      ...(antigravity ? { answerWrite: data => /^[1-9]$/.test(data) && writeAntigravityAnswer(data) } : {})
     });
+    function writeAntigravityAnswer(data) {
+      if (!hasAgent(entry) || entry.inbox !== inbox || agentStatus(entry) !== 'blocked') return false;
+      try {
+        entry.pty.write(data);
+        entry.activeAt = Date.now();
+        return true;
+      } catch { return false; }
+    }
     entry.inbox = inbox;
     inbox.setComposing(entry.composing);
-    if (antigravity) return;
+    entry.questions = null;
+    if (antigravity) {
+      const { createAntigravityQuestionAnswerer } = require('./ipc/antigravityQuestions.js');
+      entry.questions = createAntigravityQuestionAnswerer({
+        lines: () => (entry.inbox === inbox ? inbox.screenLines() : []),
+        cols: () => entry.cols,
+        hold: value => inbox.setHeld(value),
+        write: writeAntigravityAnswer
+      });
+      return;
+    }
     // The model / effort picker of the usage line (agentPicker.js): keys only while the CLI's picker shows
     const { createAgentPicker } = require('./ipc/agentPicker.js');
     const writeAgentKeys = data => {
@@ -870,7 +891,6 @@ function createLocalShells({
       try { entry.pty.write(data); return true; } catch { return false; }
     };
     // Claude's AskUserQuestion answered from the chat view's card (claudeQuestions.js): keys only while it shows
-    entry.questions = null;
     if (entry.agent === 'claude') {
       const { createClaudeQuestionAnswerer } = require('./ipc/claudeQuestions.js');
       entry.questions = createClaudeQuestionAnswerer({
@@ -2400,9 +2420,9 @@ function createLocalShells({
       const entry = shells.get(id);
       if (!hasAgent(entry)) return null;
       if (entry.agent === 'antigravity') {
-        return agentStatus(entry) === 'blocked'
-          ? { question: null, detail: [], options: [], signature: 'antigravity-terminal', usesTerminalInput: true }
-          : null;
+        // Nothing while the card's answer is being keyed in: the screen moves through the questions
+        if (agentStatus(entry) !== 'blocked' || entry.questions?.isAnswering()) return null;
+        return entry.inbox?.approvalPrompt() ?? ANTIGRAVITY_TERMINAL;
       }
       return entry.inbox?.approvalPrompt() ?? null;
     },
@@ -2445,10 +2465,10 @@ function createLocalShells({
     /** Answers that prompt with a choice, only if the screen still shows the same prompt */
     async answerApproval(id, key, signature) {
       const entry = shells.get(id);
-      if (!hasAgent(entry) || !entry.inbox || entry.agent === 'antigravity') return { ok: false, reason: 'not-agent' };
+      if (!hasAgent(entry) || !entry.inbox) return { ok: false, reason: 'not-agent' };
       return entry.inbox.answerApproval(key, signature);
     },
-    /** Answers Claude's AskUserQuestion screen (questions from main's own transcript, answers checked) */
+    /** Answers Claude's AskUserQuestion or agy's ask_question screen (questions from main's own transcript, answers checked) */
     async answerQuestions(id, questions, answers, options) {
       const entry = shells.get(id);
       if (!hasAgent(entry) || !entry.questions) return { ok: false, reason: 'not-agent' };

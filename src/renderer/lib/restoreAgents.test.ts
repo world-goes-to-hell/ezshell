@@ -17,6 +17,11 @@ describe('agentsOfPanes', () => {
     ])
   })
 
+  it('leaves out an agent that cannot be started again after a restart, though it reports usage', () => {
+    const byShell = new Map([['local:1', { ...usage('claude', CLAUDE), agent: 'antigravity' as const }]])
+    expect(agentsOfPanes(['main'], () => 'local:1', byShell)).toEqual([])
+  })
+
   it('marks the panes that show their agent as a chat', () => {
     const shells: Record<string, string> = { main: 'local:1', 'split-1': 'local:2' }
     const byShell = new Map([['local:1', usage('codex', CODEX)], ['local:2', usage('claude', null)]])

@@ -2,7 +2,8 @@
 // status bar instead of lines in the terminal. Only these numbers and the model name ever reach the
 // app: no paths, no conversation, no credentials.
 // Claude Code gives it to its status line command (src/ipc/agentUsageReport.js); Codex writes it to its
-// session file (src/ipc/codexUsageWatcher.js).
+// session file (src/ipc/codexUsageWatcher.js); Antigravity gives it to its status line command
+// (src/ipc/antigravityStatusReport.js).
 
 const MAX_MODEL = 60
 const FIVE_HOURS = 300
@@ -70,6 +71,42 @@ function codexUsageFromTokenCount(payload, model, effort = null, sessionId = nul
   return result
 }
 
+/**
+ * Antigravity's status line input → usage. Its quota is keyed `<family>-5h` / `<family>-weekly` (seen in
+ * agy 1.6.5: gemini and 3p); `model.quota_bucket` names the one the current model draws from.
+ */
+function antigravityUsageFromStatus(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const { model, context_window: context, quota } = input
+  const effort = effortWord(model?.effort)
+  const name = text(model?.display_name) ?? text(model?.id)
+  // "Gemini Neon (High)" next to its own effort "high"
+  const suffix = effort ? ` (${effort})` : ''
+  const shortName = suffix && name?.toLowerCase().endsWith(suffix) ? name.slice(0, -suffix.length) : name
+  // Versions without quota_bucket: a Gemini model can only be of the gemini family; another stays unknown
+  const family = /^([a-z0-9]{1,20})-(?:5h|weekly)$/.exec(model?.quota_bucket)?.[1]
+    ?? (/^gemini-/.test(model?.id) ? 'gemini' : null)
+  const bucket = period => {
+    const value = family && quota && typeof quota === 'object' && Object.hasOwn(quota, `${family}-${period}`) ? quota[`${family}-${period}`] : null
+    const left = number(value?.remaining_fraction)
+    if (left === null || value.disabled) return null
+    const resetsAt = typeof value.reset_time === 'string' ? Date.parse(value.reset_time) : NaN
+    return windowOf((1 - left) * 100, Number.isFinite(resetsAt) ? resetsAt : null)
+  }
+  const size = number(context?.context_window_size)
+  const used = percent(context?.used_percentage)
+  return {
+    agent: 'antigravity',
+    model: shortName,
+    effort,
+    sessionId: null,
+    // The size is 0 until the model is known; the percentage means nothing then
+    context: size > 0 && used !== null ? { percent: used, size } : null,
+    fiveHour: bucket('5h'),
+    sevenDay: bucket('weekly')
+  }
+}
+
 const sanitizeWindow = value => {
   const p = percent(value?.percent)
   if (p === null) return null
@@ -95,4 +132,4 @@ function sanitizeUsage(value, kind) {
 
 const sameUsage = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
-module.exports = { claudeUsageFromStatus, codexUsageFromTokenCount, sanitizeUsage, sameUsage, sessionIdOf }
+module.exports = { antigravityUsageFromStatus, claudeUsageFromStatus, codexUsageFromTokenCount, sanitizeUsage, sameUsage, sessionIdOf }

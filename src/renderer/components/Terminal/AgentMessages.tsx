@@ -42,12 +42,14 @@ interface AgentMessagesState {
   snapshot: AgentMessagesSnapshot
   panes: Record<string, string>
   panel: { agentId?: string; tabId?: string } | null
+  deliverySlot: HTMLElement | null
 }
 
 export const useAgentMessagesStore = create<AgentMessagesState>(() => ({
   snapshot: { revision: -1, agents: [], messages: [] },
   panes: {},
-  panel: null
+  panel: null,
+  deliverySlot: null
 }))
 const useMessages = useAgentMessagesStore
 
@@ -76,10 +78,16 @@ function receive(snapshot: AgentMessagesSnapshot | null) {
   if (snapshot && snapshot.revision >= useMessages.getState().snapshot.revision) useMessages.setState({ snapshot })
 }
 
+/**
+ * Whether the user sees the element: both its ends are on top at their place. Its box alone is not enough: a tab
+ * scrolled out of the strip still has one (under the sidebar), and so does a button behind a dialog.
+ */
 function isVisible(element: HTMLElement | null): boolean {
   if (!element || getComputedStyle(element).visibility !== 'visible') return false
   const box = element.getBoundingClientRect()
-  return box.width > 0 && box.height > 0 && box.right > 0 && box.bottom > 0 && box.left < innerWidth && box.top < innerHeight
+  if (box.width <= 0 || box.height <= 0) return false
+  const inset = Math.min(4, box.width / 4)
+  return [box.left + inset, box.right - inset].every(x => element.contains(document.elementFromPoint(x, box.top + box.height / 2)))
 }
 
 function deliveryAnchor(shellId?: string): HTMLElement | undefined {
@@ -116,6 +124,8 @@ interface DeliveryFlightState {
 
 const FLIGHT_MS = 430
 const CARD_MS = 2400
+/** How often a shown card looks for the receiver again: tabs, panes and dialogs move without a resize or scroll */
+const FOLLOW_MS = 100
 
 /** The latest agent with this id in the message list (the sender's shell and kind are not in the event) */
 function agentOf(id: string) {
@@ -187,23 +197,40 @@ function DeliveryParty({ id, agent }: { id: string; agent?: AgentMessageSession 
   )
 }
 
+function DeliveryRoute({ delivery }: { delivery: ShownDelivery }) {
+  return (
+    <strong>
+      <DeliveryParty id={delivery.from} agent={delivery.fromAgent} /> → <DeliveryParty id={delivery.to} agent={delivery.toAgent} />
+    </strong>
+  )
+}
+
+const keepDeliverySlot = (slot: HTMLElement | null) => useMessages.setState({ deliverySlot: slot })
+
+/** The status bar's place for an arrival whose receiver is not on screen (Footer) */
+export function AgentDeliverySlot() {
+  return <div className="agent-delivery-slot" role="status" ref={keepDeliverySlot} />
+}
+
+/** A card beside the receiver's button or tab; one line in the status bar when neither can be seen */
 function AgentDeliveryNotice({ delivery }: { delivery: ShownDelivery | null }) {
   const noticeRef = useRef<HTMLDivElement>(null)
+  const [anchored, setAnchored] = useState(true)
+  const slot = useMessages(state => state.deliverySlot)
   useLayoutEffect(() => {
     const notice = noticeRef.current
     if (!delivery || !notice) return
     const position = () => {
       const target = deliveryAnchor(delivery.toShell)
+      setAnchored(Boolean(target))
+      notice.style.display = target ? '' : 'none'
+      if (!target) return undefined
       const edge = 8
-      const box = target?.getBoundingClientRect()
+      const box = target.getBoundingClientRect()
       const width = notice.offsetWidth
       const height = notice.offsetHeight
-      const left = box
-        ? (box.left + width <= innerWidth - edge ? box.left : box.right - width)
-        : innerWidth - width - edge
-      const top = box
-        ? (box.bottom + edge + height <= innerHeight ? box.bottom + edge : box.top - edge - height)
-        : edge
+      const left = box.left + width <= innerWidth - edge ? box.left : box.right - width
+      const top = box.bottom + edge + height <= innerHeight ? box.bottom + edge : box.top - edge - height
       notice.style.left = `${Math.max(edge, Math.min(left, innerWidth - width - edge))}px`
       notice.style.top = `${Math.max(edge, top)}px`
       return target
@@ -216,29 +243,36 @@ function AgentDeliveryNotice({ delivery }: { delivery: ShownDelivery | null }) {
     ], { duration: 600, easing: 'ease-out' })
     window.addEventListener('resize', position)
     window.addEventListener('scroll', position, true)
+    const follow = window.setInterval(position, FOLLOW_MS)
     return () => {
+      window.clearInterval(follow)
       dismissThemedTooltipWithin(notice)
       if (highlight) highlight.cancel()
       window.removeEventListener('resize', position)
       window.removeEventListener('scroll', position, true)
     }
   }, [delivery])
-  return createPortal(
-    <div role="status" className="agent-delivery-status">
+  return <>
+    {delivery && !anchored && slot && createPortal(
+      <div className="agent-delivery-line">
+        <RiMailLine size={14} aria-hidden="true" />
+        <DeliveryRoute delivery={delivery} />
+        <span>메시지 도착</span>
+      </div>,
+      slot
+    )}
+    {createPortal(<div role="status" className="agent-delivery-status">
       {delivery && (
         <div ref={noticeRef} key={delivery.id} className="agent-delivery-notice">
           <RiMailLine size={16} aria-hidden="true" />
           <div className="agent-delivery-text">
             <span>메시지 도착</span>
-            <strong>
-              <DeliveryParty id={delivery.from} agent={delivery.fromAgent} /> → <DeliveryParty id={delivery.to} agent={delivery.toAgent} />
-            </strong>
+            <DeliveryRoute delivery={delivery} />
           </div>
         </div>
       )}
-    </div>,
-    document.body
-  )
+    </div>, document.body)}
+  </>
 }
 
 interface WorkspaceSelection {
@@ -328,6 +362,10 @@ export function useAgentPaneLocation(agent?: AgentMessageSession) {
   return agent ? localAgentPaneLocation(tab, agent) : undefined
 }
 
+/**
+ * The pane's mailbox button. It also records which tab the shell is in, which the sidebar, the work overview
+ * and the completion notice find the agent by: mount it for every agent, also one without a mailbox.
+ */
 export function AgentPaneMessages({ shellId, tabId }: { shellId: string; tabId: string }) {
   const { agent, count } = usePaneAgentMail(shellId)
   useEffect(() => {
@@ -341,7 +379,8 @@ export function AgentPaneMessages({ shellId, tabId }: { shellId: string; tabId: 
       })
     }
   }, [shellId, tabId])
-  if (!agent) return null
+  // Antigravity has no message MCP, so no mailbox
+  if (!agent || agent.kind === 'antigravity') return null
   return (
     <button type="button" className="agent-pane-mail" data-unread={count > 0} onClick={() => openAgentMessages(agent.id, tabId)} title={`${agent.id} 메시지함`} aria-label={`${agent.id} 메시지함`}>
       <RiMailLine size={15} />

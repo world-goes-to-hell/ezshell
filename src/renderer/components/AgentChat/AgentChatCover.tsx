@@ -218,7 +218,7 @@ function BackgroundShells({ count, jobs }: AgentChatBackgroundShells) {
  * The agent's question with its choices, answered here instead of in the terminal. Main checks the
  * screen still shows this very prompt before it presses the number key.
  */
-function ApprovalCard({ shellId, approval }: { shellId: string; approval: AgentChatApproval }) {
+function ApprovalCard({ shellId, approval, onTerminal }: { shellId: string; approval: AgentChatApproval; onTerminal?: () => void }) {
   const [answering, setAnswering] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const pending = useRef(false)
@@ -260,6 +260,9 @@ function ApprovalCard({ shellId, approval }: { shellId: string; approval: AgentC
     <div className="agent-chat-approval" role="group" aria-label="에이전트의 확인 요청" tabIndex={0} onKeyDown={onKeyDown}>
       <div className="agent-chat-approval-question">{approval.question ?? '에이전트가 확인을 기다리고 있습니다'}</div>
       {approval.detail.length > 0 && <pre className="agent-chat-approval-detail">{approval.detail.join('\n')}</pre>}
+      {approval.partial && (
+        <div className="agent-chat-approval-state" role="note">내용이 길어 일부만 보입니다. 전체 내용은 터미널에서 확인해 주세요.</div>
+      )}
       <div className="agent-chat-approval-options">
         {approval.options.map(option => (
           <button
@@ -275,6 +278,12 @@ function ApprovalCard({ shellId, approval }: { shellId: string; approval: AgentC
           </button>
         ))}
       </div>
+      {onTerminal && (
+        <button type="button" className="agent-ask-terminal" disabled={!armed || answering !== null}
+          onClick={event => { if (canActivate() && isApprovalClick(event)) onTerminal() }}>
+          <RiTerminalBoxLine aria-hidden />터미널에서 답하기
+        </button>
+      )}
     </div>
   )
 }
@@ -517,12 +526,14 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const askSending = useAskQuestionStore(state => state.sending.get(shellId))
   const askInTerminal = useAskQuestionStore(state => state.inTerminal.get(shellId))
   const setAskSending = useAskQuestionStore(state => state.setSending)
-  const pendingAsk = useMemo(() => kind === 'claude' ? pendingAskItem(liveItems) : null, [kind, liveItems])
+  const pendingAsk = useMemo(() => kind === 'claude' || kind === 'antigravity' ? pendingAskItem(liveItems) : null, [kind, liveItems])
   const answerableAsk = useMemo(() => (
-    kind === 'claude' && chat?.state !== 'ended' ? answerableAskItem(liveItems, chat?.approval ?? null) : null
+    (kind === 'claude' || kind === 'antigravity') && chat?.state !== 'ended' ? answerableAskItem(liveItems, chat?.approval ?? null) : null
   ), [kind, liveItems, chat?.approval, chat?.state])
   const askCard = !folderTrust && (answerableAsk && askInTerminal !== answerableAsk.id ? answerableAsk
     : askSending && pendingAsk?.id === askSending.itemId ? pendingAsk : null)
+  // agy's own numbered prompt, unless the user took it to the terminal
+  const agyApproval = antigravity && chat?.approval && !chat.approval.usesTerminalInput && askInTerminal !== chat.approval.signature ? chat.approval : null
   const composerBlocked = status === 'blocked' || Boolean(askCard)
   // Claude's question still waits but its dialog was not read off the screen (a layout not known): said
   // after a moment (the dialog closes a little before the answer is recorded), with the way to answer it
@@ -1503,7 +1514,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
         )}
       </div>
       {!isOver && chat?.backgroundShells && <BackgroundShells {...chat.backgroundShells} />}
-      {askCard && !isOver && <AskQuestionCard key={askCard.id} shellId={shellId} item={askCard} onTerminal={() => requestAnimationFrame(onFocusQuestion)} />}
+      {askCard && !isOver && <AskQuestionCard key={askCard.id} shellId={shellId} item={askCard} agentName={agentName} onTerminal={() => requestAnimationFrame(onFocusQuestion)} />}
       {!antigravity && chat?.approval && !askCard && !isOver && ((folderTrust || chat.approval.usesTerminalInput) ? (
         <div className="agent-chat-approval agent-chat-inline-question">
           <div role="status">
@@ -1513,17 +1524,21 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
           <button type="button" className="agent-chat-head-btn" onClick={onFocusQuestion}>{folderTrust ? '터미널에서 답하기' : '질문에 답하기'}</button>
         </div>
       ) : <ApprovalCard key={chat.approval.signature} shellId={shellId} approval={chat.approval} />)}
+      {agyApproval && !isOver && <ApprovalCard key={agyApproval.signature} shellId={shellId} approval={agyApproval} onTerminal={() => {
+        useAskQuestionStore.getState().answerInTerminal(shellId, agyApproval.signature)
+        requestAnimationFrame(onFocusQuestion)
+      }} />}
       {askUnread && unreadAskId === askUnread && status !== 'blocked' && !isOver && (
         <div className="agent-chat-banner" role="status">
-          Claude 가 질문의 답을 기다리고 있습니다. 이 질문 화면은 채팅에서 읽지 못해 터미널에서 답해 주세요.
+          {agentName} 가 질문의 답을 기다리고 있습니다. 이 질문 화면은 채팅에서 읽지 못해 터미널에서 답해 주세요.
           <button type="button" onClick={onShowTerminal}>터미널에서 답하기</button>
         </div>
       )}
-      {antigravity && !isOver && (status === 'blocked' || status === 'starting' || status === 'error' || status === 'unknown') && (
+      {antigravity && !isOver && !askCard && !agyApproval && (status === 'blocked' || status === 'starting' || status === 'error' || status === 'unknown') && (
         <div className="agent-chat-banner" role="status">
           {status === 'blocked' ? 'Antigravity가 터미널에서 확인을 기다리고 있습니다.' : '터미널에서 시작 또는 로그인 상태를 확인할 수 있습니다.'}
           <button type="button" onClick={onShowTerminal}>터미널 보기</button>
-          {status === 'blocked' && chat?.approval?.usesTerminalInput && (
+          {status === 'blocked' && chat?.approval && (
             <button type="button" onClick={onFocusQuestion}>여기서 답하기</button>
           )}
         </div>

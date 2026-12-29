@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claudeUsageFromStatus, codexUsageFromTokenCount, sanitizeUsage, sameUsage } from './agentUsage.js'
+import { antigravityUsageFromStatus, claudeUsageFromStatus, codexUsageFromTokenCount, sanitizeUsage, sameUsage } from './agentUsage.js'
 
 describe('claudeUsageFromStatus', () => {
   it('takes the model, the context and the two subscription windows', () => {
@@ -84,5 +84,41 @@ describe('sameUsage', () => {
     const a = { agent: 'claude', model: 'x', effort: 'low', context: { percent: 1, size: 2 }, fiveHour: null, sevenDay: null }
     expect(sameUsage(a, JSON.parse(JSON.stringify(a)))).toBe(true)
     expect(sameUsage(a, { ...a, context: { percent: 2, size: 2 } })).toBe(false)
+  })
+})
+
+describe('Antigravity status line usage', () => {
+  // The fields agy 1.6.5 really sends (2026-12-29)
+  const status = {
+    model: { id: 'gemini-4-neon-high', display_name: 'Gemini Neon (High)', effort: 'high', quota_bucket: 'gemini-5h' },
+    context_window: { context_window_size: 1048576, used_percentage: 14.24, remaining_percentage: 85.76, current_usage: null },
+    quota: {
+      '3p-5h': { remaining_fraction: 1 }, '3p-weekly': { remaining_fraction: 0.4 },
+      'gemini-5h': { remaining_fraction: 0.75, reset_time: '2026-12-29T10:03:26Z', reset_in_seconds: 17824 },
+      'gemini-weekly': { remaining_fraction: 0.9899833, reset_time: '2027-01-05T05:03:26Z', reset_in_seconds: 604624 }
+    }
+  }
+
+  it('reads the model, context and the quota windows the model draws from', () => {
+    expect(antigravityUsageFromStatus(status)).toEqual({
+      agent: 'antigravity', model: 'Gemini Neon', effort: 'high', sessionId: null,
+      context: { percent: 14.2, size: 1048576 },
+      fiveHour: { percent: 25, resetsAt: Date.parse('2026-12-29T10:03:26Z') },
+      sevenDay: { percent: 1, resetsAt: Date.parse('2027-01-05T05:03:26Z') }
+    })
+  })
+
+  it('uses the third-party windows for a model of that bucket, without a reset time when there is none', () => {
+    const usage = antigravityUsageFromStatus({ ...status, model: { id: 'claude-x', display_name: 'Claude X', quota_bucket: '3p-5h' } })
+    expect(usage).toMatchObject({ model: 'Claude X', effort: null, fiveHour: { percent: 0, resetsAt: null }, sevenDay: { percent: 60, resetsAt: null } })
+  })
+
+  it('leaves unknown values out while agy starts, and never guesses the bucket', () => {
+    expect(antigravityUsageFromStatus({ model: { display_name: 'Gemini' }, context_window: { context_window_size: 0, used_percentage: 0 } }))
+      .toMatchObject({ context: null, fiveHour: null, sevenDay: null })
+    expect(antigravityUsageFromStatus({ ...status, model: { id: 'other', display_name: 'Other' } })).toMatchObject({ fiveHour: null, sevenDay: null })
+    expect(antigravityUsageFromStatus({ ...status, quota: { 'gemini-5h': { remaining_fraction: 0.5, disabled: true }, 'gemini-weekly': { remaining_amount: 3 } } }))
+      .toMatchObject({ fiveHour: null, sevenDay: null })
+    expect(antigravityUsageFromStatus(null)).toBeNull()
   })
 })

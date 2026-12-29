@@ -149,18 +149,20 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     [chatThemeId, customThemes, followedTheme])
   const chatKind = useAgentChatStore(state => state.chats.get(shellId)?.kind)
   const antigravity = (chatKind ?? chatAgent) === 'antigravity'
+  const takenToTerminal = useAskQuestionStore(state => state.inTerminal.get(shellId))
   const terminalApproval = useAgentChatStore(state => {
     const chat = state.chats.get(shellId)
     const approval = chat?.state !== 'ended' ? chat?.approval : null
-    return approval?.terminalOnly ?? (approval?.usesTerminalInput ? 'question' : null)
+    // agy's prompt card has a way to the terminal too
+    const taken = chat?.kind === 'antigravity' && !!approval && takenToTerminal === approval.signature
+    return approval?.terminalOnly ?? (approval?.usesTerminalInput || taken ? 'question' : null)
   })
-  // Claude's AskUserQuestion goes on the chat's own card (AskQuestionCard) unless the user took it to the terminal
+  // Claude's AskUserQuestion and agy's ask_question go on the chat's own card (AskQuestionCard) unless the user took it to the terminal
   const answerableAskId = useAgentChatStore(state => {
     const chat = state.chats.get(shellId)
-    return chat?.kind === 'claude' && chat.state !== 'ended' ? answerableAskItem(chat.items, chat.approval)?.id ?? null : null
+    return (chat?.kind === 'claude' || chat?.kind === 'antigravity') && chat.state !== 'ended' ? answerableAskItem(chat.items, chat.approval)?.id ?? null : null
   })
-  const askInTerminal = useAskQuestionStore(state => state.inTerminal.get(shellId))
-  const inlineQuestion = !exit && terminalApproval !== null && (!answerableAskId || askInTerminal === answerableAskId)
+  const inlineQuestion = !exit && terminalApproval !== null && (!answerableAskId || takenToTerminal === answerableAskId)
   const hasSpeedControls = isChat && (chatKind ?? chatAgent) === 'codex' && !!window.electronAPI.agentChatToggleSpeed
   const fontSize = useTerminalStore(state => state.fontSize)
   const fontFamily = useTerminalStore(state => state.fontFamily)
@@ -243,7 +245,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
     const keepAskInTerminal = (data: string) => {
       if (!hasTypedInput(data)) return
       const chat = useAgentChatStore.getState().chats.get(shellId)
-      if (chat?.kind !== 'claude' || chat.state === 'ended') return
+      if ((chat?.kind !== 'claude' && chat?.kind !== 'antigravity') || chat.state === 'ended') return
       const asks = useAskQuestionStore.getState()
       const itemId = askTakenToTerminal(chat.items, chat.approval, asks.inTerminal.get(shellId))
       if (itemId) asks.answerInTerminal(shellId, itemId)
@@ -646,8 +648,8 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
         {!antigravity && <AgentSleepCover shellId={shellId} onTerminal={showTerminal} />}
         <AgentRestartCover shellId={shellId} />
       </div>
-      {!antigravity && <AgentPaneUsage shellId={shellId} actionsRef={hasSpeedControls ? setUsageActions : undefined} showIdentity={!isChat} style={chatTheme?.style} />}
-      {!antigravity && <AgentPaneMessages shellId={shellId} tabId={tabId} />}
+      <AgentPaneUsage shellId={shellId} actionsRef={hasSpeedControls ? setUsageActions : undefined} showIdentity={!isChat} style={chatTheme?.style} />
+      <AgentPaneMessages shellId={shellId} tabId={tabId} />
       {exit && (
         <div className="local-terminal-exit" role="status">
           셸이 종료되었습니다{exit.code !== null && exit.code !== 0 ? ` (종료 코드 ${exit.code})` : ''}.

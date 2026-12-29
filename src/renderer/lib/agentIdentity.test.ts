@@ -93,7 +93,8 @@ describe('agent identity', () => {
     expect(agentIdentityTooltip(agent).title).toBe('claude-17\nClaude Code · 쉼 · 메시지 연결 없음\nC:\\work')
     expect(messagesUnreachable(agent)).toBe(true)
     // Not while it starts or sleeps, not for an agent without a shell, not once connected
-    for (const other of [{ status: 'starting' }, { status: 'unknown' }, { status: 'sleeping' }, { shellId: '' }, { mcpConnected: true }] as Partial<AgentMessageSession>[]) {
+    // Nor Antigravity, which ezShell gives no message MCP
+    for (const other of [{ kind: 'antigravity' }, { status: 'starting' }, { status: 'unknown' }, { status: 'sleeping' }, { shellId: '' }, { mcpConnected: true }] as Partial<AgentMessageSession>[]) {
       expect(messagesUnreachable({ ...agent, ...other }), JSON.stringify(other)).toBe(false)
     }
     expect(messagesUnreachable(agent, true)).toBe(false)

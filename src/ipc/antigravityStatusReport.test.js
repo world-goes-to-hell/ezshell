@@ -52,12 +52,15 @@ describe('Antigravity status line', () => {
     let output = ''
     const env = { ...process.env, EZSHELL_AGENT_PIPE: 'test-pipe', EZSHELL_SHELL_TOKEN: 'shell-token',
       EZSHELL_ANTIGRAVITY_STATUS_FORWARD: 'echo configured' }
-    const input = { ...status, conversation_id: id, transcript_path: 'untrusted', account: 'synthetic' }
+    const input = { ...status, conversation_id: id, transcript_path: 'untrusted', account: 'synthetic', email: 'someone@example.com',
+      model: { display_name: 'Gemini', quota_bucket: 'gemini-5h' }, quota: { 'gemini-5h': { remaining_fraction: 0.5 } } }
     await runStatusReporter({ stdin: Readable.from([JSON.stringify(input)]), stdout: { write: chunk => { output += chunk } }, env, request })
     expect(request).toHaveBeenCalledOnce()
     const [report, options] = request.mock.calls[0]
     expect(report).toMatchObject({ method: 'antigravity-status', pid: process.pid, value: status })
     expect(JSON.parse(JSON.stringify(report.value))).toEqual({ ...status, conversation_id: id })
+    expect(report.usage).toMatchObject({ agent: 'antigravity', model: 'Gemini', fiveHour: { percent: 50 } })
+    expect(JSON.stringify(report)).not.toMatch(/synthetic|someone|untrusted/)
     expect(options).toEqual({ pipe: 'test-pipe', token: 'shell-token' })
     expect(output.trim()).toBe('configured')
   })

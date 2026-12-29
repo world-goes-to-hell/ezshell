@@ -90,10 +90,10 @@
    * The card of one question item: { node, setEnabled(boolean), showSent() }. `onSubmit(answers)` is
    * called once every question has an answer and the send button is pressed.
    */
-  ns.createQuestionCard = (item, onSubmit) => {
+  ns.createQuestionCard = (item, onSubmit, agentName = 'Claude') => {
     const name = `remote-ask-${++nextCard}`
     const node = el('div', 'remote-ask')
-    node.append(el('strong', 'remote-chat-approval-question', 'Claude 의 질문'))
+    node.append(el('strong', 'remote-chat-approval-question', `${agentName} 의 질문`))
     let enabled = false
     const submit = el('button', 'primary remote-ask-send', '답 보내기')
     submit.type = 'button'
