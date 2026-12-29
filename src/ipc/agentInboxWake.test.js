@@ -2813,6 +2813,144 @@ describe('the agent\'s prompt with choices, answered from the chat view', () => 
     expect(rawWrite.mock.calls).toEqual([['1']])
   })
 
+  // A permission dialog whose rows a plugin's notice box (flush with the right edge) can lie over
+  const boxed = (rows, box = false, selected = 1) => {
+    const screen = [
+      '─'.repeat(100), ' Bash command', '', ...rows.map(row => `   ${row}`), '',
+      ' Do you want to proceed?', ` ${selected === 1 ? '❯' : ' '} 1. Yes`, ` ${selected === 2 ? '❯' : ' '} 2. No`, '', ' Esc to cancel'
+    ]
+    const drawn = !box ? screen : screen.map((row, index) => {
+      if (index > 4) return row
+      const piece = index === 0 ? '╭' + '─'.repeat(28) + '╮' : index === 4 ? '╰' + '─'.repeat(28) + '╯' : '│ ko-ui' + ' '.repeat(22) + '│'
+      return row.slice(0, 70).padEnd(70) + piece
+    })
+    // Without autowrap, a full-width row does not push the next one down
+    return '\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H' + drawn.join('\r\n')
+  }
+  const readAfter = async frame => {
+    wake.writeOutput(frame)
+    await settle()
+    return wake.approvalPrompt()
+  }
+  const LONG_ROW = 'node step.cjs --table sounds '.padEnd(80, 'a')
+
+  it('keeps one card while a redraw pads rows and a notice box comes and goes over the command', async () => {
+    promptSetup('claude')
+    const first = await readAfter(boxed([LONG_ROW + ' one', 'echo done']))
+    for (const frame of [
+      boxed([LONG_ROW + ' one   ', 'echo done      ']),
+      boxed([LONG_ROW + ' one', 'echo done'], true),
+      boxed([LONG_ROW + ' one', 'echo done'])
+    ]) {
+      expect(await readAfter(frame)).toMatchObject({ signature: first.signature, detail: first.detail })
+    }
+  })
+
+  it('takes a new card once a box leaves a command it had covered in part, then keeps it', async () => {
+    promptSetup('claude')
+    const covered = await readAfter(boxed([LONG_ROW + ' one', 'echo done'], true))
+    const revealed = await readAfter(boxed([LONG_ROW + ' one', 'echo done']))
+    expect(revealed.signature).not.toBe(covered.signature)
+    expect(await readAfter(boxed([LONG_ROW + ' one', 'echo done'], true))).toMatchObject({ signature: revealed.signature, detail: revealed.detail })
+  })
+
+  it('tells commands apart beside and behind a notice box', async () => {
+    promptSetup('claude')
+    const first = await readAfter(boxed([LONG_ROW + ' one', 'echo done']))
+    // What shows beside the box differs
+    const other = await readAfter(boxed(['rm ' + LONG_ROW, 'echo done'], true))
+    expect(other.signature).not.toBe(first.signature)
+    // What differs was behind the box: known once it leaves
+    const behind = await readAfter(boxed(['rm ' + LONG_ROW + ' two', 'echo done']))
+    expect(behind.signature).not.toBe(other.signature)
+    expect(behind.signature).not.toBe(first.signature)
+  })
+
+  it('does not take box drawing inside a command for a notice box', async () => {
+    promptSetup('claude')
+    const art = word => ['cat <<EOF', '  ╭──────╮', `  │ ${word} │`, '  ╰──────╯', 'EOF']
+    const first = await readAfter(boxed(art('keep')))
+    expect((await readAfter(boxed(art('drop')))).signature).not.toBe(first.signature)
+  })
+
+  it('sends no key while a box hides part of the choices, and none when it leaves another command', async () => {
+    const { rawWrite } = promptSetup('claude')
+    const card = await readAfter(boxed([LONG_ROW + ' dev']))
+    // The next command comes straight after, differing only where the box lies
+    const hidden = await readAfter(boxed([LONG_ROW + ' prod'], true))
+    expect(hidden.signature).toBe(card.signature)
+    const answered = wake.answerApproval('1', hidden.signature)
+    await new Promise(resolve => setTimeout(resolve, 250))
+    expect(rawWrite).not.toHaveBeenCalled()
+    await expect(wake.answerApproval('1', hidden.signature)).resolves.toEqual({ ok: false, reason: 'busy' })
+    wake.writeOutput(boxed([LONG_ROW + ' prod']))
+    await expect(answered).resolves.toEqual({ ok: false, reason: 'changed' })
+    expect(rawWrite).not.toHaveBeenCalled()
+  })
+
+  it('answers once the box has left the command of the card', async () => {
+    const { rawWrite } = promptSetup('claude')
+    const card = await readAfter(boxed([LONG_ROW + ' one']))
+    await readAfter(boxed([LONG_ROW + ' one'], true))
+    const answered = wake.answerApproval('1', card.signature)
+    await readAfter(boxed([LONG_ROW + ' one']))
+    await new Promise(resolve => setTimeout(resolve, 150))
+    expect(rawWrite.mock.calls[0]).toEqual(['1'])
+    wake.writeOutput('\x1b[2J\x1b[Hworking')
+    await expect(answered).resolves.toEqual({ ok: true })
+  })
+
+  it('presses Enter only once the moved selection shows without a box over it', async () => {
+    const { rawWrite } = promptSetup('claude')
+    const card = await readAfter(boxed([LONG_ROW + ' one']))
+    const answered = wake.answerApproval('2', card.signature)
+    await readAfter(boxed([LONG_ROW + ' one'], true, 2))
+    await new Promise(resolve => setTimeout(resolve, 250))
+    expect(rawWrite.mock.calls).toEqual([['2']])
+    wake.writeOutput(boxed([LONG_ROW + ' one'], false, 2))
+    await expect(answered).resolves.toEqual({ ok: true })
+    expect(rawWrite.mock.calls).toEqual([['2'], ['\r']])
+  })
+
+  it('says so when the box does not leave', async () => {
+    const { rawWrite } = promptSetup('claude')
+    const card = await readAfter(boxed([LONG_ROW + ' one'], true))
+    vi.useFakeTimers()
+    try {
+      const answered = wake.answerApproval('1', card.signature)
+      await vi.advanceTimersByTimeAsync(9000)
+      await expect(answered).resolves.toEqual({ ok: false, reason: 'covered' })
+      expect(rawWrite).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('takes a shorter command beside a box as another one', async () => {
+    promptSetup('claude')
+    const first = await readAfter(boxed(['rm -rf build/tmp']))
+    expect((await readAfter(boxed(['rm -rf build'], true))).signature).not.toBe(first.signature)
+    const again = await readAfter(boxed(['rm -rf build/tmp']))
+    expect((await readAfter(boxed([''], true))).signature).not.toBe(again.signature)
+  })
+
+  it('keeps the rows of a drawing whose box stops short of the edge above a long row', async () => {
+    promptSetup('claude')
+    const art = word => ['  ╭──────╮', `  │ ${word} │`, '  ╰──────╯', LONG_ROW + ' tail']
+    const first = await readAfter(boxed(art('keep')))
+    expect(first.detail.join(' ')).toContain('keep')
+    expect((await readAfter(boxed(art('drop')))).signature).not.toBe(first.signature)
+  })
+
+  it('does not show an earlier command for one that comes under a box after it left', async () => {
+    promptSetup('claude')
+    const first = await readAfter(boxed([LONG_ROW + ' one', 'echo done']))
+    await readAfter('\x1b[2J\x1b[Hworking')
+    const next = await readAfter(boxed([LONG_ROW + ' two', 'echo done'], true))
+    expect(next.signature).not.toBe(first.signature)
+    expect(next.detail.join(' ')).not.toContain(' one')
+  })
+
   it('distinguishes commands that differ outside the detail display limit', async () => {
     promptSetup('claude')
     const prefix = 'echo ' + 'a'.repeat(320)

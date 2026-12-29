@@ -137,28 +137,6 @@ function rateLimitWait(response, nowMs, ceiling = MAX_WAIT_MS) {
   return Math.min(Math.max(wait, 1000), ceiling) + 200
 }
 
-function missingSendMethod(error) {
-  const code = error?.error
-  const reason = error?.reason || error?.message
-  return code === 'method-not-found' || code === 'error-method-not-found' ||
-    ((code === 404 || code === '404') && typeof reason === 'string' && /\bmethod\b.*\b(?:not found|does not exist)\b/i.test(reason))
-}
-
-function socketSendError(error) {
-  const code = error?.error
-  const status = code === 'too-many-requests' || code === 'error-too-many-requests' ? 429
-    : typeof code === 'number' || typeof code === 'string' ? Number(code) : undefined
-  const rejected = sendRejection(status, code)
-  if (rejected || (status >= 400 && status < 500)) {
-    const wait = error?.details?.timeToReset
-    return new RocketChatError(rejected ?? '로켓챗에서 메시지 전송을 거부했습니다.', {
-      status, code: 'send-rejected',
-      ...(status === 429 && { retryIn: wait > 0 && Number.isFinite(wait) ? Math.min(wait + 200, 300_000) : 3000 })
-    })
-  }
-  return new RocketChatError('메시지 전송 응답을 확인하지 못했습니다.', { code: 'bad-response' })
-}
-
 function normalizeMentions(raw) {
   if (!Array.isArray(raw)) return []
   const mentions = new Map()
@@ -405,8 +383,11 @@ function createRocketChatClient({
       if (!target) return null
       signal?.throwIfAborted()
       const timeout = AbortSignal.timeout(Math.min(timeoutMs, 5000))
+      // Newer servers read only cookies here and answer 200 with a placeholder otherwise. A header keeps the
+      // token out of the address, and redirect: 'error' keeps it on this server.
       const response = await fetchImpl(`${base}/avatar/${target}?size=64`, {
-        headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif' },
+        headers: { 'X-User-Id': userId, 'X-Auth-Token': token, Accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif',
+          Cookie: `rc_uid=${userId}; rc_token=${encodeURIComponent(token)}` },
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         credentials: 'omit', cache: 'no-store', redirect: 'error'
       })
@@ -424,6 +405,13 @@ function createRocketChatClient({
       const body = await get('me')
       if (body._id !== userId || !label(body.username)) throw new RocketChatError('로켓챗 계정을 확인하지 못했습니다.', { code: 'bad-response' })
       return { id: body._id, username: label(body.username), name: label(body.name) }
+    },
+
+    // Typing notices must carry the real name when this is on, the username otherwise.
+    // Older servers ignore _id and list other settings, so only the matching row counts.
+    async usesRealName() {
+      const body = await request('settings.public', { params: { _id: 'UI_Use_Real_Name' }, retryRateLimit: false })
+      return Array.isArray(body.settings) && body.settings.some(item => item?._id === 'UI_Use_Real_Name' && item.value === true)
     },
 
     // The rooms I am in, unread first. unread/alert come from my subscription, so reading history does not change them.
@@ -527,7 +515,7 @@ function createRocketChatClient({
       }
     },
 
-    async sendMessage(roomId, id, text, threadId = null, { sendOverSocket, onUnsupported } = {}) {
+    async sendMessage(roomId, id, text, threadId = null) {
       if (!isRocketChatId(roomId) || !isRocketChatId(id) || (threadId !== null && !isRocketChatId(threadId))) {
         throw new RocketChatError('메시지를 보낼 방과 스레드를 확인해 주세요.')
       }
@@ -535,14 +523,6 @@ function createRocketChatClient({
       if (invalid) throw new RocketChatError(invalid)
       try {
         const message = { _id: id, rid: roomId, msg: text, ...(threadId && { tmid: threadId }) }
-        const pending = sendOverSocket?.(message)
-        if (pending) {
-          const result = await pending
-          if (!result.error) return confirmedMessage(checkedMessage({ message: result.result }, roomId, id), threadId)
-          if (!missingSendMethod(result.error)) throw socketSendError(result.error)
-          onUnsupported?.()
-        }
-        signal?.throwIfAborted()
         const result = await request('chat.sendMessage', { post: { message, previewUrls: [] } })
         return confirmedMessage(checkedMessage(result, roomId, id), threadId)
       } catch (error) {

@@ -366,4 +366,48 @@ describe('createRocketChatClient', () => {
     const { url } = await listen((req, res) => { res.writeHead(200); res.end('<html>login</html>') })
     await expect(createRocketChatClient({ baseUrl: url, ...credentials }).me()).rejects.toMatchObject({ code: 'bad-response' })
   })
+
+  it('signs avatar requests with cookies, which newer servers require, and keeps the token out of the address', async () => {
+    const seen = []
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const client = createRocketChatClient({ baseUrl: 'https://example.com', userId: 'uid1', token: 'tok;secret =1', fetchImpl: async (url, options) => {
+      seen.push({ url, options })
+      return new Response(png)
+    } })
+    expect(await client.downloadAvatar({ user: 'colleague' })).toMatchObject({ type: 'image/png' })
+    expect(seen[0].url).toBe('https://example.com/avatar/colleague?size=64')
+    expect(seen[0].options.headers.Cookie).toBe('rc_uid=uid1; rc_token=tok%3Bsecret%20%3D1')
+    expect(seen[0].options).toMatchObject({ redirect: 'error', credentials: 'omit' })
+  })
+
+  it('sends the cookie only to the avatar address', async () => {
+    const seen = []
+    const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, fetchImpl: async (url, options) => {
+      seen.push(options.headers)
+      return Response.json({ success: true, _id: 'uid1', username: 'sender', update: [] })
+    } })
+    await client.me()
+    await client.listRooms()
+    expect(seen.every(headers => headers.Cookie === undefined)).toBe(true)
+  })
+
+  it('reads whether the server names typing people by real name, and treats any other answer as no', async () => {
+    const seen = []
+    const answers = [
+      { settings: [{ _id: 'UI_Use_Real_Name', value: true }] },
+      { settings: [{ _id: 'UI_Use_Real_Name', value: false }] },
+      // an older server ignores the _id parameter and returns the first page of every setting
+      { settings: [{ _id: 'AI_Search', value: true }] },
+      {}
+    ]
+    const client = createRocketChatClient({ baseUrl: 'https://example.com', ...credentials, fetchImpl: async url => {
+      seen.push(new URL(url))
+      return Response.json({ success: true, ...answers[seen.length - 1] })
+    } })
+    const results = []
+    for (let index = 0; index < answers.length; index++) results.push(await client.usesRealName())
+    expect(results).toEqual([true, false, false, false])
+    expect(seen[0].pathname).toBe('/api/v1/settings.public')
+    expect(Object.fromEntries(seen[0].searchParams)).toEqual({ _id: 'UI_Use_Real_Name' })
+  })
 })

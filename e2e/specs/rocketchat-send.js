@@ -544,16 +544,16 @@ async function readInbox(id) {
     await setArea(chatInput, chatText)
     await driver.shot('rocketchat-room-composer')
     await press(chatSend)
-    check('sending multiline chat uses only the WebSocket and appends one message to the open channel', await until(
+    check('sending multiline chat posts over REST and appends one message to the open channel', await until(
       q('.rocketchat-message[data-mine] .rocketchat-message-text') + '?.textContent === ' + JSON.stringify(chatText) + ' && ' + q(chatInput) + '.value === ""') &&
-      server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.socketSends === 2 && server.calls.writes === 0)
+      server.posted.size === 1 && [...server.posted.values()][0].rid === 'channel1' && server.calls.socketSends === 0 && server.calls.writes === 2)
     const lostReply = '전송 응답 유실 테스트'
     await setArea(chatInput, lostReply)
     await js(q(chatInput) + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))')
     check('a lost response is confirmed by ID and the server stores the message once', await until(
       q(picker) + '?.textContent.includes(' + JSON.stringify(lostReply) + ') && ' + q(chatInput) + '.value === ""') &&
       server.posted.size === 2 && [...server.posted.values()].filter(message => message.msg === lostReply).length === 1 &&
-      server.calls.lookups === 1 && server.calls.socketSends === 3 && server.calls.writes === 0)
+      server.calls.lookups === 1 && server.calls.socketSends === 0 && server.calls.writes === 3)
     const writesBeforeForwarding = server.calls.writes
     await selectMessage(-1)
     await js(button(picker, '에이전트에게 보내기') + '.click()')
@@ -769,8 +769,8 @@ async function readInbox(id) {
     await sleep(150)
     check('typing in ezShell sends one start and one stop without any draft text',
       JSON.stringify(server.calls.typing.slice(previousTyping)) === JSON.stringify([
-        ['room1/user-activity', 'fixture-account', ['user-typing'], {}],
-        ['room1/user-activity', 'fixture-account', [], {}]
+        ['room1/user-activity', '테스트 계정', ['user-typing'], {}],
+        ['room1/user-activity', '테스트 계정', [], {}]
       ]))
     server.addIncoming('live1', '다른 사람이 지금 보낸 글입니다.')
     check('an open room receives new messages without reopening and follows the bottom', await until(
@@ -815,29 +815,27 @@ async function readInbox(id) {
       server.calls.syncLimited === 1 && server.calls.socketReady === connectedStreams + 1)
 
     const previousPosts = server.posted.size
-    const previousSocketSends = server.calls.socketSends
     const previousRestWrites = server.calls.writes
-    server.limitNextSocketSend()
+    server.limitNextSend()
     await setArea(chatInput, '전송 제한 테스트')
     await press(chatSend)
-    check('a WebSocket rate limit shows the remaining seconds, disables send and keeps the draft', await until(
+    check('a send rate limit shows the remaining seconds, disables send and keeps the draft', await until(
       q('.rocketchat-composer [role=alert]') + '?.textContent.includes("초 후") && ' + q(chatSend) + '?.disabled && ' +
       q(chatInput) + '.value === "전송 제한 테스트"') && server.posted.size === previousPosts && server.calls.sendLimited === 1 &&
-      server.calls.socketSends === previousSocketSends + 1 && server.calls.writes === previousRestWrites)
+      server.calls.writes === previousRestWrites + 1)
     await driver.shot('rocketchat-send-rate-limit')
     check('after the countdown the draft can be sent again without an automatic retry', await until('!' + q(chatSend) + '?.disabled') &&
-      server.posted.size === previousPosts && server.calls.socketSends === previousSocketSends + 1)
+      server.posted.size === previousPosts && server.calls.writes === previousRestWrites + 1)
     await press(chatSend)
-    check('retrying after the cooldown sends the draft once over WebSocket', await until(q(chatInput) + '?.value === ""') &&
-      server.posted.size === previousPosts + 1 && server.calls.socketSends === previousSocketSends + 2 && server.calls.writes === previousRestWrites)
-    server.disableSocketSend()
-    for (const draftText of ['REST 호환 전송', 'REST 후속 전송']) {
+    check('retrying after the cooldown sends the draft once', await until(q(chatInput) + '?.value === ""') &&
+      server.posted.size === previousPosts + 1 && server.calls.writes === previousRestWrites + 2)
+    for (const draftText of ['후속 전송 하나', '후속 전송 둘']) {
       await setArea(chatInput, draftText)
       await press(chatSend)
-      if (!await until(q(chatInput) + '?.value === ""')) throw new Error('REST fallback did not deliver ' + draftText)
+      if (!await until(q(chatInput) + '?.value === ""')) throw new Error('Sending did not deliver ' + draftText)
     }
-    check('a missing WebSocket method falls back to REST and is only probed once', server.posted.size === previousPosts + 3 &&
-      server.calls.socketSends === previousSocketSends + 3 && server.calls.writes === previousRestWrites + 2)
+    check('sending never calls the WebSocket method that newer servers removed', server.posted.size === previousPosts + 3 &&
+      server.calls.socketSends === 0 && server.calls.writes === previousRestWrites + 4)
     await press(picker + ' [aria-label="대화 닫기"]')
     for (let i = 0; i < 20 && server.activeStreams(); i++) await sleep(50)
     check('closing the chat also closes its WebSocket', server.activeStreams() === 0)

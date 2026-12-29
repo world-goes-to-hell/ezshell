@@ -202,6 +202,7 @@ describe('Rocket.Chat IPC', () => {
         requested.push(url.pathname)
         expect(url.origin + url.search).toBe('https://example.com?size=64')
         expect(options).toMatchObject({ redirect: 'error', credentials: 'omit' })
+        expect(options.headers.Cookie).toBe('rc_uid=user1; rc_token=test-access-token')
         return new Response(url.pathname.endsWith('colleague') ? png : '<svg/>')
       }
       return Response.json({ messages: [{ _id: 'received', ts: sampleTime, msg: 'hello', u: { username: 'colleague' } }] })
@@ -663,12 +664,13 @@ describe('Rocket.Chat IPC', () => {
     const result = await f.ask('compose', { ...roomView, messageIds: ['msg1'] })
     expect(result).toMatchObject({ success: true, unavailable: 1, attachments: [{ name: 'report.bin', size: 3 }, { name: 'missing.pdf' }] })
     expect(result.attachments[0]).not.toHaveProperty('link')
-    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    // login check, room list, the server's name setting and the history: no file yet
+    expect(f.fetchImpl).toHaveBeenCalledTimes(4)
     await f.ask('history-close', viewId)
     const [present, missing] = result.attachments.map(file => file.id)
     const send = { draftId: result.id, to: 'codex-1', text: '편집한 내용' }
     expect((await f.ask('send-to-agent', { ...send, attachmentIds: ['arbitrary-id'] })).success).toBe(false)
-    expect(f.fetchImpl).toHaveBeenCalledTimes(3)
+    expect(f.fetchImpl).toHaveBeenCalledTimes(4)
     expect(await f.ask('send-to-agent', { ...send, attachmentIds: [present, missing] })).toMatchObject({
       success: false, error: expect.stringContaining('missing.pdf')
     })
@@ -701,6 +703,93 @@ describe('Rocket.Chat IPC', () => {
     expect(signal.aborted).toBe(true)
     expect((await pending).success).toBe(false)
     expect((await f.ask('history', roomView)).success).toBe(false)
+  })
+
+  const typingFixture = async realName => {
+    const setTyping = vi.fn(() => true)
+    let stream
+    const f = fixture(async raw => {
+      const endpoint = new URL(raw).pathname.split('/').at(-1)
+      if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester', name: '홍길동' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (endpoint === 'settings.public') return Response.json({ settings: [{ _id: 'UI_Use_Real_Name', value: realName }] })
+      if (endpoint === 'chat.syncMessages') return Response.json({ result: { updated: [], deleted: [] } })
+      return Response.json({ messages: [] })
+    }, callbacks => { stream = callbacks; return { setTyping } })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    await f.ask('history', { ...roomView, start: true })
+    stream.onReady()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    return { f, setTyping, stream }
+  }
+
+  it.each([[true, '홍길동'], [false, 'tester']])('announces typing under the name the server checks (real names: %s)', async (realName, expected) => {
+    const { f, setTyping } = await typingFixture(realName)
+    await f.ask('typing', { ...roomView, active: true })
+    await f.ask('typing', { ...roomView, active: false })
+    expect(setTyping.mock.calls).toEqual([[expected, true], [expected, false]])
+  })
+
+  it('does not show my own typing when the server names people by real name', async () => {
+    const { f, stream } = await typingFixture(true)
+    f.notify.mockClear()
+    stream.onActivity('홍길동', true)
+    stream.onActivity('tester', true)
+    expect(f.notify).not.toHaveBeenCalled()
+    stream.onActivity('김하나', true)
+    expect(f.notify).toHaveBeenLastCalledWith('rocketchat-room-sync', { viewId, typing: ['김하나'] }, event.sender)
+  })
+
+  it('stays silent about typing until the server setting is known', async () => {
+    const setTyping = vi.fn(() => true)
+    let stream
+    const f = fixture(async raw => {
+      const endpoint = new URL(raw).pathname.split('/').at(-1)
+      if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester', name: '홍길동' })
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (endpoint === 'settings.public') return Response.json({ success: false }, { status: 500 })
+      if (endpoint === 'chat.syncMessages') return Response.json({ result: { updated: [], deleted: [] } })
+      return Response.json({ messages: [] })
+    }, callbacks => { stream = callbacks; return { setTyping } })
+    await f.ask('settings-save', settingsInput)
+    await f.ask('rooms')
+    expect(await f.ask('history', { ...roomView, start: true })).toMatchObject({ success: true })
+    stream.onReady()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(await f.ask('typing', { ...roomView, active: true })).toEqual({ success: true })
+    expect(setTyping).not.toHaveBeenCalled()
+  })
+
+  it('asks the new server for its name setting even when a room was read while the account was being checked', async () => {
+    const setTyping = vi.fn(() => true)
+    let stream
+    let finishLogin
+    const f = fixture(async (raw, options) => {
+      const endpoint = new URL(raw).pathname.split('/').at(-1)
+      const userId = options.headers['X-User-Id']
+      const account = Response.json({ _id: userId, username: 'tester', name: '홍길동' })
+      if (endpoint === 'me') return userId === 'user2' ? new Promise(resolve => { finishLogin = () => resolve(account) }) : account
+      if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }] })
+      if (endpoint === 'settings.public') return Response.json({ settings: [{ _id: 'UI_Use_Real_Name', value: userId === 'user1' }] })
+      if (endpoint === 'chat.syncMessages') return Response.json({ result: { updated: [], deleted: [] } })
+      return Response.json({ messages: [] })
+    }, callbacks => { stream = callbacks; return { setTyping } })
+    const openRoom = async view => {
+      await f.ask('rooms')
+      await f.ask('history', { ...view, start: true })
+      await new Promise(resolve => setTimeout(resolve, 0))
+    }
+    await f.ask('settings-save', settingsInput)
+    const saving = f.ask('settings-save', { ...settingsInput, userId: 'user2' })
+    await openRoom(roomView)
+    finishLogin()
+    await saving
+    const reopened = { ...roomView, viewId: '00000000-0000-4000-8000-000000000002' }
+    await openRoom(reopened)
+    stream.onReady()
+    await f.ask('typing', { ...reopened, active: true })
+    expect(setTyping).toHaveBeenLastCalledWith('tester', true)
   })
 
   it('sends only from the matching unlocked room view, reuses a draft ID, and caches its echo for agent selection', async () => {
@@ -800,15 +889,19 @@ describe('Rocket.Chat IPC', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     const start = Date.parse(sampleTime)
     vi.setSystemTime(start)
-    const sendMessage = vi.fn(async message => ({ result: {
-      ...message, ts: { $date: Date.now() }, u: { _id: 'user1', username: 'tester' }
-    } }))
-    const f = fixture(async raw => {
+    const socketSend = vi.fn()
+    const sendMessage = vi.fn()
+    const f = fixture(async (raw, options) => {
       const endpoint = new URL(raw).pathname.split('/').at(-1)
       if (endpoint === 'me') return Response.json({ _id: 'user1', username: 'tester' })
       if (endpoint === 'subscriptions.get') return Response.json({ update: [{ rid: 'room1', t: 'd' }, { rid: 'room2', t: 'd' }] })
+      if (endpoint === 'chat.sendMessage') {
+        const { message } = JSON.parse(options.body)
+        sendMessage(message)
+        return Response.json({ message: { ...message, ts: new Date().toISOString(), u: { _id: 'user1', username: 'tester' } } })
+      }
       return Response.json({ messages: [] })
-    }, () => ({ sendMessage, setTyping: () => true }))
+    }, () => ({ sendMessage: socketSend, setTyping: () => true }))
     const secondRoom = { roomId: 'room2', viewId: '00000000-0000-4000-8000-000000000002' }
     const send = (view, index) => f.ask('send-message', {
       ...view, draftId: '00000000-0000-4000-8000-000000000009', text: '메시지 ' + index
@@ -832,7 +925,7 @@ describe('Rocket.Chat IPC', () => {
     vi.setSystemTime(start + 60_000)
     expect(await send(secondRoom, 30)).toMatchObject({ success: true })
     expect(sendMessage).toHaveBeenCalledTimes(31)
-    expect(f.fetchImpl.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false)
+    expect(socketSend).not.toHaveBeenCalled()
   })
 
   it('only replies inside the active room and reuses the parent thread for a reply to a reply', async () => {

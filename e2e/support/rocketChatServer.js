@@ -44,8 +44,7 @@ function startRocketChatServer() {
   ])
   const posted = new Map()
   const deleted = []
-  let socketSendEnabled = true
-  let limitNextSocketSend = false
+  let limitNextSend = false
   let limitNextSync = false
   let syncResetAt = 0
   const subscriptions = new Map()
@@ -173,7 +172,8 @@ function startRocketChatServer() {
       }
       if (request.method === 'GET' && url.pathname.startsWith('/avatar/')) {
         calls.avatars.push(url.pathname)
-        if (['/avatar/hana', '/avatar/duri', '/avatar/room/channel1'].includes(url.pathname)) {
+        // newer servers read only the cookies here and hand everyone else a placeholder
+        if (request.headers.cookie === 'rc_uid=user1; rc_token=' + token && ['/avatar/hana', '/avatar/duri', '/avatar/room/channel1'].includes(url.pathname)) {
           response.writeHead(200, { 'content-type': 'image/png', 'content-length': incomingImage.length })
           return response.end(incomingImage)
         }
@@ -297,9 +297,19 @@ function startRocketChatServer() {
           return json({ success: true })
         }
         if (url.pathname !== '/api/v1/chat.sendMessage') return json({ success: false }, 405)
+        if (limitNextSend) {
+          limitNextSend = false
+          calls.sendLimited++
+          return json({ success: false }, 429, { 'X-RateLimit-Reset': String(Date.now() + 1800) })
+        }
         const result = saveMessage(body.message, body.previewUrls)
         if (result.error) return json({ success: false, errorType: result.error }, result.status)
         emitMessage(result.message)
+        if (body.message.msg === '전송 응답 유실 테스트') {
+          // the message is stored, but the answer breaks off half way
+          response.writeHead(200, { 'content-type': 'application/json', 'content-length': 100 })
+          return response.write('{', () => response.socket.destroy())
+        }
         return json({ success: true, message: result.message })
       }
       if (url.pathname === '/api/v1/chat.getMessage') {
@@ -329,7 +339,11 @@ function startRocketChatServer() {
       }
       if (url.pathname === '/api/v1/me') {
         calls.me++
-        return json({ _id: 'user1', username: 'fixture-account' })
+        return json({ _id: 'user1', username: 'fixture-account', name: '테스트 계정' })
+      }
+      if (url.pathname === '/api/v1/settings.public') {
+        return json({ success: true, settings: url.searchParams.get('_id') === 'UI_Use_Real_Name'
+          ? [{ _id: 'UI_Use_Real_Name', value: true }] : [] })
       }
       if (url.pathname === '/api/v1/subscriptions.get') {
         calls.rooms++
@@ -406,21 +420,9 @@ function startRocketChatServer() {
           calls.typing.push(frame.params)
           send({ msg: 'result', id: frame.id, result: true })
         } else if (frame.msg === 'method' && frame.method === 'sendMessage' && authenticated) {
+          // newer servers no longer have this method
           calls.socketSends++
-          const reply = data => send({ msg: 'result', id: frame.id, ...data })
-          if (!socketSendEnabled) return reply({ error: { error: 404, reason: "Method 'sendMessage' not found" } })
-          if (limitNextSocketSend) {
-            limitNextSocketSend = false
-            calls.sendLimited++
-            return reply({ error: { error: 'too-many-requests', details: { timeToReset: 1800 } } })
-          }
-          const [message, previewUrls] = frame.params ?? []
-          if (!events.has(message?.rid)) return reply({ error: { error: 'error-not-allowed' } })
-          const result = saveMessage(message, previewUrls)
-          if (result.error) return reply({ error: { error: result.error } })
-          if (message.msg === '전송 응답 유실 테스트') return socket.terminate()
-          reply({ result: streamMessage(result.message) })
-          emitMessage(result.message)
+          send({ msg: 'result', id: frame.id, error: { error: 404, reason: "Method 'sendMessage' not found" } })
         } else if (frame.msg === 'sub' && authenticated) {
           events.add(frame.params[0])
           if (frame.name === 'stream-room-messages') roomStreams.add(socket)
@@ -442,8 +444,7 @@ function startRocketChatServer() {
         for (const socket of accountStreams) socket.terminate()
       },
       setDirectSubscription: (unread, userMentions) => { Object.assign(rooms.find(room => room.rid === 'room1'), { unread, userMentions }) },
-      disableSocketSend: () => { socketSendEnabled = false },
-      limitNextSocketSend: () => { limitNextSocketSend = true },
+      limitNextSend: () => { limitNextSend = true },
       limitNextSync: () => { limitNextSync = true },
       disconnectStreams: () => { for (const socket of roomStreams) socket.terminate() },
       disconnectAccount: () => { for (const socket of accountStreams) socket.terminate() },

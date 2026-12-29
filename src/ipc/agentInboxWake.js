@@ -6,7 +6,7 @@ const { isAgentPickerScreen } = require('./agentPicker.js')
 const { PROMPT, BUSY_PROMPT, REMIND_PROMPT } = require('./agentInboxPrompts.js')
 const { claudeQueueVisible, claudeLoginStage } = require('../agentChat/commandScreen.js')
 const { isCodexHookTrustScreen } = require('./codexHookLaunch.js')
-const { splitOverlayBox, withoutOverlayBox } = require('./cliOverlayBox.js')
+const { splitOverlayBox, withoutOverlayBox, dockedBoxColumns } = require('./cliOverlayBox.js')
 const { ASK_STRIP, HINT: CLAUDE_QUESTION_HINT } = require('./claudeQuestions.js')
 const STOP_WAKE_TIMEOUT = 15_000
 const STOP_WAKE_THINKING_RECHECK = 5000
@@ -106,6 +106,9 @@ const APPROVAL_ABSENCE_MS = 150
 const APPROVAL_QUIET_MS = 100
 const APPROVAL_NO_OUTPUT_MS = 600
 const APPROVAL_ANSWER_TIMEOUT = 1800
+// How long an answer waits for a plugin's notice box to leave the choices (the ko-ui one stays about 4s)
+const APPROVAL_BOX_TIMEOUT = 8000
+const APPROVAL_BOX_POLL = 100
 
 /** Claude's tabbed question and checklist need their own navigation and Submit action. */
 function claudeQuestionPrompt(rows, bare, bottom, previous) {
@@ -193,6 +196,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   let approvalTimer = null
   let approvalVisible = false
   let approvalOccurrence = 0
+  // The choices read last, so that a notice box passing over them does not make another card of them
+  let lastChoices = null
   let observedHumanBlock = null
   let commandScreenOpen = false
   const prompt = kind === 'codex' ? /^\s*›[ \u00a0]/u : /^\s*[>❯][ \u00a0]/u
@@ -461,6 +466,9 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   const approvalIdentity = signature => `${approvalOccurrence}:${signature}`
 
   function readApprovalScreen(checkBehindComposer = false) {
+    // Kept only while the same choices stay on screen: every other reading forgets them
+    const before = lastChoices
+    lastChoices = null
     if (codexHookTrustScreen()) return null
     if (claudeFolderTrustScreen()) {
       claudeQuestion = null
@@ -495,25 +503,46 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       }
       return false
     }
+    const widthOf = cells => {
+      for (let x = screen.cols - 1; x >= 0; x--) {
+        if (cells?.getCell(x)?.getChars().trim()) return x + cells.getCell(x).getWidth()
+      }
+      return 0
+    }
     const raws = []
+    // The same lines as their screen rows, without a notice box docked over them (cliOverlayBox.js)
+    const parts = []
+    const boxes = kind === 'claude' ? dockedBoxColumns(buffer, screen.rows, screen.cols) : new Map()
     let previous = null
     for (let row = buffer.baseY; row < buffer.baseY + screen.rows; row++) {
       const offset = row - buffer.baseY
       if (editor && offset >= editor.firstRow && offset <= editor.lastRow) {
         raws.push('')
+        parts.push([{ text: '' }])
         previous = null
         continue
       }
       const cells = buffer.getLine(row)
       const text = cells?.translateToString(true) ?? ''
-      const before = raws[raws.length - 1]
-      if (cells?.isWrapped && raws.length && reachesEdge(previous) && !isClaudeRule(before)) raws[raws.length - 1] += text
-      else raws.push(text)
+      const above = raws[raws.length - 1]
+      const column = boxes.get(offset)
+      // A row under a box: only what is left of the box's column shows
+      const part = column === undefined ? { text, width: widthOf(cells) } : { text: cells.translateToString(true, 0, column), column }
+      if (cells?.isWrapped && raws.length && reachesEdge(previous) && !isClaudeRule(above)) {
+        raws[raws.length - 1] += text
+        parts[parts.length - 1].push(part)
+      } else {
+        raws.push(text)
+        parts.push([part])
+      }
       previous = cells
     }
     // A plugin's notice box over the top right goes first: its "╰──╯" on the blank row under the tab strip
     // was read as the question's first row (cliOverlayBox.js)
-    const bare = index => withoutOverlayBox(raws[index] ?? '').replace(/^\s*[│┃|]\s?/u, '').replace(/\s*[│┃|]\s*$/u, '')
+    const unframed = line => line.replace(/^\s*[│┃|]\s?/u, '').replace(/\s*[│┃|]\s*$/u, '')
+    const bare = index => unframed(withoutOverlayBox(raws[index] ?? ''))
+    const joined = rows => rows.map(part => part.text).join('')
+    const plain = index => unframed(joined(parts[index] ?? []))
     const top = 0
     let last = raws.length - 1
     while (last > top && !bare(last).trim()) last--
@@ -537,22 +566,22 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     // The choices end at most a few lines above the bottom (a hint like "Esc to cancel" may follow)
     let end = dialogEnd >= 0 ? dialogEnd : last
     if (dialogEnd < 0) {
-      while (end >= Math.max(top, last - 4) && !APPROVAL_OPTION.test(bare(end))) end--
+      while (end >= Math.max(top, last - 4) && !APPROVAL_OPTION.test(plain(end))) end--
       if (end < Math.max(top, last - 4)) return null
     }
     let start = end
     for (let row = end - 1; row >= Math.max(top, end - 20); row--) {
-      const text = bare(row)
+      const text = plain(row)
       if (APPROVAL_OPTION.test(text)) start = row
       else if (!text.trim() || !/^\s{2,}\S/.test(text)) break
     }
     const options = []
     let selected = null
     for (let row = start; row <= end; row++) {
-      const match = APPROVAL_OPTION.exec(bare(row))
+      const match = APPROVAL_OPTION.exec(plain(row))
       if (!match) {
         // A choice the CLI wrapped itself, indented under it
-        if (options.length) options[options.length - 1].label += ' ' + bare(row).trim()
+        if (options.length) options[options.length - 1].label += ' ' + plain(row).trim()
         continue
       }
       const [, marker, number, label] = match
@@ -568,23 +597,41 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     const header = []
     let question = null
     for (let row = start - 1; row >= Math.max(top, start - 16); row--) {
-      const raw = raws[row]
-      if (/^\s*─{8,}\s*$/u.test(raw) || /^\s*[╭┌]/u.test(raw)) break
-      const text = bare(row).trim()
-      if (APPROVAL_PROGRESS.test(text)) continue
-      header.unshift(raw)
-      if (!text) continue
-      if (!question && /\?$/.test(text)) {
-        question = text
-        if (kind === 'codex') break
-        continue
+      // Rows under the dialog's top edge only: looked for per screen row, a box can join the rule to the next
+      const screenRows = parts[row]
+      const edge = screenRows.findLastIndex(part => /^\s*─{8,}\s*$/u.test(part.text) || /^\s*[╭┌]/u.test(part.text))
+      const inside = screenRows.slice(edge + 1)
+      const text = unframed(joined(inside)).trim()
+      if (!APPROVAL_PROGRESS.test(text)) {
+        // A CLI redrawing the same rows may pad them with spaces
+        header.unshift(...inside.map(part => ({ ...part, text: part.text.trimEnd() })))
+        if (!question && /\?$/.test(text)) {
+          question = text
+          if (kind === 'codex') break
+        } else if (text && lines.length < 12) {
+          lines.unshift(text.length > 300 ? text.slice(0, 300) + '…' : text)
+        }
       }
-      if (lines.length < 12) lines.unshift(text.length > 300 ? text.slice(0, 300) + '…' : text)
+      if (edge >= 0) break
     }
     // Separate permission requests can have identical labels. Use the unabridged visible header,
     // including the command, for identity. Keep the display detail and IPC signature bounded.
-    const signature = createHash('sha256').update(JSON.stringify([header, options])).digest('hex')
-    return { question, detail: lines, options, selected, signature }
+    // Under a notice box only the start of a row shows. The card stays while what shows agrees with what
+    // was read before, but that proves nothing about the rest: no key is sent until the box has left
+    // (`hidden`). Only a row that reached under the box may show less than before.
+    const labels = JSON.stringify(options)
+    const agrees = (part, kept) => part.column !== undefined && kept.width > part.column
+      ? kept.text.startsWith(part.text)
+      : kept.text === part.text
+    const unchanged = before && before.occurrence === approvalOccurrence && before.labels === labels &&
+      before.rows.length === header.length && header.every((part, index) => agrees(part, before.rows[index]))
+    const rows = header.map(part => ({ text: part.text, width: part.width ?? 0 }))
+    lastChoices = unchanged ? before : {
+      occurrence: approvalOccurrence, labels, rows, question, detail: lines,
+      signature: createHash('sha256').update(JSON.stringify([rows.map(row => row.text), options])).digest('hex')
+    }
+    const hidden = [...header, ...parts.slice(start, end + 1).flat()].some(part => part.column !== undefined)
+    return { question: lastChoices.question, detail: lastChoices.detail, options, selected, signature: lastChoices.signature, ...(hidden && { hidden }) }
   }
 
   function chatBlocked() {
@@ -726,6 +773,8 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
   let noticeEnterVersion
   let noticeWait
   let approvalWatch = null
+  // An answer waiting for a notice box to leave the choices
+  let approvalBox = null
   const PASTED_PLACEHOLDER = /^\[Pasted(?:text|Content)[^\]]*\]$/i
   const IMAGE_PREFIX = /^(?:\[Image#[1-9]\d*\])+/
   const CLAUDE_CHIP_ID = /\[(?:Image|Pastedtext)#[1-9]\d*(?=\]|\+|[a-z])/g
@@ -772,7 +821,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
           // If the same selected choice returns, the number may have completed the earlier request.
           // Give that prompt a fresh identity and never confirm it with this request's Enter.
           const returnedUnchanged = watch.sawAbsence && current.selected === watch.initialSelection
-          if (current.selected === watch.key) {
+          if (current.selected === watch.key && !current.hidden) {
             const quietAt = outputVersion === watch.startVersion ? watch.startedAt + APPROVAL_NO_OUTPUT_MS : lastOutputAt + APPROVAL_QUIET_MS
             if (now >= quietAt) {
               if (returnedUnchanged) return finishDepartedApproval()
@@ -1442,19 +1491,37 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     answerApproval(key, signature) {
       return new Promise(resolve => {
         if (stopped || !isLive()) return resolve({ ok: false, reason: 'not-agent' })
-        if (approvalWatch) return resolve({ ok: false, reason: 'busy' })
+        if (approvalWatch || approvalBox) return resolve({ ok: false, reason: 'busy' })
         if (chat || stage || held || composing || parsedOutputVersion !== outputVersion) return resolve({ ok: false, reason: 'changed' })
+        const isCard = prompt => Boolean(prompt) && !prompt.usesTerminalInput && !prompt.terminalOnly &&
+          approvalIdentity(prompt.signature) === signature && prompt.options.some(option => option.key === key)
+        const press = prompt => {
+          const startedAt = Date.now()
+          approvalWatch = {
+            key, signature: prompt.signature, occurrence: approvalOccurrence, resolve, startedAt, startVersion: outputVersion, initialSelection: prompt.selected,
+            absentSince: null, sawAbsence: false, deadline: startedAt + APPROVAL_ANSWER_TIMEOUT, timer: null
+          }
+          if (!rawWrite(key)) return finishApprovalAnswer({ ok: false, reason: 'write-failed' })
+          checkApprovalAnswer()
+        }
         const prompt = readApprovalScreen()
-        if (!prompt || prompt.usesTerminalInput || prompt.terminalOnly || approvalIdentity(prompt.signature) !== signature || !prompt.options.some(option => option.key === key)) {
-          return resolve({ ok: false, reason: 'changed' })
+        if (!isCard(prompt)) return resolve({ ok: false, reason: 'changed' })
+        if (!prompt.hidden) return press(prompt)
+        // A notice box lies over the choices: what it hides cannot be compared, so wait for it to leave
+        const until = Date.now() + APPROVAL_BOX_TIMEOUT
+        const retry = () => {
+          approvalBox = null
+          if (stopped || !isLive()) return resolve({ ok: false, reason: 'not-agent' })
+          if (chat || stage || held || composing) return resolve({ ok: false, reason: 'changed' })
+          const shown = parsedOutputVersion === outputVersion ? readApprovalScreen() : undefined
+          if (shown !== undefined && !isCard(shown)) return resolve({ ok: false, reason: 'changed' })
+          if (shown && !shown.hidden) return press(shown)
+          if (Date.now() >= until) return resolve({ ok: false, reason: 'covered' })
+          approvalBox = setTimeout(retry, APPROVAL_BOX_POLL)
+          approvalBox.unref?.()
         }
-        const startedAt = Date.now()
-        approvalWatch = {
-          key, signature: prompt.signature, occurrence: approvalOccurrence, resolve, startedAt, startVersion: outputVersion, initialSelection: prompt.selected,
-          absentSince: null, sawAbsence: false, deadline: startedAt + APPROVAL_ANSWER_TIMEOUT, timer: null
-        }
-        if (!rawWrite(key)) return finishApprovalAnswer({ ok: false, reason: 'write-failed' })
-        checkApprovalAnswer()
+        approvalBox = setTimeout(retry, APPROVAL_BOX_POLL)
+        approvalBox.unref?.()
       })
     },
     /**

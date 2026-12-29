@@ -21,6 +21,7 @@ const ROOM_SYNC_MS = 7000
 const RECONNECT_MS = 2000
 const TYPING_TIMEOUT_MS = 5000
 const TYPING_PULSE_MS = 3000
+const REAL_NAME_TTL_MS = 10 * 60_000
 const READ_INTERVAL_MS = 7000
 const SEND_BURST_LIMIT = 5
 const SEND_BURST_MS = 1000
@@ -145,7 +146,6 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   const presence = new Map()
   let nextReadAt = 0
   let readPending = false
-  let socketSendUnavailable = false
   const sendAttempts = new Map()
   const historyViews = new Map()
   const changingMessages = new Set()
@@ -157,6 +157,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
   let pollDelay = POLL_MS
   let needsToken = false
   let accountName = ''
+  let accountDisplayName = ''
+  const unknownRealName = () => ({ value: undefined, checkedAt: -Infinity, pending: false })
+  let realName = unknownRealName()
 
   const allowed = event => (fromMainWindow(event) || chatWindow?.owns(event)) && Boolean(event.senderFrame) &&
     event.senderFrame === event.sender?.mainFrame && !isLocked()
@@ -197,15 +200,36 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     avatarDownloads.clear()
     nextReadAt = 0
     readPending = false
-    socketSendUnavailable = false
     for (const view of historyViews.values()) closeHistory(view)
     for (const draft of drafts.values()) draft.abort.abort()
     drafts.clear()
     chatWindow?.close()
     accountName = ''
+    accountDisplayName = ''
+    realName = unknownRealName()
   }
   const current = (signal, event) => !signal.aborted && allowed(event)
   const client = (credentials, signal) => createRocketChatClient({ ...credentials, username: accountName, signal, fetchImpl })
+  const rememberAccount = account => {
+    accountName = account?.username ?? ''
+    accountDisplayName = account?.name ?? ''
+  }
+  // Which of my names a typing notice must carry. Null until the server setting is known.
+  const typingName = () => realName.value === undefined ? null : (realName.value && accountDisplayName) || accountName
+  async function checkRealName(credentials) {
+    const state = realName
+    if (state.pending || Date.now() - state.checkedAt < REAL_NAME_TTL_MS) return
+    const signal = generation.signal
+    state.pending = true
+    try {
+      const value = await client(credentials, signal).usesRealName()
+      if (!signal.aborted) Object.assign(state, { value, checkedAt: Date.now() })
+    } catch {
+      // Typing notices stay off; the next room load asks again.
+    } finally {
+      state.pending = false
+    }
+  }
 
   function panelMessage(view, { updatedAt, ...message }) {
     const room = rooms.get(view.roomId)
@@ -566,7 +590,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
 
   function stopSendingTyping(view) {
     clearTimeout(view.typingIdle)
-    if (view.lastTyping !== undefined) view.socket?.setTyping(accountName, false)
+    if (view.lastTyping !== undefined) view.socket?.setTyping(view.typingAs, false)
     view.lastTyping = undefined
   }
 
@@ -576,6 +600,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
 
   function setRoomTyping(view, rawName, typing) {
     if (typeof rawName !== 'string' || !rawName.trim() || rawName === accountName) return
+    if (realName.value && rawName === accountDisplayName) return
     const name = rawName.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80)
     if (!name) return
     const previous = view.typing.get(name)
@@ -647,7 +672,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       if (!saved.success) return saved
       needsToken = false
       pollDelay = POLL_MS
-      accountName = account?.username ?? ''
+      rememberAccount(account)
+      // A room read while the login was being checked may have asked the previous server.
+      realName = unknownRealName()
       return { success: true, username: accountName }
     } finally {
       if (current(signal, event)) resume()
@@ -769,8 +796,9 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
       if (!accountName) {
         const account = await client(credentials, signal).me()
         if (!current(signal, event)) return fail(CHANGED)
-        accountName = account.username
+        rememberAccount(account)
       }
+      void checkRealName(credentials)
       const { messages, oldestTs, boundaryCount, syncSince } = await client(credentials, signal).history(room, {
         latest: view.latest, inclusive: view.latest !== undefined, offset: view.offset
       })
@@ -1102,10 +1130,12 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
     const room = rooms.get(roomId)
     if (!room || !view?.ready || view.id !== viewId || view.roomId !== roomId || typeof active !== 'boolean') return fail(CLOSED)
     if (!active) stopSendingTyping(view)
-    else if (view.streamReady && accountName && !room.encrypted && !room.archived) {
+    else if (view.streamReady && typingName() && !room.encrypted && !room.archived) {
       const now = Date.now()
-      if ((view.lastTyping === undefined || now - view.lastTyping >= TYPING_PULSE_MS) && view.socket?.setTyping(accountName, true)) {
+      const name = typingName()
+      if ((view.lastTyping === undefined || now - view.lastTyping >= TYPING_PULSE_MS) && view.socket?.setTyping(name, true)) {
         view.lastTyping = now
+        view.typingAs = name
       }
       if (view.lastTyping !== undefined) {
         clearTimeout(view.typingIdle)
@@ -1222,10 +1252,7 @@ function registerRocketChatIpc({ ipcMain, userDataPath, loadFromFile, saveToFile
         if (!current(signal, event)) return fail(CHANGED)
       }
       if (attachments) return await postRoomFiles(view, room, attachments, text.trim() ? text : '', threadId, api, event, signal)
-      const message = await api.sendMessage(roomId, id, text, threadId, {
-        sendOverSocket: socketSendUnavailable ? undefined : view.socket?.sendMessage,
-        onUnsupported: () => { if (current(signal, event)) socketSendUnavailable = true }
-      })
+      const message = await api.sendMessage(roomId, id, text, threadId)
       if (!current(signal, event)) return fail(CHANGED)
       const streamed = view.byId.get(message.id)
       if (view.deleted.has(message.id)) return fail('보낸 메시지가 삭제되었습니다.')
