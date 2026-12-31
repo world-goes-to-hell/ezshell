@@ -95,7 +95,8 @@ function codexProjectHooksPossible(directory) {
 
 function observeCodexHookReview({ cols, rows, onReviewChange, projectHooks = () => true, mayDecline, onDecline }) {
   const { Terminal } = require('@xterm/headless')
-  const screen = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true })
+  const { applyTerminalWidths } = require('../terminalWidth.js')
+  const screen = applyTerminalWidths(new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true }), { conpty: process.platform === 'win32' })
   const submit = /^(?:\r|\n|\x1b\[13(?:;1)?u)$/
   const escape = /^(?:\x1b|\x1b\[27(?:;1)?u)$/
   let review = null

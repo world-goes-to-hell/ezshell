@@ -7,6 +7,7 @@ const { sameOrInside } = require('../localFiles/roots.js')
 const { routeSubagent, subagentRelayText } = require('./subagentChat.js')
 const { watchCommand, claudeQueueVisible } = require('./commandScreen.js')
 const { customCommands } = require('./slashCommands.js')
+const { createClaudeCommands } = require('./claudeCommands.js')
 const { createImageDrafts } = require('./imageDrafts.js')
 const { cleanAnswer } = require('./askQuestions.js')
 const { prepareHandoff } = require('./handoff.js')
@@ -146,7 +147,7 @@ const PICKER_REASONS = {
  * pins: answers pinned into windows of their own (pins.js); showShell(shellId): the main window
  * brings that shell's pane forward as a chat
  */
-function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells, clipboard, selectImages, links, pins = null, showShell = null, notifyCapture = () => {}, handoff = null, inbox = null, restartCodexSession = () => null }) {
+function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells, clipboard, selectImages, links, pins = null, showShell = null, notifyCapture = () => {}, handoff = null, inbox = null, restartCodexSession = () => null, claudeCommands = createClaudeCommands() }) {
   const allowed = event => fromMainWindow(event) && !isLocked()
   const fromChatWindow = event => allowed(event) && Boolean(event.senderFrame && event.senderFrame === event.sender?.mainFrame)
   const shellIdOf = value => (typeof value === 'string' && SHELL_ID.test(value) ? value : null)
@@ -356,14 +357,29 @@ function registerAgentChatIpc({ ipcMain, fromMainWindow, isLocked, chats, shells
     return { composer: screen.composer, approval: screen.approval, ...(placeholder && { composerVisible: true }),
       ...(screen.loginStage && { loginStage: screen.loginStage }) }
   })
-  // The agent's commands and skills (names and descriptions), for the composer's list
-  ipcMain.handle('agent-chat-slash-commands', async (event, shellId) => {
+  // The chat found neither the composer nor the question it waits for: draw the screen again (no key is sent)
+  ipcMain.handle('agent-chat-redraw', async (event, shellId) => {
+    const id = shellIdOf(shellId)
+    if (!fromChatWindow(event) || !id) return false
+    return await shells()?.redrawAgentScreen?.(id) === true
+  })
+  // The agent's commands and skills (names and descriptions), for the composer's list. full: Claude's whole
+  // list, asked from the CLI (null when it cannot be); otherwise what the command and skill folders hold
+  ipcMain.handle('agent-chat-slash-commands', async (event, shellId, full) => {
     const id = shellIdOf(shellId)
     const agent = allowed(event) && id ? shells()?.agentOf(id) : null
     if (!agent || (agent.kind !== 'claude' && agent.kind !== 'codex')) return []
     const local = shells()
+    // The conversation's folder; before its first message (and in an SDK chat) the shell's
+    const cwd = chats.cwdOf(id) ?? await local.currentDirectory?.(id).catch(() => null) ?? null
+    if (full === true) {
+      // Not before the user trusted the folder: the CLI reads the project's settings
+      if (!fromChatWindow(event) || agent.kind !== 'claude' || agent.status === 'blocked' || agent.status === 'starting') return null
+      const list = await claudeCommands.list({ cwd, env: local.claudeEnvironmentOf(id) }).catch(() => null)
+      return allowed(event) ? list : null
+    }
     const claudeRoot = local?.claudeProfileOf?.(id) ? local.claudeRootOf(id) ?? null : undefined
-    const commands = await customCommands({ kind: agent.kind, cwd: chats.cwdOf(id), claudeRoot }).catch(() => [])
+    const commands = await customCommands({ kind: agent.kind, cwd, claudeRoot }).catch(() => [])
     return allowed(event) ? commands : []
   })
   ipcMain.handle('agent-chat-copy', async (event, shellId) => {

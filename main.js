@@ -1775,6 +1775,34 @@ const agentChats = require('./src/agentChat/chats.js').createAgentChats({
   }
 });
 // Answers pinned out of the chat view into small windows (memory only, closed when the app locks)
+// ==================== The agent chat's microphone (docs/architecture/agent-chat-voice.md) ====================
+const voiceInput = (() => {
+  const { createVoiceModel, VOICE_FILES } = require('./src/voiceInput/model.js');
+  const model = createVoiceModel({
+    dir: path.join(app.getPath('userData'), 'voice-models'),
+    fetchImpl: (url, options) => electron.net.fetch(url, options),
+    onChange: () => { if (!isAppLocked) sendToLocalWindow('voice-input-changed', model.status()); }
+  });
+  // Native code: from app.asar.unpacked when packaged, where Windows can load the DLLs
+  const root = app.getAppPath();
+  const modules = app.isPackaged ? path.join(root + '.unpacked', 'node_modules') : path.join(__dirname, '..', '..', 'node_modules');
+  const engine = require('./src/voiceInput/engine.js').createVoiceEngine({
+    spawn: () => electron.utilityProcess.fork(path.join(__dirname, 'src/voiceInput/worker.js'), [], { serviceName: 'ezShell Voice', stdio: 'ignore' }),
+    modules, speech: model.paths[VOICE_FILES.speech.name], vad: model.paths[VOICE_FILES.vad.name],
+    threads: Math.min(8, Math.max(2, Math.floor(require('os').cpus().length / 2))),
+    log: line => console.log(line)
+  });
+  app.on('will-quit', () => {
+    void model.cancel();
+    engine.stop();
+  });
+  return require('./src/voiceInput/ipc.js').registerVoiceInputIpc({
+    ipcMain, fromMainWindow, isLocked: () => isAppLocked, model, engine,
+    supported: (process.platform === 'win32' && process.arch === 'x64') || process.platform === 'darwin',
+    askMicrophone: async () => process.platform !== 'darwin' || electron.systemPreferences.askForMediaAccess('microphone')
+  });
+})();
+
 const agentChatPins = require('./src/agentChat/pins.js').createPins({ createWindow: createPinnedReplyWindow, chats: agentChats });
 const agentChatIpc = require('./src/agentChat/ipc.js').registerAgentChatIpc({
   ipcMain, fromMainWindow, isLocked: () => isAppLocked, chats: agentChats, shells: () => localShells,
@@ -2198,6 +2226,7 @@ ipcMain.handle('lock-app', async (event, restoreRecord) => {
   agentChats.closeAll();
   agentChatPins.closeAll();
   agentChatIpc.clearClipboard();
+  voiceInput.stop();
   hostKeyPrompter.dismissAll();
   closeMcpActivityWindow();
   // File previews and followed logs must not stay on screen behind the lock (edit windows keep unsaved text)
@@ -2306,6 +2335,7 @@ ipcMain.handle('reset-master-password', async () => {
   agentChats.closeAll();
   agentChatPins.closeAll();
   agentChatIpc.clearClipboard();
+  voiceInput.stop();
   remoteFileIpc.closeViewWindows();
   // Query results must not stay on screen behind the lock
   dbIpc.closeAll();

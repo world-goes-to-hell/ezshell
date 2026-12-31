@@ -137,7 +137,8 @@ const VENDOR = {
   '/vendor/agent-work-trace.css': ['agent-work-trace.css', '../renderer/styles/app/agent-work-trace.css', 'text/css; charset=utf-8'],
   '/vendor/xterm.js': ['xterm.js', 'xterm/lib/xterm.js', 'text/javascript; charset=utf-8'],
   '/vendor/xterm.css': ['xterm.css', 'xterm/css/xterm.css', 'text/css; charset=utf-8'],
-  '/vendor/xterm-addon-fit.js': ['xterm-addon-fit.js', 'xterm-addon-fit/lib/xterm-addon-fit.js', 'text/javascript; charset=utf-8']
+  '/vendor/xterm-addon-fit.js': ['xterm-addon-fit.js', 'xterm-addon-fit/lib/xterm-addon-fit.js', 'text/javascript; charset=utf-8'],
+  '/vendor/terminalWidth.js': ['terminalWidth.js', '../terminalWidth.js', 'text/javascript; charset=utf-8']
 }
 
 /**

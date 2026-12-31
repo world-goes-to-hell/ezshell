@@ -1950,12 +1950,14 @@ describe('a line sent from the chat view (submitText)', () => {
       expect(rawWrite.mock.calls).toEqual([[bracketedPaste(text)], ['\r']])
     })
 
-    it.each([['a combining mark', 'e\u0301'], ['a variation selector', '✈️']])(
-      'hypothesis e: verifies an exact-fit draft ending in a cell with %s', async (_description, lastCell) => {
+    it.each([['a combining mark', 'e\u0301', 7],
+      // The Windows console gives the selector a column of its own (terminalWidth.js)
+      ['a variation selector', '✈️', process.platform === 'win32' ? 6 : 7]])(
+      'hypothesis e: verifies an exact-fit draft ending in a cell with %s', async (_description, lastCell, before) => {
         const { rawWrite } = chatSetup('codex')
         wake.resize(10, 24)
         await paint(codexDraft(''))
-        const text = '1234567' + lastCell
+        const text = '1234567'.slice(0, before) + lastCell
         const sent = wake.submitText(text)
         // ConPTY can park the caret in the last column when the draft exactly fills the row.
         await paint(codexDraft(text) + '\x1b[1;10H')

@@ -1,0 +1,12 @@
+.agent-chat-voice[data-phase='listening'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  /* --voice-level: 0 to 1, set for each 100 ms of sound */
+  box-shadow: 0 0 0 calc(var(--voice-level, 0) * 5px) color-mix(in srgb, var(--accent) 30%, transparent);
+  transition: box-shadow 100ms linear;
+}
+.agent-chat-voice-line { justify-content: flex-start; }
+.agent-chat-voice-line > span:first-child { flex: 1 1 auto; min-width: 0; }
+.agent-chat-voice-line progress { flex: 1 1 120px; max-width: 240px; accent-color: var(--accent); }
+.agent-chat-voice-time { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .agent-chat-voice[data-phase='listening'] { transition: none; } }

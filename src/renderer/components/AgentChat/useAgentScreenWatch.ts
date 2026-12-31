@@ -19,6 +19,8 @@ export function useAgentScreenWatch(shellId: string, enabled: boolean, onShowTer
     let watch = INITIAL_SCREEN_WATCH
     let reading = false
     let active = true
+    let redrawn = false
+    const redraw = () => window.electronAPI.agentChatRedraw?.(shellId).catch(() => false) ?? Promise.resolve(false)
     const poll = async () => {
       if (reading || useAgentScreenReturnStore.getState().returns.has(shellId)) return
       reading = true
@@ -28,10 +30,17 @@ export function useAgentScreenWatch(shellId: string, enabled: boolean, onShowTer
         const store = useAgentChatStore.getState()
         const manual = store.chats.get(shellId)?.manualReturn
         if (manual && screen && screen.composer !== null && !screen.approval && !screen.loginStage) store.composerSeen(shellId)
+        // The user came back to a chat whose composer cannot be read: try once to have it drawn again
+        if (manual && !redrawn && screen && screen.composer === null && !screen.composerVisible && !screen.approval && !screen.loginStage) {
+          redrawn = true
+          void redraw()
+        }
         const next = readScreenWatch(watch, screen, manual)
         watch = next.watch
         if (next.open && !useAgentScreenReturnStore.getState().returns.has(shellId)) {
           const login = Boolean(screen?.loginStage)
+          // A damaged screen looks the same as one of the CLI's own: only the latter is still there once drawn again
+          if (!login && (await redraw() || !active || useAgentScreenReturnStore.getState().returns.has(shellId))) return
           useAgentScreenReturnStore.getState().begin(shellId, login)
           if (!login) show.current()
         }

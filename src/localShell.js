@@ -8,6 +8,7 @@ const { fileURLToPath } = require('url');
 const { execFile, execFileSync } = require('child_process');
 const { promisify } = require('util');
 const { getProcessTree } = require('./ipc/agentProcessParents.js');
+const { createScreenRedraw } = require('./ipc/agentScreenRedraw.js');
 const { createAgentHookState, exportAgentHookState, restoreAgentHookState, hookStatus, applyAgentHook, reconcileAgentHook,
   endAgentHookHandoff } = require('./ipc/agentHookState.js');
 const { POWERSHELL_CODEX_HOOK_ARGS, injectCodexHooks, quoteCodexHookArgs, codexProjectHooksPossible, observeCodexHookReview } = require('./ipc/codexHookLaunch.js');
@@ -872,6 +873,20 @@ function createLocalShells({
       } catch { return false; }
     }
     entry.inbox = inbox;
+    // One per copy of the screen (ipc/agentScreenRedraw.js)
+    entry.redrawScreen = createScreenRedraw({
+      size: () => (shells.get(id) === entry && entry.inbox === inbox && hasAgent(entry) && !entry.exited && !entry.sleeping
+        ? { cols: entry.cols, rows: entry.rows } : null),
+      resize(columns, lines) {
+        entry.pty.resize(columns, lines);
+        inbox.resize(columns, lines);
+        entry.codexReview?.resize(columns, lines);
+        // A CLI turns bracketed paste on once, at its start: drawing again does not bring that back
+        inbox.writeOutput(modeSequences(entry));
+      },
+      readable: () => inbox.isReadable(),
+      busy: () => inbox.isEntering() || Boolean(entry.picker?.isOpen() || entry.questions?.isAnswering())
+    });
     inbox.setComposing(entry.composing);
     entry.questions = null;
     if (antigravity) {
@@ -2352,6 +2367,16 @@ function createLocalShells({
     restartAgent,
     claudeProfileOf: id => shells.get(id)?.claudeProfileId,
     claudeRootOf: id => claudeProfileRoot(shells.get(id)?.claudeProfileId),
+    /** The environment a Claude of this shell's account runs in, without this shell's own credentials; null when the account is gone */
+    claudeEnvironmentOf(id) {
+      const profileId = shells.get(id)?.claudeProfileId;
+      const root = profileId ? claudeProfileRoot(profileId) : null;
+      if (profileId && !root) return null;
+      const own = localTerminalEnvironment(env, platform);
+      if (!root) return own;
+      const kept = Object.entries(own).filter(([key]) => !CLAUDE_PROFILE_AUTH_ENV.includes(platform === 'win32' ? key.toUpperCase() : key));
+      return { ...Object.fromEntries(kept), CLAUDE_CONFIG_DIR: root };
+    },
     codexSpeedOf(id) {
       const entry = shells.get(id);
       if (!hasAgent(entry) || !entry.speedControl) return null;
@@ -2400,7 +2425,12 @@ function createLocalShells({
       const verify = target === undefined ? undefined : active => sameConversation() && active === target;
       const given = canSend;
       const stillSame = target === undefined ? () => sameConversation() && (!given || given()) : canSend;
-      const result = await inbox.submitText(text, images, { verify, canSend: stillSame, offerForce, forceToken, allowWorking: entry.agent === 'antigravity' && agentStatus(entry) === 'working' });
+      const submit = () => inbox.submitText(text, images, { verify, canSend: stillSame, offerForce, forceToken, allowWorking: entry.agent === 'antigravity' && agentStatus(entry) === 'working' });
+      let result = await submit();
+      // Nothing was typed yet: the copy of the screen may be damaged, so it is drawn again and read once more
+      if (result.reason === 'no-composer' && agentStatus(entry) !== 'starting' && await entry.redrawScreen?.() && entry.inbox === inbox && hasAgent(entry)) {
+        result = agentStatus(entry) === 'blocked' ? { ok: false, reason: 'approval' } : await submit();
+      }
       if (result.ok && entry.codexInput && entry.codexInput.submitted) entry.reportStatus?.(agentStatus(entry));
       return result;
     },
@@ -2440,6 +2470,12 @@ function createLocalShells({
       const approval = entry.agent === 'antigravity' ? agentStatus(entry) === 'blocked' : Boolean(entry.inbox.approvalPrompt());
       return { ...entry.inbox.commandRows(), composer: entry.inbox.composerState(), footerRow: entry.inbox.composerFooterRow(), approval,
         loginStage: entry.inbox.claudeLoginScreen() };
+    },
+    /** The chat cannot read the agent's screen: have the CLI draw it again. True when it can be read then. */
+    async redrawAgentScreen(id) {
+      const entry = shells.get(id);
+      if (!hasAgent(entry) || entry.sdk || agentStatus(entry) === 'starting') return false;
+      return await entry.redrawScreen?.() ?? false;
     },
     noteChatCommandScreen(id, agentId) {
       const entry = shells.get(id);

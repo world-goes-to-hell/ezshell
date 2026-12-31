@@ -13,7 +13,7 @@ const { isLocalFilePath } = require('../localKeyPath.js')
 const MAX_COMMANDS = 300
 const MAX_DEPTH = 3
 const HEAD_BYTES = 4096
-const NAME = /^[\w.:-]{1,64}$/
+const NAME = /^[\p{L}\p{M}\p{N}_.:-]{1,120}$/u
 const SKILL_NAME = /^[\w.-]{1,64}$/
 
 /** The front matter's `key: value` of a file's first bytes */
@@ -64,7 +64,8 @@ async function markdownFiles(dir, depth = 0) {
 async function claudeFolder(root, source, add) {
   for (const file of await markdownFiles(path.join(root, 'commands'))) {
     const fields = await frontMatter(file)
-    if (fields) add(path.basename(file, path.extname(file)), fields.description, source)
+    // commands/git/ship.md is /git:ship
+    if (fields) add(path.relative(path.join(root, 'commands'), file).slice(0, -3).split(path.sep).join(':'), fields.description, source)
   }
   await skillFolder(path.join(root, 'skills'), source, add)
 }

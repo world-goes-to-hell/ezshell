@@ -1,5 +1,6 @@
 const { createHash, randomUUID } = require('node:crypto')
 const { Terminal } = require('@xterm/headless')
+const { applyTerminalWidths } = require('../terminalWidth.js')
 const { hasCodexSpeedChoice } = require('./codexSpeed.js')
 const { readAntigravityScreen } = require('./antigravityInboxScreen.js')
 const { readAntigravityPrompt, ANTIGRAVITY_TERMINAL } = require('./antigravityPrompts.js')
@@ -162,7 +163,7 @@ function claudeQuestionPrompt(rows, bare, bottom, previous) {
  * write: our wake lines (gated on mail by the caller); rawWrite: a chat line the user sent (submitText)
  */
 function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMessages = () => [], isWorking, isRunningTask = () => false, isStarting = () => false, isUnknown = () => false, isLive = () => true, isBlocked = () => false, isHookWorking = () => false, messageSeenAt = () => null, quietMs = QUIET_MS, draftNoticeMs = WAKE_DRAFT_NOTICE_AFTER, write, rawWrite = write, answerWrite = rawWrite, parentInput = () => true, onApprovalChange, onDraftBlockChange, wakeRecovery = { blocked: false } }) {
-  const screen = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true })
+  const screen = applyTerminalWidths(new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true }), { conpty: process.platform === 'win32' })
   const antigravity = kind === 'antigravity'
   const dispatched = new Set()
   // Announced while the agent was busy: reminded once after the task if still unanswered
@@ -1757,6 +1758,10 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       return entry ? Number(entry[1]) : CLAUDE_FOOTER_HINT.test(footer) ? 0 : null
     },
     inputTarget: () => targetOf(composer()),
+    /** A line or an answer of ours is on its way, or the user is typing Hangul: the screen must stay as it is */
+    isEntering: () => Boolean(chat || stage || composing || held || approvalWatch || approvalBox),
+    /** The composer or a question can be read off the screen */
+    isReadable() { return !stopped && (composer() !== null && composer() !== undefined || Boolean(approvalPrompt())) },
     /** The agent's own composer: 'empty', 'draft' (text in it), or null (not on screen: a dialog of the CLI) */
     composerState() {
       if (stopped || codexHookTrustScreen()) return null

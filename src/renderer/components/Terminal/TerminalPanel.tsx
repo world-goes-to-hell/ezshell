@@ -4,6 +4,7 @@ import { throttle, REFIT_INTERVAL_MS, type Throttled } from '../../lib/throttle'
 import { readTerminalScrollback } from '../../lib/terminalScrollback'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
+import { applySshWidths } from '../../lib/terminalWidth'
 import { SearchAddon } from 'xterm-addon-search'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { useThemeStore } from '../../stores/themeStore'
@@ -240,6 +241,7 @@ export function TerminalPanel({ sessionId, isActive, onActivate, onClose }: Term
         allowProposedApi: true
       })
 
+      applySshWidths(term)
       fitAddon.current = new FitAddon()
       term.loadAddon(fitAddon.current)
 

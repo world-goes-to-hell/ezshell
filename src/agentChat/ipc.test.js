@@ -17,7 +17,7 @@ it('recognizes a damaged Codex placeholder for display only, without claiming th
 
 function harness(kind = 'claude', { chats = {}, active = () => null, agentId = () => 'agent-1', status = () => 'idle', screen = () => null,
   sessionId = () => null, approval = () => null, duringSend = () => {}, result = { ok: true }, isLocked = () => false,
-  readStoredImage = async file => Buffer.from(file), restartAgent, restartAgentStatus } = {}) {
+  readStoredImage = async file => Buffer.from(file), restartAgent, restartAgentStatus, claudeCommands, shell = {} } = {}) {
   const handlers = new Map()
   const ipcMain = { handle: (name, fn) => handlers.set(name, fn), on: (name, fn) => handlers.set(name, fn) }
   const sent = []
@@ -31,6 +31,7 @@ function harness(kind = 'claude', { chats = {}, active = () => null, agentId = (
     fromMainWindow: () => true,
     isLocked,
     chats,
+    ...(claudeCommands && { claudeCommands }),
     notifyCapture: capture => captures.push(capture),
     shells: () => ({
       agentOf: () => ({ kind, status: status(), sessionId: sessionId() }),
@@ -40,6 +41,7 @@ function harness(kind = 'claude', { chats = {}, active = () => null, agentId = (
       chatScreen: screen,
       restartAgent,
       restartAgentStatus,
+      ...shell,
       answerApproval: async () => result,
       chatSend: async (_id, prompt, images, target, verify = () => true, { canSend = () => true } = {}) => {
         duringSend()
@@ -69,6 +71,42 @@ function harness(kind = 'claude', { chats = {}, active = () => null, agentId = (
   }
   return { call, callFromChild, paste, sent, discarded, sendCapture, clearClipboard, captures, decoded }
 }
+
+describe('the whole list of Claude commands', () => {
+  const asked = () => {
+    const requests = []
+    return { requests, claudeCommands: { list: async request => { requests.push(request); return [{ name: '/x' }] } } }
+  }
+  const shell = { claudeEnvironmentOf: () => ({ PATH: 'p' }), currentDirectory: async () => 'C:\\shell' }
+
+  it('asks the CLI in the conversation\'s folder, or the shell\'s before the first message', async () => {
+    const { requests, claudeCommands } = asked()
+    const read = cwd => harness('claude', { claudeCommands, shell, chats: { cwdOf: () => cwd } }).call('agent-chat-slash-commands', 'local:1', true)
+    expect(await read('C:\\talk')).toEqual([{ name: '/x' }])
+    await read(null)
+    expect(requests).toEqual([{ cwd: 'C:\\talk', env: { PATH: 'p' } }, { cwd: 'C:\\shell', env: { PATH: 'p' } }])
+  })
+
+  it('runs nothing while locked, from a child frame, for Codex, or before the agent is ready', async () => {
+    const { requests, claudeCommands } = asked()
+    const options = { claudeCommands, shell, chats: { cwdOf: () => 'C:\\talk' } }
+    await harness('claude', { ...options, isLocked: () => true }).call('agent-chat-slash-commands', 'local:1', true)
+    await harness('claude', options).callFromChild('agent-chat-slash-commands', 'local:1', true)
+    await harness('codex', options).call('agent-chat-slash-commands', 'local:1', true)
+    for (const status of ['starting', 'blocked']) await harness('claude', { ...options, status: () => status }).call('agent-chat-slash-commands', 'local:1', true)
+    expect(requests).toEqual([])
+  })
+})
+
+it('draws the screen again only for the unlocked main frame', async () => {
+  const asked = []
+  const shell = { redrawAgentScreen: async id => { asked.push(id); return true } }
+  expect(await harness('claude', { shell }).call('agent-chat-redraw', 'local:1')).toBe(true)
+  expect(await harness('claude', { shell }).call('agent-chat-redraw', 'x')).toBe(false)
+  expect(await harness('claude', { shell }).callFromChild('agent-chat-redraw', 'local:1')).toBe(false)
+  expect(await harness('claude', { shell, isLocked: () => true }).call('agent-chat-redraw', 'local:1')).toBe(false)
+  expect(asked).toEqual(['local:1'])
+})
 
 describe('session restart IPC', () => {
   it('accepts only a shell ID from the unlocked main frame', async () => {

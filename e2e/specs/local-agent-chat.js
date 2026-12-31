@@ -334,10 +334,10 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   const noInputScroll = `${composer(0)}.scrollHeight <= ${composer(0)}.clientHeight + 1`
   await send('Input.insertText', { text: '터미널에서 작성한 질문을 채팅 모드에 붙여 넣고 줄바꿈을 확인합니다. '.repeat(5) })
   check('soft-wrapped text makes the input grow past two lines without scrolling', await until(`${threeLines} && ${noInputScroll}`, 3000), JSON.stringify(await js(inputSize)))
-  check('attach and send stay aligned with the bottom of the growing input', await js(`(() => {
+  check('attach, microphone and send stay aligned with the bottom of the growing input', await js(`(() => {
     const bounds = ${composer(0)}.getBoundingClientRect()
     const buttons = [...${inputRow}.querySelectorAll('button')]
-    return buttons.length === 2 && buttons.every(button => {
+    return buttons.length === 3 && buttons.every(button => {
       const rect = button.getBoundingClientRect()
       return Math.abs(rect.bottom - bounds.bottom) < 1 && (rect.right <= bounds.left || rect.left >= bounds.right)
     })
@@ -1716,14 +1716,15 @@ async function reportSession(agent, sessionId, rateLimits = undefined) {
   await send('Input.insertText', { text: '연속 질문' })
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  check('a message sent while Codex works reaches it', await waitFor(() =>
-    read(codexId + '-chat-sent') === '3' && read(codexId + '-chat-text') === '코덱스 작업 중 질문'),
+  // Read from what was typed: the next Enter's message can follow within milliseconds
+  const typedOnce = text => (read(codexId + '-input') ?? '').split('\x1b[200~' + text + '\x1b[201~\r').length === 2
+  check('a message sent while Codex works reaches it', await waitFor(() => typedOnce('코덱스 작업 중 질문')),
     JSON.stringify([read(codexId + '-chat-sent'), read(codexId + '-chat-text'), await js(`[${codexInput}.value, ${sendButton}.disabled, document.querySelector('.toast')?.textContent ?? '']`)]))
   const codexBubbles = `[...${cover(0)}.querySelectorAll('.agent-chat-user')].filter(row => row.textContent.includes('코덱스 작업 중 질문'))`
   check('the Codex bubble says it waits', await until(`${codexBubbles}.length === 1 && !!${codexBubbles}[0].querySelector('.agent-chat-waiting')`, 5000))
   fs.appendFileSync(codexTranscript, codexItem({ id: 'busy-question', type: 'UserMessage', content: [{ type: 'text', text: '코덱스 작업 중 질문' }] }))
   check('Codex submits the next Enter once after the first send', await waitFor(() =>
-    read(codexId + '-chat-sent') === '4' && read(codexId + '-chat-text') === '연속 질문'))
+    read(codexId + '-chat-sent') === '4' && read(codexId + '-chat-text') === '연속 질문' && typedOnce('코덱스 작업 중 질문') && typedOnce('연속 질문')))
   fs.appendFileSync(codexTranscript, codexItem({ id: 'followup-question', type: 'UserMessage', content: [{ type: 'text', text: '연속 질문' }] }))
   check('recorded is not read: the bubble still waits, once', await until(`
     ${codexBubbles}.length === 1 && ${codexBubbles}[0].closest('[data-chat-row]')?.dataset.chatRow === 'item:UserMessage:busy-question' &&

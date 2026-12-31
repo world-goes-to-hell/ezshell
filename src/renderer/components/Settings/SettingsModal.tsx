@@ -8,6 +8,7 @@ import { RiChat3Line, RiCloseFill, RiSettings3Fill, RiPaletteFill, RiKeyboardLin
 import type { IconType } from 'react-icons'
 import { ThemeSettings } from './ThemeSettings'
 import { AgentModeSettings } from './AgentModeSettings'
+import { VoiceInputSettings } from './VoiceInputSettings'
 import { ShortcutsPanel } from './ShortcutsPanel'
 import { SessionBackup } from './SessionBackup'
 import { FontSizeControl } from './FontSizeControl'
@@ -172,6 +173,7 @@ export function SettingsModal({ open, onOpenChange }: SettingsModalProps) {
                         <FontSizeControl />
                       </section>
                       <AgentModeSettings />
+                      <VoiceInputSettings />
                       <TerminalScrollbackControl />
                       <PortableExplorerSettings />
                     </div>

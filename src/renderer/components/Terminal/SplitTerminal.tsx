@@ -8,6 +8,7 @@ import { SNAPSHOT_SCROLLBACK_ROWS } from '../../lib/terminalSnapshots'
 import type { PaneId } from '../../lib/splitTree'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
+import { applySshWidths } from '../../lib/terminalWidth'
 import { useThemeStore } from '../../stores/themeStore'
 import { useTerminalStore } from '../../stores/terminalStore'
 import { enableCopyOnSelect, handleSshClipboardKey } from '../../lib/terminalClipboard'
@@ -207,6 +208,7 @@ export function SplitTerminal({ sessionId, pane, delay = 0 }: SplitTerminalProps
           allowProposedApi: true
         })
 
+        applySshWidths(term)
         fitAddon.current = new FitAddon()
         term.loadAddon(fitAddon.current)
         const serializeAddon = new SerializeAddon()

@@ -3,6 +3,8 @@ import { RiArrowLeftLine, RiSendPlane2Line, RiTerminalBoxLine } from 'react-icon
 import type { AgentChatSubagent, AgentChatSubagentConversation } from '../../types'
 import { subagentDisplayText } from '../../lib/agentChatItems'
 import { AgentChatThemePicker } from './AgentChatThemePicker'
+import { useVoiceInput } from './useVoiceInput'
+import { VoiceInputButton, VoiceInputLine } from './VoiceInput'
 
 const ROUTE_LABELS = {
   direct: '직접 연결',
@@ -60,10 +62,13 @@ export function SubagentConversation({ shellId, agent, kind, menuStyle, onBack, 
     if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [messages, outbox.length])
 
+  const box = useRef<HTMLTextAreaElement>(null)
+  const voice = useVoiceInput(box, setDraft, 16_000)
+
   async function send() {
     const text = draft.trim()
     const deliver = window.electronAPI.agentChatSubagentSend
-    if (!canSend || !conversation || !text || !deliver || sendPending.current) return
+    if (!canSend || !conversation || !text || !deliver || sendPending.current || voice.busy) return
     sendPending.current = true
     setSending(true)
     setError('')
@@ -114,19 +119,22 @@ export function SubagentConversation({ shellId, agent, kind, menuStyle, onBack, 
       </div>
       {mode === 'select-parent' && <div className="agent-chat-banner" role="status">터미널에서 부모 대화 또는 이 서브에이전트의 대화를 선택해 주세요.</div>}
       {error && <div className="agent-chat-banner" role="status">{error}</div>}
-      <form className="agent-chat-composer" onSubmit={event => { event.preventDefault(); void send() }}>
+      <form className="agent-chat-composer" onKeyDown={voice.onEscape} onSubmit={event => { event.preventDefault(); void send() }}>
+        <VoiceInputLine voice={voice} />
         <div className="agent-chat-composer-row">
-          <textarea className="agent-chat-input agent-chat-subagent-input" value={draft} maxLength={16_000}
+          <textarea ref={box} className="agent-chat-input agent-chat-subagent-input" value={draft} maxLength={16_000}
             readOnly={sending} rows={1}
             placeholder={`${name}에게 보낼 메시지`} aria-label={`${name}에게 보낼 메시지`}
             onChange={event => setDraft(event.target.value)}
             onKeyDown={event => {
+              if (voice.onKeyDown(event)) return
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
               event.preventDefault()
-              void send()
+              if (!event.repeat) void send()
             }} />
+          <VoiceInputButton voice={voice} disabled={sending} />
           <button className="agent-chat-send" type="submit" aria-label="서브에이전트에게 보내기"
-            disabled={!canSend || !draft.trim() || sending}><RiSendPlane2Line aria-hidden /></button>
+            disabled={!canSend || !draft.trim() || sending || voice.busy}><RiSendPlane2Line aria-hidden /></button>
         </div>
       </form>
     </section>

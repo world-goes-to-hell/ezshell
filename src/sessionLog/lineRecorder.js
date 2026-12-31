@@ -3,6 +3,7 @@
 // characters); each time a line feed is processed, the line that was just completed is handed out.
 // Loaded by main.js at runtime (copied to out/main/src), so keep it CommonJS and free of Electron imports.
 const { Terminal } = require('@xterm/headless')
+const { applyTerminalWidths } = require('../terminalWidth.js')
 
 const DEFAULT_COLS = 80
 const DEFAULT_ROWS = 24
@@ -19,6 +20,7 @@ function createLineRecorder({ cols = DEFAULT_COLS, rows = DEFAULT_ROWS, onLine }
     scrollback: SCROLLBACK_LINES,
     allowProposedApi: true
   })
+  applyTerminalWidths(term)
 
   const emit = (text) => {
     try {

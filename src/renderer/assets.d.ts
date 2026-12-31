@@ -14,6 +14,11 @@ declare module '*.svg?raw' {
   export default markup
 }
 
+declare module '*.js?url&no-inline' {
+  const src: string
+  export default src
+}
+
 // Vite's import.meta.glob, only the eager form used for release-notes/*.md (vite/client is not
 // referenced as a whole: its own '*.svg' declaration would clash with the ones above)
 interface ImportMeta {

@@ -24,6 +24,19 @@ agentMessages.createAgentMessages = options => {
   })
   return { ...bridge, snapshot: () => withStaleAgent(bridge.snapshot()) }
 }
+// Claude's own command list. The real CLI is asked only with EZSHELL_TEST_REAL_COMMANDS, its folder (the
+// agents of the test hide it from the PATH)
+const claudeCommands = require('../../out/main/src/agentChat/claudeCommands.js')
+const createClaudeCommands = claudeCommands.createClaudeCommands
+claudeCommands.createClaudeCommands = () => {
+  const folder = process.env.EZSHELL_TEST_REAL_COMMANDS
+  if (folder) return createClaudeCommands({ ask: options => claudeCommands.askClaude({ ...options, resolve: () => path.join(folder, 'claude.exe') }) })
+  return {
+    async list() {
+      try { return JSON.parse(fs.readFileSync(path.join(profile, 'claude-commands.json'), 'utf8')) } catch { return null }
+    }
+  }
+}
 process.env.CLAUDE_CONFIG_DIR = path.join(profile, 'claude-home')
 process.env.CODEX_HOME = path.join(profile, 'codex-home')
 fs.mkdirSync(path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', 'test'), { recursive: true })

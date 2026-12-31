@@ -1,6 +1,6 @@
 {
   "name": "ezshell",
-  "version": "2.51.0",
+  "version": "2.52.0",
   "description": "Simple SSH Client with Beautiful UI",
   "main": "./out/main/index.js",
   "scripts": {
@@ -94,6 +94,7 @@
     "tar": "7.5.23",
     "tedious": "18.6.2",
     "toml-eslint-parser": "1.0.3",
+    "transcribe-cpp": "0.6.0",
     "ws": "8.22.1",
     "xterm-addon-serialize": "^0.11.0",
     "yauzl": "2.10.0",
@@ -125,7 +126,11 @@
     "asarUnpack": [
       "node_modules/node-pty/**",
       "node_modules/oracledb/build/**",
-      "node_modules/@ngrok/**"
+      "node_modules/@ngrok/**",
+      "node_modules/transcribe-cpp/**",
+      "node_modules/@transcribe-cpp/**",
+      "node_modules/koffi/**",
+      "node_modules/@koromix/**"
     ],
     "npmRebuild": false,
     "afterPack": "scripts/after-pack.cjs",
@@ -175,6 +180,9 @@
       ],
       "icon": "assets/icon.icns",
       "category": "public.app-category.developer-tools",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "에이전트 채팅에 말로 글을 넣을 때 마이크를 사용합니다. 말소리는 이 Mac 안에서만 처리합니다."
+      },
       "identity": null,
       "minimumSystemVersion": "13.0",
       "artifactName": "ezShell-${version}-${arch}.${ext}"

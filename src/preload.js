@@ -577,6 +577,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentChatSubagentSend: (request) => ipcRenderer.invoke('agent-chat-subagent-send', request),
   agentChatClose: (shellId) => ipcRenderer.send('agent-chat-close', shellId),
   agentChatReadClipboard: (shellId) => ipcRenderer.invoke('agent-chat-read-clipboard', shellId),
+  // The microphone of the agent chat (src/voiceInput): audio goes to main, text comes back
+  voiceInputStatus: () => ipcRenderer.invoke('voice-input-status'),
+  voiceInputDownload: () => ipcRenderer.invoke('voice-input-download'),
+  voiceInputCancelDownload: () => ipcRenderer.invoke('voice-input-cancel-download'),
+  voiceInputRemove: () => ipcRenderer.invoke('voice-input-remove'),
+  voiceInputPrepare: () => ipcRenderer.invoke('voice-input-prepare'),
+  voiceInputTranscribe: (audio) => ipcRenderer.invoke('voice-input-transcribe', audio),
+  onVoiceInputChanged: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('voice-input-changed', listener);
+    return () => ipcRenderer.removeListener('voice-input-changed', listener);
+  },
   agentChatPickImages: (shellId) => ipcRenderer.invoke('agent-chat-pick-images', shellId),
   agentChatDropImages: (shellId, paths) => ipcRenderer.invoke('agent-chat-drop-images', shellId, paths),
   agentChatPreviewImage: (shellId, imageId) => ipcRenderer.invoke('agent-chat-preview-image', { shellId, imageId }),
@@ -591,8 +603,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   agentChatAnswer: (shellId, key, signature) => ipcRenderer.invoke('agent-chat-answer', { shellId, key, signature }),
   agentChatAnswerQuestions: (shellId, itemId, answers) => ipcRenderer.invoke('agent-chat-answer-questions', { shellId, itemId, answers }),
   agentChatCommandWatch: (shellId) => ipcRenderer.invoke('agent-chat-command-watch', shellId),
+  agentChatRedraw: (shellId) => ipcRenderer.invoke('agent-chat-redraw', shellId),
   agentChatScreenState: (shellId) => ipcRenderer.invoke('agent-chat-screen-state', shellId),
-  agentChatSlashCommands: (shellId) => ipcRenderer.invoke('agent-chat-slash-commands', shellId),
+  agentChatSlashCommands: (shellId, full) => ipcRenderer.invoke('agent-chat-slash-commands', shellId, full === true),
   // The model / effort under a local terminal (src/ipc/agentPicker.js): the CLI's own picker, driven by main
   agentPickerList: (shellId, what) => ipcRenderer.invoke('agent-picker-list', { shellId, what }),
   agentPickerApply: (shellId, what, label) => ipcRenderer.invoke('agent-picker-apply', { shellId, what, label }),

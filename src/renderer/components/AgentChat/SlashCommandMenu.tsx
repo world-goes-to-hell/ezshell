@@ -3,14 +3,15 @@
 import { useEffect, useRef } from 'react'
 import type { SlashCommand } from '../../lib/slashCommands'
 
-const SOURCE_LABELS = { builtin: null, user: '내 명령', project: '프로젝트' } as const
+const SOURCE_LABELS = { builtin: null, user: '내 명령', project: '프로젝트', plugin: '플러그인', synced: 'claude.ai' } as const
 
-export function SlashCommandMenu({ id, commands, active, onPick, onHover, skills }: {
+export function SlashCommandMenu({ id, commands, active, onPick, onHover, label, skills }: {
   id: string
   commands: SlashCommand[]
   active: number
   onPick: (command: SlashCommand) => void
   onHover: (index: number) => void
+  label: string
   skills: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
@@ -20,7 +21,7 @@ export function SlashCommandMenu({ id, commands, active, onPick, onHover, skills
   }, [active])
 
   return (
-    <div ref={listRef} className="agent-chat-slash" id={id} role="listbox" aria-label={skills ? 'Codex 스킬' : '슬래시 명령'}>
+    <div ref={listRef} className="agent-chat-slash" id={id} role="listbox" aria-label={label}>
       {commands.map((command, index) => {
         const source = skills && command.source === 'user' ? '내 스킬' : SOURCE_LABELS[command.source]
         return (

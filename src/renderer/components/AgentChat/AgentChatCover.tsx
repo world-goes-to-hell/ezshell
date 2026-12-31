@@ -37,12 +37,12 @@ import { ChatHandoff, ChatHandoffButton } from './ChatHandoff'
 import { useChatWindow } from './useChatWindow'
 import { isApprovalClick, isApprovalShortcut, useApprovalArming } from './useApprovalArming'
 import { isAwayFromBottom, isChatQuestion, previousQuestionIndex, questionLine } from '../../lib/chatScrollNav'
-import { SlashCommandMenu } from './SlashCommandMenu'
+import { useCommandCompletion } from './useCommandCompletion'
 import { AskQuestionCard, AskQuestionSummary } from './AskQuestionCard'
 import { CommandOutput } from './CodexMcpOutput'
 import { answerableAskItem, pendingAskItem } from '../../lib/askQuestion'
 import { useAskQuestionStore } from '../../stores/askQuestionStore'
-import { allSlashCommands, completeSkill, draftFor, isSlashCommand, matchSkillCommands, matchSlashCommands, skillTokenAt, type SlashCommand } from '../../lib/slashCommands'
+import { allSlashCommands, isSlashCommand } from '../../lib/slashCommands'
 import { useAgentScreenReturnStore } from '../../stores/agentScreenReturnStore'
 import { useAgentScreenWatch } from './useAgentScreenWatch'
 import { ClaudeProfileMenu } from './ClaudeProfileMenu'
@@ -52,6 +52,8 @@ import { useAgentSessionRestart } from '../../hooks/useAgentSessionRestart'
 import type { PaneId } from '../../lib/splitTree'
 import type { ChatAppearance } from '../../themes/chatThemes'
 import { AgentMailBell } from './AgentMailBell'
+import { useVoiceInput } from './useVoiceInput'
+import { VoiceInputButton, VoiceInputLine } from './VoiceInput'
 import './AgentChat.css'
 import './AgentChatThemes.css'
 
@@ -541,40 +543,25 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
   const [unreadAskId, setUnreadAskId] = useState<string | null>(null)
   useEffect(() => {
     if (!askUnread) return
-    const timer = setTimeout(() => setUnreadAskId(askUnread), 2000)
+    let live = true
+    const timer = setTimeout(async () => {
+      // The screen may only be damaged: said once it was drawn again and still cannot be read
+      if (!await window.electronAPI.agentChatRedraw?.(shellId).catch(() => false) && live) setUnreadAskId(askUnread)
+    }, 2000)
+    return () => { live = false; clearTimeout(timer) }
+  }, [askUnread, shellId])
+  // The agent waits for an answer (its hook says so) but no question could be read: the same remedy
+  const blockedUnread = status === 'blocked' && !antigravity && !askUnread && !askCard && !askSending && !chat?.approval && !folderTrust && !showingLogin
+  useEffect(() => {
+    if (!blockedUnread) return
+    const timer = setTimeout(() => { void window.electronAPI.agentChatRedraw?.(shellId).catch(() => false) }, 2000)
     return () => clearTimeout(timer)
-  }, [askUnread])
+  }, [blockedUnread, shellId])
   useEffect(() => {
     // Answered (the result came), or gone: the card's sending state ends with it
     if (askSending && pendingAsk?.id !== askSending.itemId) setAskSending(shellId, null)
   }, [askSending, pendingAsk, setAskSending, shellId])
-  const [loadedCommands, setLoadedCommands] = useState<{ shellId: string; list: SlashCommand[] } | null>(null)
-  const [completionIndex, setCompletionIndex] = useState(0)
-  const [caret, setCaret] = useState(0)
-  const [closedCompletion, setClosedCompletion] = useState<{ draft: string; caret: number } | null>(null)
-  const customCommands = loadedCommands?.shellId === shellId ? loadedCommands.list : null
   const commandKind = antigravity ? 'antigravity' : interactiveKind
-  const slashTyping = Boolean(commandKind) && !composerBlocked && draft.startsWith('/') && !draftImages.images.length && !quotes.length
-  const skillToken = interactiveKind === 'codex' && !composerBlocked && !slashTyping ? skillTokenAt(draft, caret) : null
-  // Read skills again each time the picker opens so an installation in another terminal appears here.
-  const shouldLoadCommands = Boolean(skillToken) || (slashTyping && !antigravity && !customCommands)
-  useEffect(() => {
-    if (!shouldLoadCommands || !window.electronAPI.agentChatSlashCommands) return
-    let live = true
-    window.electronAPI.agentChatSlashCommands(shellId)
-      .then(list => { if (live) setLoadedCommands({ shellId, list }) })
-      .catch(() => { if (live) setLoadedCommands({ shellId, list: [] }) })
-    return () => { live = false }
-  }, [shellId, shouldLoadCommands])
-  const skillQuery = skillToken?.query
-  const completionMatches = useMemo(() => {
-    if (!commandKind || (closedCompletion?.draft === draft && closedCompletion.caret === caret)) return null
-    const matches = skillQuery !== undefined ? matchSkillCommands(skillQuery, customCommands ?? [])
-      : slashTyping ? matchSlashCommands(draft, allSlashCommands(commandKind, antigravity ? [] : customCommands ?? [])) : null
-    return matches?.length ? matches : null
-  }, [caret, closedCompletion, customCommands, draft, commandKind, antigravity, skillQuery, slashTyping])
-  const activeCompletion = completionMatches ? Math.min(completionIndex, completionMatches.length - 1) : 0
-  useEffect(() => { setCompletionIndex(0) }, [draft, caret])
   const isOver = chat?.state === 'ended' || (!agent && !antigravity)
   // A screen of the CLI's own (not a question) took the composer's place: the terminal shows it. Not while
   // Claude's question waits or its answer is being keyed in (its dialog has its own card and terminal way
@@ -919,12 +906,25 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     } else virtualizer.scrollToEnd()
   }
 
+  const completion = useCommandCompletion({
+    shellId, kind: commandKind, draft, boxRef, disabled: composerBlocked,
+    leading: quotes.length ? 'none' : draftImages.images.length ? 'text' : 'command',
+    place: (box, text, caret) => placeDraft(box, text, caret),
+    run: command => void send({ override: command.name })
+  })
+
   const placeDraft = (box: HTMLTextAreaElement, text: string, caret: number) => {
     box.value = text
     box.setSelectionRange(caret, caret)
-    setCaret(caret)
+    completion.moved(caret)
     setDraft(text)
   }
+
+  const voice = useVoiceInput(boxRef, (text, caret) => {
+    nextSend.current = null
+    completion.typed(caret)
+    setDraft(text)
+  })
 
   const removeDraftImage = (image: DraftImage) => {
     const reference = chatImageReference(image.number)
@@ -1223,49 +1223,10 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
     }
   }
 
-  const pickCommand = (command: SlashCommand, completeOnly = false) => {
-    const box = boxRef.current
-    if (skillToken && box) {
-      const completed = completeSkill(draft, skillToken, command)
-      placeDraft(box, completed.text, completed.caret)
-      setClosedCompletion({ draft: completed.text, caret: completed.caret })
-      box.focus()
-      return
-    }
-    if (command.args || completeOnly) setDraft(draftFor(command))
-    else void send({ override: command.name })
-    boxRef.current?.focus()
-  }
-
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // Korean input: Enter that ends a composition is not a send
-    if (composerBlocked || event.nativeEvent.isComposing) return
-    if (completionMatches && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const plain = !event.shiftKey
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        const step = event.key === 'ArrowDown' ? 1 : -1
-        setCompletionIndex((activeCompletion + step + completionMatches.length) % completionMatches.length)
-        return
-      }
-      const picked = completionMatches[activeCompletion]
-      if (event.key === 'Tab' && plain) {
-        event.preventDefault()
-        pickCommand(picked, true)
-        return
-      }
-      if (event.key === 'Enter' && plain) {
-        event.preventDefault()
-        pickCommand(picked)
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        setClosedCompletion({ draft, caret })
-        return
-      }
-    }
+    if (voice.onKeyDown(event) || composerBlocked || event.nativeEvent.isComposing) return
+    if (completion.onKeyDown(event)) return
     if (window.electronAPI.agentChatReadClipboard && matchesBinding(event, ['Ctrl', 'V'])) {
       event.preventDefault()
       event.stopPropagation()
@@ -1287,6 +1248,8 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
       event.stopPropagation()
       const rect = target.getBoundingClientRect()
       showContextMenu(target, rect.left + Math.min(rect.width / 2, 16), rect.bottom, target)
+    } else if (!subagent && !menu && voice.onEscape(event)) {
+      return
     } else if (matchesBinding(event, toggleKeys)) {
       event.preventDefault()
       event.stopPropagation()
@@ -1571,6 +1534,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               </button>
             </div>
           )}
+          <VoiceInputLine voice={voice} />
           <ChatQuoteCards quotes={quotes} disabled={sending || composerBlocked} onRemove={removeQuote}
             notice={quoteProblem === 'command' ? '슬래시 명령을 보내려면 인용을 제거하세요.'
               : quoteProblem === 'too-long' ? '본문을 줄이거나 인용을 제거하세요.'
@@ -1590,10 +1554,7 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               ))}
             </div>
           )}
-          {completionMatches && (
-            <SlashCommandMenu id={`agent-chat-slash-${shellId}`} commands={completionMatches} active={activeCompletion}
-              onPick={pickCommand} onHover={setCompletionIndex} skills={Boolean(skillToken)} />
-          )}
+          {completion.menu}
           <div className="agent-chat-composer-row">
             {window.electronAPI.agentChatPickImages && (
               <button type="button" className="agent-chat-add-image" aria-label="이미지 첨부" title="이미지 첨부" disabled={sending || pasting || composerBlocked}
@@ -1613,23 +1574,21 @@ export function AgentChatCover({ shellId, showingLogin, appearance, usageActions
               onChange={event => {
                 nextSend.current = null
                 setDraft(event.currentTarget.value)
-                setCaret(event.currentTarget.selectionStart)
-                setClosedCompletion(null)
+                completion.typed(event.currentTarget.selectionStart)
               }}
-              onSelect={event => setCaret(event.currentTarget.selectionStart)}
+              onSelect={event => completion.moved(event.currentTarget.selectionStart)}
               onPaste={onPaste}
               onKeyDown={onKeyDown}
               aria-label="에이전트에게 보낼 글"
-              aria-autocomplete={commandKind ? 'list' : undefined}
-              aria-controls={completionMatches ? `agent-chat-slash-${shellId}` : undefined}
-              aria-activedescendant={completionMatches ? `agent-chat-slash-${shellId}-${activeCompletion}` : undefined}
+              {...completion.aria}
             />
+            <VoiceInputButton voice={voice} disabled={(sending && !typingAhead) || composerBlocked} />
             {(canStop || stopping) && (
               <button type="button" className="agent-chat-stop" onClick={() => void stop()} disabled={stopping} title="지금 작업 중지 (Esc)">
                 <RiStopCircleLine aria-hidden /> 중지
               </button>
             )}
-            <button type="button" className="agent-chat-send" onClick={submitDraft} disabled={composerBlocked || (antigravity && !canReply) || Boolean(quoteProblem) || (!draftImages.text && !draftImages.images.length) || (sending && (!typingAhead || !!attachments.length || isSlashCommand(draft))) || stopping || Boolean(changingSpeed) || pasting} title="보내기 (Enter)">
+            <button type="button" className="agent-chat-send" onClick={submitDraft} disabled={voice.busy || composerBlocked || (antigravity && !canReply) || Boolean(quoteProblem) || (!draftImages.text && !draftImages.images.length) || (sending && (!typingAhead || !!attachments.length || isSlashCommand(draft))) || stopping || Boolean(changingSpeed) || pasting} title="보내기 (Enter)">
               {sending || pasting ? <RiLoader4Line className="agent-chat-spin" aria-hidden /> : <RiSendPlane2Line aria-hidden />}
             </button>
           </div>

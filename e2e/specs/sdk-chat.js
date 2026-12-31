@@ -38,6 +38,17 @@ async function run() {
       const card = "[...document.querySelectorAll('.sdk-chat')].find(c => c.querySelector('strong')?.textContent.includes('" + name + "'))"
       if (!await until("!!" + card, 12000)) throw Error(name + ' missing ' + await js("document.querySelector('.toast')?.textContent"))
       await js(card + ".querySelector('textarea').focus()")
+      if (kind === 'claude') {
+        const value = card + ".querySelector('textarea').value"
+        const key = async (name, windowsVirtualKeyCode) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode }) }
+        await send('Input.insertText', { text: '이거 /rev' })
+        check('the SDK chat lists skills in the middle of a message', await until(card + ".querySelector('.agent-chat-slash')?.textContent.includes('/demo:review')", 5000))
+        await key('Enter', 13)
+        check('Enter fills the skill in without sending', await until(value + " === '이거 /demo:review '") && await js("!" + card + ".querySelector('.agent-chat-user-message')"), await js(value))
+        await js(card + ".querySelector('textarea').select()")
+        await key('Backspace', 8)
+        await until(value + " === ''")
+      }
       await send('Input.insertText', { text: '연결 확인' })
       await js(card + ".querySelector('.agent-chat-send').click()")
       if (kind === 'codex') {

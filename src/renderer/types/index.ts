@@ -1051,6 +1051,15 @@ export type WorkspaceSearchRange = [start: number, end: number]
 /** A workspace root from the main window, or the current local document in a file window. */
 export type WorkspaceSearchScope = string | { docId: string }
 
+/** The speech model of the agent chat's microphone (src/voiceInput/model.js) */
+export interface VoiceInputStatus {
+  state: 'missing' | 'downloading' | 'ready'
+  received: number
+  size: number
+  error?: string
+}
+export type VoiceInputReply = { ok: true } | { ok: false; error: string }
+
 /** "이 PC 전체" search (src/diskIndex): off = not installed, stopped = installed but not running, refused = the pipe
  * is not served by the service, lost = the service went away, missing = the indexer is not bundled */
 export type DiskIndexState = 'unsupported' | 'missing' | 'off' | 'stopped' | 'refused' | 'lost' | 'indexing' | 'ready'
@@ -2003,6 +2012,14 @@ declare global {
       agentChatReadClipboard?: (shellId: string) => Promise<
         { ok: true; kind: 'text'; text: string } | AgentChatImagesResult
       >
+      voiceInputStatus?: () => Promise<{ ok: true } & VoiceInputStatus | { ok: false; error: string }>
+      voiceInputDownload?: () => Promise<VoiceInputReply>
+      voiceInputCancelDownload?: () => Promise<VoiceInputReply>
+      voiceInputRemove?: () => Promise<VoiceInputReply>
+      voiceInputPrepare?: () => Promise<VoiceInputReply>
+      /** 16 kHz mono samples; empty text when nobody spoke */
+      voiceInputTranscribe?: (audio: Float32Array) => Promise<{ ok: true; text: string } | { ok: false; error?: string; cancelled?: true }>
+      onVoiceInputChanged?: (callback: (status: VoiceInputStatus) => void) => () => void
       agentChatPickImages?: (shellId: string) => Promise<AgentChatImagesResult>
       /** Pictures dropped on the chat, by their paths on this PC (main checks them again) */
       agentChatDropImages?: (shellId: string, paths: string[]) => Promise<AgentChatImagesResult>
@@ -2021,9 +2038,12 @@ declare global {
       agentChatAnswerQuestions?: (shellId: string, itemId: string, answers: AgentAskAnswer[]) => Promise<{ ok: true } | { ok: false; reason?: string; error: string }>
       /** After a slash command was sent: it ran (output: what Codex printed), asks a question, or opened a screen */
       agentChatCommandWatch?: (shellId: string) => Promise<{ ok: true; state: 'done' | 'approval' | 'screen' | 'gone'; screen?: 'claude-login'; output?: string; mcpSummary?: AgentChatMcpSummary } | { ok: false; error: string }>
+      /** Has the CLI draw its screen again; true when the chat can read it afterwards */
+      agentChatRedraw?: (shellId: string) => Promise<boolean>
       agentChatScreenState?: (shellId: string) => Promise<{ composer: 'empty' | 'draft' | null; composerVisible?: boolean; approval: boolean; loginStage?: 'active' | 'continue' } | null>
       /** The slash commands the user made for the agent (its folders' commands, skills, prompts) */
-      agentChatSlashCommands?: (shellId: string) => Promise<{ name: string; description: string; source: 'user' | 'project' }[]>
+      /** full: Claude's whole list from the CLI itself, null when it cannot be asked */
+      agentChatSlashCommands?: (shellId: string, full?: boolean) => Promise<import('../lib/slashCommands').SlashCommand[] | null>
       agentPickerList?: (shellId: string, what: 'model' | 'effort') => Promise<
         | { ok: true; options: AgentPickerOption[] }
         | { ok: false; reason?: string; error: string }

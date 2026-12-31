@@ -51,6 +51,7 @@ import { registerTerminalPane } from '../../lib/terminalPanes'
 import { useDevelopmentRuns } from '../../lib/developmentRun'
 import { TerminalScrollJump } from './TerminalScrollJump'
 import { useAskQuestionStore } from '../../stores/askQuestionStore'
+import { applyLocalWidths } from '../../lib/terminalWidth'
 import './LocalTerminalTab.css'
 
 /** Shows a shell as a chat when an agent runs in it; says why not otherwise */
@@ -220,6 +221,7 @@ function LocalShellView({ tabId, pane, shellId, takesFocus, style }: LocalShellV
       scrollback: readTerminalScrollback(),
       allowProposedApi: true
     })
+    applyLocalWidths(terminal)
     const addon = new FitAddon()
     terminal.loadAddon(addon)
     terminal.open(host)

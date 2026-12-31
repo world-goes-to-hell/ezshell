@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Terminal } from 'xterm'
 import { FitAddon } from 'xterm-addon-fit'
+import { applySshWidths } from '../../lib/terminalWidth'
 import { SerializeAddon } from 'xterm-addon-serialize'
 import { useThemeStore } from '../../stores/themeStore'
 import { readTerminalScrollback } from '../../lib/terminalScrollback'
@@ -146,6 +147,7 @@ export function TerminalWindow({ sessionId, title }: TerminalWindowProps) {
         allowProposedApi: true
       })
 
+      applySshWidths(term)
       fitAddon.current = new FitAddon()
       term.loadAddon(fitAddon.current)
       serializeAddon.current = new SerializeAddon()

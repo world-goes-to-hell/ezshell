@@ -10,4 +10,8 @@ sdk.createSdkSession = options => create({
     })
   }
 })
+// Claude's command list without the real CLI (sdk-chat)
+require('../../out/main/src/agentChat/claudeCommands.js').createClaudeCommands = () => ({
+  list: async () => [{ name: '/demo:review', description: '검토', source: 'plugin' }]
+})
 require('../../out/main/index.js')

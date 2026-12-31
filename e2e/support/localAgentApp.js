@@ -212,6 +212,15 @@ pty.spawn = (file, args, options) => {
   }, 50)
   askTimer.unref?.()
   child.onExit?.(() => clearInterval(askTimer))
+  // A damaged screen (`<id>-screen` with `<id>-damaged`): like the real CLIs, a new size has it drawn again
+  const resize = child.resize.bind(child)
+  child.resize = (cols, rows) => {
+    resize(cols, rows)
+    const damaged = id && path.join(profile, id + '-damaged')
+    if (!damaged || !fs.existsSync(damaged)) return
+    fs.unlinkSync(damaged)
+    fs.writeFileSync(path.join(profile, id + '-screen'), '')
+  }
   child.write = data => {
     if (id && askDialog) {
       fs.appendFileSync(path.join(profile, id + '-ask-keys'), JSON.stringify(data) + '\n')

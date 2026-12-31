@@ -28,9 +28,9 @@ describe('the slash commands the user made', () => {
     const list = await customCommands({ kind: 'claude', cwd: project, env: {}, home })
     expect(list).toEqual([
       { name: '/browse', description: '브라우저', source: 'user' },
+      { name: '/git:ship', description: '', source: 'user' },
       { name: '/plan', description: '계획을 세운다', source: 'user' },
-      { name: '/q-copy', description: '프로젝트 것', source: 'project' },
-      { name: '/ship', description: '', source: 'user' }
+      { name: '/q-copy', description: '프로젝트 것', source: 'project' }
     ])
   })
 

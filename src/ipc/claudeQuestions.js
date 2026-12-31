@@ -337,7 +337,7 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
     }
   }
 
-  return { answer }
+  return { answer, isAnswering: () => activeQuestions !== null }
 }
 
 module.exports = { createClaudeQuestionAnswerer, readQuestionScreen, readReview, reviewText, ASK_STRIP, HINT }

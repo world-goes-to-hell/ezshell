@@ -11,7 +11,9 @@ export interface SlashCommand {
   screen?: boolean
   /** Takes a value after it ("/model sonnet") */
   args?: string
-  source: 'builtin' | 'user' | 'project'
+  source: 'builtin' | 'user' | 'project' | 'plugin' | 'synced'
+  /** One of the CLI's own switches (/clear): only runs as a message of its own */
+  control?: boolean
 }
 
 type Entry = [name: string, description: string, extra?: { screen?: boolean; args?: string }]
@@ -91,7 +93,7 @@ const BUILTIN: Record<'claude' | 'codex' | 'antigravity', SlashCommand[]> = {
 }
 
 /** The CLI's own commands and the user's, one per name (the CLI's own first) */
-export function allSlashCommands(kind: keyof typeof BUILTIN, custom: readonly Omit<SlashCommand, 'screen' | 'args'>[] = []): SlashCommand[] {
+export function allSlashCommands(kind: keyof typeof BUILTIN, custom: readonly SlashCommand[] = []): SlashCommand[] {
   const builtin = BUILTIN[kind]
   const names = new Set(builtin.map(command => command.name))
   return [...builtin, ...custom.filter(command => !names.has(command.name))]
@@ -101,7 +103,7 @@ export function allSlashCommands(kind: keyof typeof BUILTIN, custom: readonly Om
  * What the list shows for a draft: the word being typed when the draft is "/" and one word so far (no
  * space or line yet), else null. Names starting with it first, then names containing it, then descriptions.
  */
-export function matchSlashCommands(draft: string, commands: readonly SlashCommand[], max = 50): SlashCommand[] | null {
+export function matchSlashCommands(draft: string, commands: readonly SlashCommand[], max = 200): SlashCommand[] | null {
   const typed = /^\/([^\s/]*)$/.exec(draft)
   if (!typed) return null
   return matchCommandNames(typed[1], commands.filter(command => command.name.startsWith('/')), max)
@@ -111,7 +113,12 @@ export function matchSkillCommands(query: string, commands: readonly SlashComman
   return matchCommandNames(query, commands.filter(command => command.name.startsWith('$')), max)
 }
 
-function matchCommandNames(query: string, commands: readonly SlashCommand[], max: number): SlashCommand[] {
+/** Skills and the user's commands for "/" in the middle of a message. Names only: a path or a slash in a sentence must not open a list. */
+export function matchInlineCommands(query: string, custom: readonly SlashCommand[], max = 200): SlashCommand[] {
+  return matchCommandNames(query, custom.filter(command => command.name.startsWith('/') && !command.control), max, false)
+}
+
+function matchCommandNames(query: string, commands: readonly SlashCommand[], max: number, descriptions = true): SlashCommand[] {
   const word = query.toLowerCase()
   if (!word) return commands.slice(0, max)
   const starts: SlashCommand[] = []
@@ -119,9 +126,10 @@ function matchCommandNames(query: string, commands: readonly SlashCommand[], max
   const described: SlashCommand[] = []
   for (const command of commands) {
     const name = command.name.slice(1).toLowerCase()
-    if (name.startsWith(word)) starts.push(command)
+    // "brain" finds /superpowers:brainstorming as fast as its full name
+    if (name.startsWith(word) || name.slice(name.indexOf(':') + 1).startsWith(word)) starts.push(command)
     else if (name.includes(word)) contains.push(command)
-    else if (command.description.toLowerCase().includes(word)) described.push(command)
+    else if (descriptions && command.description.toLowerCase().includes(word)) described.push(command)
   }
   return [...starts, ...contains, ...described].slice(0, max)
 }
@@ -135,14 +143,51 @@ export function skillTokenAt(draft: string, caret: number) {
   return { query, from: caret - query.length - 1, to: caret + suffixLength }
 }
 
-export function completeSkill(draft: string, token: NonNullable<ReturnType<typeof skillTokenAt>>, command: SlashCommand) {
+/** The `/` word at the caret, as `skillTokenAt`; not one with another slash (a path) */
+export function slashTokenAt(draft: string, caret: number) {
+  const typed = /(?:^|\s)\/([^\s/]{0,120})$/.exec(draft.slice(0, caret))
+  if (!typed) return null
+  const query = typed[1]
+  const suffix = /^[^\s/]*/.exec(draft.slice(caret))?.[0] ?? ''
+  if (draft[caret + suffix.length] === '/') return null
+  return { query, from: caret - query.length - 1, to: caret + suffix.length }
+}
+
+export interface CommandSpot {
+  /** The part of the draft a pick replaces */
+  from: number
+  to: number
+  /** That part, up to its end */
+  typed: string
+  /** The command is the whole message so far */
+  whole: boolean
+  /** commands: the CLI's own and the installed ones, custom: as main listed them */
+  match: (commands: readonly SlashCommand[], custom: readonly SlashCommand[]) => SlashCommand[]
+}
+
+/** What the composer offers at the caret, or null (`leading`: see useCommandCompletion) */
+export function commandAt(draft: string, caret: number, kind: keyof typeof BUILTIN, leading: 'command' | 'text' | 'none' = 'command'): CommandSpot | null {
+  if (leading === 'command' && /^\/[^\s/]*$/.test(draft)) {
+    return { from: 0, to: draft.length, typed: draft, whole: true, match: commands => matchSlashCommands(draft, commands) ?? [] }
+  }
+  if (kind === 'antigravity') return null
+  if (kind === 'codex') {
+    const token = leading === 'command' && draft.startsWith('/') ? null : skillTokenAt(draft, caret)
+    return token && { from: token.from, to: token.to, typed: draft.slice(token.from, token.to), whole: false, match: (_, custom) => matchSkillCommands(token.query, custom) }
+  }
+  const token = slashTokenAt(draft, caret)
+  if (!token || (token.from === 0 && leading === 'none')) return null
+  // "/" put in front of a message already written: any command can start it
+  const first = token.from === 0 && leading === 'command'
+  return { from: token.from, to: token.to, typed: draft.slice(token.from, token.to), whole: false,
+    match: (commands, custom) => first ? matchSlashCommands('/' + token.query, commands) ?? [] : matchInlineCommands(token.query, custom) }
+}
+
+export function completeCommand(draft: string, token: { from: number; to: number }, command: SlashCommand) {
   const after = draft.slice(token.to)
   const prefix = draft.slice(0, token.from) + command.name + (after ? '' : ' ')
   return { text: prefix + after, caret: prefix.length }
 }
-
-/** The draft once a command was picked: its name and a space (ready for a value) */
-export const draftFor = (command: SlashCommand): string => command.name + ' '
 
 /** A slash command, as the chat sends it ("/model sonnet"): not a path like "/tmp/x" */
 export const isSlashCommand = (text: string): boolean => /^\/[^\s/]+(?:\s|$)/.test(text.trim())

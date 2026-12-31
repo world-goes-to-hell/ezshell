@@ -5,16 +5,17 @@ import fs from 'fs'
 import { buildSync } from 'esbuild'
 
 // CommonJS modules main.js loads at runtime with require('./src/...'); they are not bundled
-const MAIN_RUNTIME_MODULES = ['crypto.js', 'commandHistory.js', 'sshConnectionTest.js', 'localFileOps.js', 'sftpSymlinks.js', 'sftpUploadCheck.js', 'userDataDir.js', 'navigationGuard.js', 'updateChecker.js', 'sshAlgorithms.js', 'rootSwitch.js', 'localShell.js', 'windowState.js', 'sftpListing.js', 'lastVersion.js', 'localPlaces.js', 'localKeyPath.js', 'manualUpdate.js', 'sharedConn.js', 'macMenu.js', 'nativeBackdrop.js', 'sftpDownloadDir.js', 'detachedPlaces.js', 'restoreTabs.js', 'sessionSecrets.js', 'agentIdle.js', 'agentHookReport.js', 'globalDoubleTab.js', 'quickCapture.js', 'quickCaptureWin.js', 'quickCaptureOverlay.js', 'quickCaptureEditor.js', 'agentProjects.js', 'testWindows.js', 'globalPointer.js', 'globalPointerEffects.js', 'windowsPath.js', 'portableExplorerMenu.js', 'forwardClaims.js']
+const MAIN_RUNTIME_MODULES = ['crypto.js', 'commandHistory.js', 'sshConnectionTest.js', 'localFileOps.js', 'sftpSymlinks.js', 'sftpUploadCheck.js', 'userDataDir.js', 'navigationGuard.js', 'updateChecker.js', 'sshAlgorithms.js', 'rootSwitch.js', 'localShell.js', 'windowState.js', 'sftpListing.js', 'lastVersion.js', 'localPlaces.js', 'localKeyPath.js', 'manualUpdate.js', 'sharedConn.js', 'macMenu.js', 'nativeBackdrop.js', 'sftpDownloadDir.js', 'detachedPlaces.js', 'restoreTabs.js', 'sessionSecrets.js', 'agentIdle.js', 'agentHookReport.js', 'globalDoubleTab.js', 'quickCapture.js', 'quickCaptureWin.js', 'quickCaptureOverlay.js', 'quickCaptureEditor.js', 'agentProjects.js', 'testWindows.js', 'globalPointer.js', 'globalPointerEffects.js', 'windowsPath.js', 'portableExplorerMenu.js', 'forwardClaims.js', 'terminalWidth.js']
 
 // Directories under src/ that main.js loads at runtime; copied whole, without their tests
-const MAIN_RUNTIME_DIRECTORIES = ['mcp', 'sessionLog', 'hostKeys', 'remoteFiles', 'dbClient', 'remoteAccess', 'sessionImport', 'containers', 'ipc', 'agentHistory', 'agentChat', 'localFiles', 'runtimes', 'sessionHost', 'diskIndex', 'rocketchat', 'documentPreview', 'assistantApi', 'pcLink']
+const MAIN_RUNTIME_DIRECTORIES = ['mcp', 'sessionLog', 'hostKeys', 'remoteFiles', 'dbClient', 'remoteAccess', 'sessionImport', 'containers', 'ipc', 'agentHistory', 'agentChat', 'localFiles', 'runtimes', 'sessionHost', 'diskIndex', 'rocketchat', 'documentPreview', 'assistantApi', 'pcLink', 'voiceInput']
 
 // The main process serves these beside the remote access page. Names match VENDOR in server.js.
 const REMOTE_ACCESS_VENDOR: Record<string, string> = {
   'xterm.js': 'node_modules/xterm/lib/xterm.js',
   'xterm.css': 'node_modules/xterm/css/xterm.css',
   'xterm-addon-fit.js': 'node_modules/xterm-addon-fit/lib/xterm-addon-fit.js',
+  'terminalWidth.js': 'src/terminalWidth.js',
   'app-icon.svg': 'src/renderer/assets/app-icon.svg',
   'PretendardVariable.woff2': 'src/renderer/assets/fonts/PretendardVariable.woff2',
   'JetBrainsMono-Regular.woff2': 'src/renderer/assets/fonts/JetBrainsMono-Regular.woff2',

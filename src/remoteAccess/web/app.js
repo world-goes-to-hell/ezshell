@@ -1473,11 +1473,12 @@
   }
 
   function createTerminal(options) {
-    return new Terminal({
-      fontSize: 13, cursorBlink: true, scrollback: 3000, minimumContrastRatio: 4.5,
+    const terminal = new Terminal({
+      fontSize: 13, cursorBlink: true, scrollback: 3000, minimumContrastRatio: 4.5, allowProposedApi: true,
       ...terminalPresentation,
       ...options
     })
+    return globalThis.ezshellTerminalWidth?.applyTerminalWidths(terminal) ?? terminal
   }
 
   function showShell(tab) {

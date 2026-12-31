@@ -101,6 +101,7 @@ describe('createAccessServer', () => {
     expect(page.headers['content-security-policy']).toContain("default-src 'self'")
     expect(page.headers['cache-control']).toBe('no-store')
     expect((await get('/vendor/xterm.js')).status).toBe(200)
+    expect((await get('/vendor/terminalWidth.js')).status).toBe(200)
     const icon = await get('/app-icon.svg')
     expect(icon.status).toBe(200)
     expect(icon.headers['content-type']).toContain('image/svg+xml')

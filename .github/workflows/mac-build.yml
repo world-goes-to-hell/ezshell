@@ -43,6 +43,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm installs native packages for this runner's processor only, and the app is built for both.
+      # The versions are the ones package-lock.json holds.
+      - name: Install the speech engine for both processors
+        run: |
+          version() { node -p "require('./package-lock.json').packages['node_modules/$1'].version"; }
+          npm install --no-save --force \
+            "@transcribe-cpp/darwin-arm64-metal@$(version @transcribe-cpp/darwin-arm64-metal)" "@transcribe-cpp/darwin-x64-cpu@$(version @transcribe-cpp/darwin-x64-cpu)" \
+            "@koromix/koffi-darwin-arm64@$(version @koromix/koffi-darwin-arm64)" "@koromix/koffi-darwin-x64@$(version @koromix/koffi-darwin-x64)"
+          ls node_modules/@transcribe-cpp/darwin-{arm64-metal,x64-cpu}/libtranscribe.dylib node_modules/@koromix/koffi-darwin-{arm64,x64}
+
       # From Electron 42 the npm package no longer downloads the binary when it is installed
       - name: Download the Electron binary
         run: npx install-electron --no

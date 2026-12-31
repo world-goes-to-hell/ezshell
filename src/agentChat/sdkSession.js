@@ -10,6 +10,8 @@ function executable(kind, env) {
   for (const dir of search.split(path.delimiter)) {
     if (!path.isAbsolute(dir)) continue
     const candidates = [path.join(dir, kind + (win ? '.exe' : ''))]
+    // npm puts a .cmd on the PATH and the program beside it
+    if (win && kind === 'claude') candidates.push(path.join(dir, 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'))
     if (win && kind === 'codex') {
       const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64'
       const root = path.join(dir, 'node_modules/@openai/codex')
@@ -278,4 +280,4 @@ function createSdkSession({ kind, cwd, env, changed, killTrees, launch = spawn, 
   return { command, dispose, get completion() { return completion }, get sessionId() { return sessionId } }
 }
 
-module.exports = { createSdkSession }
+module.exports = { createSdkSession, executable }

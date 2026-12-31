@@ -102,11 +102,52 @@ function placeVcRuntime(appOutDir, source) {
   return copy
 }
 
+// The speech engine of the agent chat's microphone (src/voiceInput) needs three runtime files, 14.40 or newer:
+// with an older set its process crashes at start (transcribe-cpp's README).
+const VOICE_DIR = ['node_modules', '@transcribe-cpp', 'win32-x64-cpu-vulkan']
+const VOICE_DLLS = ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']
+const VOICE_MIN = [14, 40]
+
+/** The folder with the newest full set in the Visual Studio installs, or null when none is new enough */
+function findVoiceRuntime(installs = visualStudioInstalls()) {
+  const found = []
+  for (const install of installs) {
+    const msvc = path.join(install, 'VC', 'Redist', 'MSVC')
+    for (const version of newestFirst(listDir(msvc))) {
+      const [major, minor = 0] = version.split('.').map(Number)
+      if (major < VOICE_MIN[0] || (major === VOICE_MIN[0] && minor < VOICE_MIN[1])) continue
+      const x64 = path.join(msvc, version, 'x64')
+      for (const name of listDir(x64).filter(entry => /^Microsoft\.VC\d+\.CRT$/i.test(entry))) {
+        const folder = path.join(x64, name)
+        if (VOICE_DLLS.every(dll => fs.existsSync(path.join(folder, dll)))) found.push({ version, folder })
+      }
+    }
+  }
+  const newest = newestFirst(found.map(item => item.version))[0]
+  return found.find(item => item.version === newest)?.folder ?? null
+}
+
+/** Copies the runtime next to the speech engine's DLLs, where Windows looks first; returns that folder */
+function placeVoiceRuntime(appOutDir, source) {
+  const target = path.join(appOutDir, 'resources', 'app.asar.unpacked', ...VOICE_DIR)
+  if (!fs.existsSync(path.join(target, 'transcribe.dll'))) {
+    throw new Error(`transcribe.dll is not in ${target}: is node_modules/@transcribe-cpp/** still in build.asarUnpack?`)
+  }
+  if (!source) throw new Error('No Visual C++ runtime 14.40 or newer in a Visual Studio redist folder: install or update the Visual Studio Build Tools')
+  for (const dll of VOICE_DLLS) {
+    if (!isX64Dll(path.join(source, dll))) throw new Error(`${path.join(source, dll)} is not a 64-bit DLL`)
+    fs.copyFileSync(path.join(source, dll), path.join(target, dll))
+  }
+  return target
+}
+
 exports.default = async function addVcRuntime(context) {
   if (context.electronPlatformName !== 'win32') return
   const source = findVcRuntime()
   const copy = placeVcRuntime(context.appOutDir, source)
   console.log(`  • ${DLL} from ${source} -> ${path.relative(context.appOutDir, copy)} (${Math.round(fs.statSync(copy).size / 1024)} KB)`)
+  const voiceSource = findVoiceRuntime()
+  console.log(`  • Visual C++ runtime from ${voiceSource} -> ${path.relative(context.appOutDir, placeVoiceRuntime(context.appOutDir, voiceSource))}`)
 }
 
-Object.assign(exports, { newestFirst, fromVisualStudio, findVcRuntime, isX64Dll, placeVcRuntime })
+Object.assign(exports, { newestFirst, fromVisualStudio, findVcRuntime, isX64Dll, placeVcRuntime, findVoiceRuntime, placeVoiceRuntime })
