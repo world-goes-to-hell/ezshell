@@ -67,23 +67,32 @@ const { check, finish } = createChecks()
   const openSessions = q('.local-open-sessions details')
   const summaryToggle = q('.local-open-sessions-toggle')
   const attention = q('.local-open-sessions-attention')
-  const serviceFold = `[...document.querySelectorAll('[data-project-folder]')]
-    .find(project => project.dataset.projectFolder === ${JSON.stringify(service)})?.querySelector('.local-project-fold')`
   check('the sidebar starts with a compact session count and shows the project that needs a reply', await until(`
     ${openSessions}?.open === false && ${summaryToggle}?.textContent.includes('2세션') &&
     ${attention}?.textContent === '응답 필요 1service' && !${q('.local-open-sessions .local-agent-chip')}
   `))
-  await js(`${serviceFold}.click()`)
   await js(`${attention}.click()`)
-  check('an attention row unfolds the right project and focuses it in the tree', await until(`
-    ${serviceFold}?.getAttribute('aria-expanded') === 'true' && document.activeElement === ${serviceFold}
+  check('an attention row goes to the session that waits', await until(`
+    ${activeTab} === ${JSON.stringify(codexTab)} && ${pane('codex-1')}?.contains(document.activeElement)
   `))
   await js(`${summaryToggle}.click()`)
   check('expanding the session summary shows a count for each project', await until(`
     ${openSessions}?.open && [...document.querySelectorAll('.local-open-sessions-list .local-open-sessions-jump')]
       .map(button => button.textContent).join(',') === 'service1세션,tools1세션'
   `))
+  const openRow = name => `[...document.querySelectorAll('.local-open-sessions-jump')].find(row => row.textContent.startsWith('${name}'))`
+  await js(`${openRow('tools')}.click(); ${openRow('service')}.click()`)
+  const sessionRows = `[...document.querySelectorAll('.local-open-sessions-session')]`
+  check('a project opens its sessions in place, with their agents and states', await until(`
+    ${sessionRows}.map(row => row.textContent).join(',') === 'Codex 1응답 필요,Claude Code 2작업 중'
+  `), await js(`${sessionRows}.map(row => row.textContent).join(',')`))
   await driver.shot('local-work-sidebar-session-summary')
+  await js(`${sessionRows}[1].click()`)
+  check('a session row goes to its terminal', await until(`
+    ${activeTab} === ${JSON.stringify(claudeTab)} && ${pane('claude-2')}?.contains(document.activeElement)
+  `))
+  await js(`${openRow('tools')}.click()`)
+  check('pressing the project again folds its sessions', await until(`${sessionRows}.length === 1`))
   await js(`${summaryToggle}.click()`)
 
   await js(`${q('.project-hud-indicator')}.click()`)

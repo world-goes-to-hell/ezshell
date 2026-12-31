@@ -166,6 +166,7 @@
 
 .local-open-sessions-toggle,
 .local-open-sessions-jump,
+.local-open-sessions-session,
 .local-open-sessions-attention {
   display: flex;
   align-items: center;
@@ -194,10 +195,12 @@
 .local-open-sessions-toggle:hover { background: var(--bg-tertiary); }
 .local-open-sessions :is(button, summary):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .local-open-sessions :is(button, summary) > svg { flex: none; color: var(--text-secondary); }
-.local-open-sessions details[open] .local-open-sessions-chevron { transform: rotate(90deg); }
+.local-open-sessions details[open] > summary > .local-open-sessions-chevron,
+.local-open-sessions-jump[aria-expanded='true'] > .local-open-sessions-chevron { transform: rotate(90deg); }
 .local-open-sessions-list { margin: 0; padding: 2px 0; list-style: none; }
 .local-open-sessions-jump { padding-inline-start: 20px; }
-.local-open-sessions :is(.local-open-sessions-jump, .local-open-sessions-attention):hover { background: var(--bg-modifier-hover); }
+.local-open-sessions-session { padding-inline-start: 40px; }
+.local-open-sessions :is(.local-open-sessions-jump, .local-open-sessions-session, .local-open-sessions-attention):hover { background: var(--bg-modifier-hover); }
 
 .local-open-sessions-name {
   min-width: 0;

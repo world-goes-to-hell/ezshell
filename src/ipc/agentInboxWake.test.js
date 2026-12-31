@@ -2611,6 +2611,38 @@ describe('the agent\'s prompt with choices, answered from the chat view', () => 
     expect(wake.approvalPrompt()).toMatchObject({ usesTerminalInput: true, question: '바탕색을 어디서 바꿀까요?', options: [] })
   })
 
+  // 2026-12-31 user report: the row under the hint made the chat show the checklist as plain numbered
+  // choices, with no way to submit
+  it.each([
+    ['one row', ['↑/↓ to navigate · enter to confirm · esc to cancel', 'New ezShell message: read it with read_inbox, then handle it… -']],
+    ['a folded hint', ['↑/↓ to navigate · enter to confirm ·', 'esc to cancel', 'New ezShell message: read it… -']],
+    ['the session’s name in a wide pane', ['↑/↓ to navigate · space to toggle · esc to cancel', '─'.repeat(20) + ' New ezShell message: read it. (Branch 4) ─']],
+    ['the session’s name filling the pane', ['↑/↓ to navigate · space to toggle · esc to cancel', '─ New ezShell message: read it. (Branch 4) ─']],
+    ['a blank row between', ['↑/↓ to navigate · space to toggle · esc to cancel', '', 'New ezShell message: read it… -']]
+  ])('recognizes the Ask checklist with other text under its key hint (%s)', async (_, below) => {
+    promptSetup('claude')
+    wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[H' + [
+      '─'.repeat(64), ' Ask · 답장 UI', '', ' │ 어느 부분을 고칠까요? 답장 미리보기는', ' │ 입력창 위에 떠 있습니다.',
+      '   1. [✓] 입력창 위 미리보기 (추천)', '          입력창 안에 붙입니다.', '   2. [ ] 보낸 답장 말풍선',
+      '          모양을 고칩니다.', '   3. [ ] Type something else', ' ❯    Submit', '', ...below
+    ].join('\r\n'))
+    await settle()
+    expect(wake.approvalPrompt()).toMatchObject({
+      question: '어느 부분을 고칠까요? 답장 미리보기는 입력창 위에 떠 있습니다.', options: [], usesTerminalInput: true
+    })
+  })
+
+  it('does not take a dialog quoted above the live composer for a waiting question', async () => {
+    promptSetup('claude')
+    wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[H' + [
+      ' Ask · 답장 UI', ' 어느 부분을 고칠까요?', '   1. [ ] 미리보기', '   2. [ ] Type something else', '      Submit',
+      '↑/↓ to navigate · space to toggle · esc to cancel', '─'.repeat(70), '❯ ', '─'.repeat(70), '  ⏵⏵ auto mode on'
+    ].join('\r\n'))
+    await settle()
+    expect(wake.approvalPrompt()).toBeNull()
+    expect(wake.composerState()).toBe('empty')
+  })
+
   it('recognizes Claude’s tabbed checklist without sending any approval keys', async () => {
     const { rawWrite } = promptSetup('claude')
     wake.writeOutput('\x1b[?2004h\x1b[2J\x1b[H' + [
@@ -2978,6 +3010,35 @@ describe('the agent\'s prompt with choices, answered from the chat view', () => 
     wake.writeOutput(frame(2))
     await settle()
     expect(wake.approvalPrompt()).toMatchObject({ signature: first.signature, detail: first.detail })
+  })
+
+  // Claude Code 2.1.358 in auto mode: the dialog refuses by itself after two minutes, counting down
+  const countdown = (time, command = 'node late1.cjs 1', lines = 40) => '\x1b[?2004h\x1b[?7l\x1b[2J\x1b[H' + [
+    ...Array.from({ length: Math.max(0, lines) }, (_, index) => ` │ echo ${index}`).slice(-8), ` │ ${command}`, '╌'.repeat(70),
+    ` ⚠ Claude Code will automatically block this request in ${time}, to`, ' avoid holding up an unattended session', '', '',
+    ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', ' ↑ 45 more lines', ' tab to amend · esc to cancel'
+  ].join('\r\n')
+
+  it('keeps one card, and shows the time left, while Claude counts down to refusing by itself (2026-12-31)', async () => {
+    promptSetup('claude')
+    const first = await readAfter(countdown('1:32'))
+    expect(first.options).toHaveLength(2)
+    for (const time of ['1:31', '1:00', '0:59', '9s']) {
+      const next = await readAfter(countdown(time))
+      expect(next.signature).toBe(first.signature)
+      expect(next.detail.join(' ')).toContain(`in ${time}, to`)
+    }
+    expect((await readAfter(countdown('0:58', 'node late1.cjs 2'))).signature).not.toBe(first.signature)
+  })
+
+  it('answers the counting-down prompt with the card drawn some seconds earlier', async () => {
+    const { rawWrite } = promptSetup('claude')
+    const { signature } = await readAfter(countdown('1:32'))
+    await readAfter(countdown('1:29'))
+    const answered = wake.answerApproval('2', signature)
+    expect(rawWrite.mock.calls).toEqual([['2']])
+    wake.writeOutput('\x1b[2J\x1b[H')
+    await expect(answered).resolves.toEqual({ ok: true })
   })
 
   it('starts a fresh card when the same question and selection return after an absent frame', async () => {

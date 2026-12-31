@@ -9,7 +9,8 @@ const { PROMPT, BUSY_PROMPT, REMIND_PROMPT } = require('./agentInboxPrompts.js')
 const { claudeQueueVisible, claudeLoginStage } = require('../agentChat/commandScreen.js')
 const { isCodexHookTrustScreen } = require('./codexHookLaunch.js')
 const { splitOverlayBox, withoutOverlayBox, dockedBoxColumns } = require('./cliOverlayBox.js')
-const { ASK_STRIP, HINT: CLAUDE_QUESTION_HINT } = require('./claudeQuestions.js')
+const { withoutCountdown } = require('./approvalCountdown.js')
+const { ASK_STRIP, findHint } = require('./claudeQuestions.js')
 const STOP_WAKE_TIMEOUT = 15_000
 const STOP_WAKE_THINKING_RECHECK = 5000
 const STOP_WAKE_MAX_WAIT = 120_000
@@ -113,12 +114,11 @@ const APPROVAL_BOX_TIMEOUT = 8000
 const APPROVAL_BOX_POLL = 100
 
 /** Claude's tabbed question and checklist need their own navigation and Submit action. */
-function claudeQuestionPrompt(rows, bare, bottom, previous) {
-  // A narrow pane folds the keyboard hint over two rows ("… to navigate ·" / "Esc to cancel")
-  const folded = bottom > 0 && !CLAUDE_QUESTION_HINT.test(bare(bottom).trim()) &&
-    CLAUDE_QUESTION_HINT.test(bare(bottom - 1).trim() + ' ' + bare(bottom).trim())
-  const last = folded ? bottom - 1 : bottom
-  const hint = folded || CLAUDE_QUESTION_HINT.test(bare(last).trim())
+function claudeQuestionPrompt(rows, bare, bottom, previous, hasEditor) {
+  // Other text may follow the hint, but not Claude's input: the dialog above it is then only quoted
+  const found = findHint(rows.slice(0, bottom + 1).map((_, index) => bare(index)))
+  const hint = Boolean(found) && (found.last === bottom || !hasEditor)
+  const last = hint ? found.first : bottom
   if (!hint && !previous) return null
   const tabs = rows.slice(0, last).findLastIndex((row, index) => CLAUDE_QUESTION_TABS.test(row) || ASK_STRIP.test(bare(index)))
   if (/\benter to confirm\b/i.test(bare(last)) && !(tabs >= 0 && ASK_STRIP.test(bare(tabs)))) return null
@@ -568,7 +568,7 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
       return null
     }
     if (kind === 'claude' && dialogEnd < 0) {
-      claudeQuestion = claudeQuestionPrompt(raws, bare, last, claudeQuestion)
+      claudeQuestion = claudeQuestionPrompt(raws, bare, last, claudeQuestion, Boolean(claudeEditor))
       if (claudeQuestion) return claudeQuestion
     }
     if (dialogEnd >= 0) claudeQuestion = null
@@ -629,18 +629,21 @@ function createAgentInboxWake({ kind, cols, rows, pendingMessages, unhandledMess
     // was read before, but that proves nothing about the rest: no key is sent until the box has left
     // (`hidden`). Only a row that reached under the box may show less than before.
     const labels = JSON.stringify(options)
+    // Claude's countdown to refusing by itself changes every second: the same prompt all the while
+    const identity = withoutCountdown(header)
     const agrees = (part, kept) => part.column !== undefined && kept.width > part.column
       ? kept.text.startsWith(part.text)
       : kept.text === part.text
     const unchanged = before && before.occurrence === approvalOccurrence && before.labels === labels &&
-      before.rows.length === header.length && header.every((part, index) => agrees(part, before.rows[index]))
-    const rows = header.map(part => ({ text: part.text, width: part.width ?? 0 }))
+      before.rows.length === identity.length && identity.every((part, index) => agrees(part, before.rows[index]))
+    const rows = identity.map(part => ({ text: part.text, width: part.width ?? 0 }))
     lastChoices = unchanged ? before : {
       occurrence: approvalOccurrence, labels, rows, question, detail: lines,
       signature: createHash('sha256').update(JSON.stringify([rows.map(row => row.text), options])).digest('hex')
     }
     const hidden = [...header, ...parts.slice(start, end + 1).flat()].some(part => part.column !== undefined)
-    return { question: lastChoices.question, detail: lastChoices.detail, options, selected, signature: lastChoices.signature, ...(hidden && { hidden }) }
+    // Under a box the rows as read before it came; otherwise as they are now (the time left moves on)
+    return { question: lastChoices.question, detail: hidden ? lastChoices.detail : lines, options, selected, signature: lastChoices.signature, ...(hidden && { hidden }) }
   }
 
   function chatBlocked() {

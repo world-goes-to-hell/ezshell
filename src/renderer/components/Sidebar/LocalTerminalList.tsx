@@ -16,7 +16,7 @@ import { assignTabs, folderLabel, pathKey, worktreeOf } from '../../lib/localWor
 import { readFoldedNodes, readLocalProjects, writeFoldedNodes, writeLocalProjects } from '../../lib/localProjectList'
 import { confirmDialog } from '../../stores/confirmStore'
 import { toast } from '../../stores/toastStore'
-import { LocalProjectsTree, buildProjectNodes, projectFoldKey, type ProjectNode, type WorktreeNode, type WorktreeTab } from './LocalProjectsTree'
+import { LocalProjectsTree, buildProjectNodes, type ProjectNode, type WorktreeNode, type WorktreeTab } from './LocalProjectsTree'
 import { LocalOpenSessions } from './LocalOpenSessions'
 import { workTabsByWorktree } from '../../lib/tabGroups'
 import { effectiveSessionColor } from '../../lib/sessionEffectiveColor'
@@ -79,7 +79,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
   const terminals = useTerminalStore(state => state.terminals)
   const visibleId = useTerminalStore(state => visibleTerminalId(state.layout, state.activeTerminalId))
   const focusTerminal = useTerminalStore(state => state.focusTerminal)
-  const localTabName = (terminal: TerminalInfo) => tabLabels.get(terminal.id) ?? (terminal.title || '로컬 터미널')
+  const localTabName = useCallback((terminal: TerminalInfo) => tabLabels.get(terminal.id) ?? (terminal.title || '로컬 터미널'), [tabLabels])
   const [prefs, setPrefs] = useState<LocalPanePrefs>(readPrefs)
   const paneRef = useRef<HTMLDivElement>(null)
   // `height` is the latest dragged value: the pointer-up handler may still belong to the render before it
@@ -126,15 +126,6 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
     else next.add(key)
     setFolded(next)
     writeFoldedNodes(next)
-  }
-
-  const revealProject = (folder: string | null) => {
-    if (folder && folded.has(projectFoldKey(folder))) toggleFold(projectFoldKey(folder))
-    const selector = folder ? `[data-project-folder="${CSS.escape(folder)}"] > .local-project-head > .local-project-fold`
-      : '.local-terms-list.is-unassigned .local-terms-open'
-    const target = paneRef.current?.querySelector<HTMLElement>(selector)
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   const sessions = useSessionStore(state => state.sessions)
@@ -479,7 +470,7 @@ export function LocalTerminalList({ tabLabels, fillAvailableSpace = false, worki
       {!isCollapsed && (
         <div className="local-terms-scroll">
           {isEmpty && <div className="session-list-empty"><p>등록된 작업 폴더와 열린 터미널이 없습니다</p></div>}
-          {locals.length > 0 && <LocalOpenSessions locals={locals} projects={nodes} projectByTab={projectByTab} onReveal={revealProject} />}
+          {locals.length > 0 && <LocalOpenSessions locals={locals} projects={nodes} projectByTab={projectByTab} tabNameOf={localTabName} />}
           {nodes.length > 0 && (
             <LocalProjectsTree
               nodes={nodes}

@@ -249,8 +249,12 @@ function createAgentBridge({ shells, chats, agents = () => [], projects = () => 
           if (!entry.sessionId) entry.sessionId = running.agent.sessionId ?? null
           // The prompt this device was shown, and when: an answer must name it and wait a moment
           if (Object.prototype.hasOwnProperty.call(frame, 'approval')) {
+            const before = entry.asked
+            const partial = frame.approval?.partial === true
+            // The same prompt again (its time left moved on): shown since the first time
+            const isSame = before && before.signature === frame.approval?.signature && before.partial === partial
             entry.asked = frame.approval?.signature
-              ? { signature: frame.approval.signature, partial: frame.approval.partial === true, at: now(), isQuestion: frame.approval.usesTerminalInput === true }
+              ? { signature: frame.approval.signature, partial, at: isSame ? before.at : now(), isQuestion: frame.approval.usesTerminalInput === true }
               : null
             onFrame({ ...frame, approval: phoneApproval(frame.approval) })
             return

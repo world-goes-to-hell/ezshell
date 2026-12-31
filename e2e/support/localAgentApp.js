@@ -192,7 +192,8 @@ pty.spawn = (file, args, options) => {
   let screenOpen = false
   let loginOpen = false
   const codexImages = []
-  // Claude's AskUserQuestion dialog (local-agent-chat): `<id>-ask-dialog` holds its questions; the keys go
+  // Claude's AskUserQuestion dialog (local-agent-chat): `<id>-ask-dialog` holds its questions
+  // (or { questions, modern, below }: fakeAskDialog.js); the keys go
   // to the fake dialog, its screen is drawn as the fixture's prompt and the answers land in `<id>-ask-submitted`
   let askDialog = null
   const showAskDialog = () => {
@@ -205,8 +206,9 @@ pty.spawn = (file, args, options) => {
   const askTimer = setInterval(() => {
     const file = id && path.join(profile, id + '-ask-dialog')
     if (!file || !fs.existsSync(file)) return
-    const questions = JSON.parse(fs.readFileSync(file, 'utf8'))
-    askDialog = createFakeAskDialog(questions, { modern: questions.length > 1 })
+    const asked = JSON.parse(fs.readFileSync(file, 'utf8'))
+    const { questions, modern = questions.length > 1, below } = Array.isArray(asked) ? { questions: asked } : asked
+    askDialog = createFakeAskDialog(questions, { modern, below })
     fs.unlinkSync(file)
     showAskDialog()
   }, 50)

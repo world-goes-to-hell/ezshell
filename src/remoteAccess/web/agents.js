@@ -655,6 +655,12 @@
         current.approval = msg.approval
         current.answered = null
         renderApproval()
+      } else if (msg.approval && Array.isArray(msg.approval.detail)) {
+        // The same prompt with new text (the time left): only the text, so the buttons stay as they are
+        current.approval = msg.approval
+        const detail = approvalCard.querySelector('.remote-chat-approval-detail')
+        const text = msg.approval.detail.join('\n')
+        if (detail && detail.textContent !== text) detail.textContent = text
       }
       if (msg.state !== undefined) current.state = msg.state
       if (msg.state === 'ended') endChat('에이전트가 종료되었습니다.')

@@ -11,7 +11,7 @@ const color = { question: 'Which color?', header: 'Color', multiSelect: false, o
 
 function answererFor(dialog, extra = {}) {
   const held = []
-  const answerer = createClaudeQuestionAnswerer({ lines: dialog.lines, write: dialog.write, hold: on => held.push(on), pollMs: 1, quietMs: 2, releaseMs: 0, stepTimeout: 200, ...extra })
+  const answerer = createClaudeQuestionAnswerer({ lines: dialog.lines, write: dialog.write, hold: on => held.push(on), pollMs: 1, quietMs: 2, goneMs: 10, releaseMs: 0, stepTimeout: 200, ...extra })
   return { answerer, held }
 }
 
@@ -36,6 +36,32 @@ describe('reading the AskUserQuestion screen', () => {
     const rows = ['Ask  Fruits   Color   Submit', ' │ Which fruits?', '  1. [√] Apple', '  2. [ ] Banana', '>    Next']
     const screen = readQuestionScreen([...rows, '↑/↓ to navigate · enter to confirm · esc to cancel'])
     expect(screen).toMatchObject({ pointer: 'move', options: [{ checked: true }, { checked: false }] })
+  })
+
+  it('answers Ask checklists with other text under the key hint, with and without a review (2026-12-31)', async () => {
+    const below = '─'.repeat(30) + ' New ezShell message: read it with read_inbox (Branch 4) ─'
+    const only = fakeDialog([fruits], { modern: true, below })
+    expect(await answererFor(only).answerer.answer([fruits], [{ picks: [0, 2], other: '포도' }])).toEqual({ ok: true })
+    expect(only.state.submitted).toEqual(['Apple, Cherry, 포도'])
+    const both = fakeDialog([color, fruits], { modern: true, below })
+    expect(await answererFor(both).answerer.answer([color, fruits], [{ picks: [1] }, { picks: [0, 2], other: '포도' }])).toEqual({ ok: true })
+    expect(both.state.submitted).toEqual(['Green', 'Apple, Cherry, 포도'])
+    // A choice under the hint is not such text: that is another dialog
+    expect(readReview(['Ask · Fruits', 'Fruits:  Apple', '❯ 1. Submit answers', '  2. Cancel', '', '↑/↓ to navigate · enter to select · esc to cancel', '❯ 1. Yes'])).toBeNull()
+  })
+
+  it('presses a lost choice once more, and does not send boxes that differ from the picks', async () => {
+    const lost = fakeDialog([fruits], { modern: true })
+    let dropped = 0
+    const write = key => (key === '1' && !dropped++ ? true : lost.write(key))
+    expect(await answererFor({ ...lost, write }).answerer.answer([fruits], [{ picks: [0, 2] }])).toEqual({ ok: true })
+    expect(lost.state.submitted).toEqual(['Apple, Cherry'])
+    // A key that arrives late flips a box back while the selection moves down
+    const late = fakeDialog([fruits], { modern: true })
+    let moved = false
+    const flip = key => { if (key === '\x1b[B' && !moved) { moved = true; late.write('2') } return late.write(key) }
+    expect(await answererFor({ ...late, write: flip }).answerer.answer([fruits], [{ picks: [0] }])).toEqual({ ok: false, reason: 'mismatch' })
+    expect(late.state.submitted).toBeNull()
   })
 
   it('reads the question below the tab strip, its choices, boxes and the selection, not the numbered lines above', () => {

@@ -392,6 +392,14 @@ describe('answering Claude\'s question screen from a linked PC', () => {
     expect(context.local.answerQuestions).toHaveBeenCalledWith('local:1', questions, [{ picks: [1], other: null }], { canPress: expect.any(Function) })
   })
 
+  it('counts the moment from when the prompt was first shown, not from each update of its text', async () => {
+    const context = open()
+    context.frames.get('pc')({ approval: { ...asked, detail: ['1:31'] } })
+    expect(await answer(context)).toEqual({ ok: true })
+    context.frames.get('pc')({ approval: { ...asked, signature: 'next' } })
+    expect((await answer(context)).error).toBe(context.bridge.ERRORS.tooSoon)
+  })
+
   it('answers only a question screen it was shown, after a moment', async () => {
     const numbered = open({ approval: { signature: 'n', options: [{ key: '1', label: 'Yes' }] } })
     expect((await answer(numbered)).ok).toBe(false)

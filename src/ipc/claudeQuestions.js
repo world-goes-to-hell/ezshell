@@ -36,6 +36,31 @@ const bare = line => withoutOverlayBox(line).replace(/^\s*[│┃|]\s?/u, '').re
 // "❯ 1. Icon card      ┌────┐" / "    (Recommended)   │ … │". Its rows are cut where the box starts.
 const PREVIEW_TOP = /\S\s{2,}┌─+┐\s*$/u
 const PREVIEW_PART = /\s{2,}[┌│└].*$/u
+// A session with a name (/rename, --name, a branched conversation: "New ezShell message: … (Branch 4)") keeps
+// it under the dialog's key hint: the top edge of the input, "──── name ─", without the line in front when
+// the name fills the pane (Claude Code 2.1.358, 2026-12-31)
+const SESSION_NAME = /^\s*(?:─+\s+)?[^\s─].*\s─+\s*$/u
+const ROWS_UNDER_HINT = 3
+
+/**
+ * The dialog's key hint at the end of the screen: { first, last } (its rows: a narrow pane folds it over
+ * two), or null. Up to three rows of other text may follow it, but no choice, rule or tab strip: those
+ * belong to something else drawn later.
+ */
+function findHint(rows) {
+  let below = 0
+  for (let last = rows.length - 1; last >= 0; last--) {
+    const row = rows[last]
+    if (!row.trim()) continue
+    if (HINT.test(row)) return { first: last, last }
+    if (last > 0 && HINT.test(rows[last - 1].trim() + ' ' + row.trim())) return { first: last - 1, last }
+    if (++below > ROWS_UNDER_HINT) return null
+    if (SESSION_NAME.test(row) && !OPTION_ROW.test(row)) continue
+    if (OPTION_ROW.test(row) || MOVE_ROW.test(row) || RULE.test(row) ||
+        TAB_STRIP.test(row) || ASK_STRIP.test(row)) return null
+  }
+  return null
+}
 
 /**
  * The question screen: { question (its text, spaces removed; null when a low pane scrolled it off),
@@ -98,8 +123,9 @@ function readReview(lines) {
   const ask = rows.findLastIndex(row => ASK_STRIP.test(row))
   if (ask >= 0) {
     const submit = rows.findLastIndex(row => SUBMIT_ANSWERS.test(row))
+    const hint = findHint(rows)
     if (submit <= ask || !/^\s*2\.\s+Cancel\s*$/i.test(rows[submit + 1] ?? '') ||
-        !HINT.test(rows.slice(submit + 2).map(row => row.trim()).join(' ').trim())) return null
+        !(hint?.first > submit + 1) || rows.slice(submit + 2, hint.first).some(row => row.trim())) return null
     const entries = []
     for (const row of rows.slice(ask + 1, submit)) {
       if (!row.trim()) continue
@@ -169,7 +195,7 @@ function sameAnswer(shown, expected) {
  * lines(): the agent's screen; write(keys) → bool; hold(on): keep the inbox wake and chat lines out;
  * appCursor(): arrows as ESC O.
  */
-function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor = () => false, pollMs = 40, stepTimeout = 2000, quietMs = 90, releaseMs = 400 }) {
+function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor = () => false, pollMs = 40, stepTimeout = 2000, quietMs = 90, goneMs = 400, releaseMs = 400 }) {
   const sleep = ms => new Promise(resolve => { const timer = setTimeout(resolve, ms); timer.unref?.() })
   let activeQuestions = null
   // Asked before every key: an answer from another device stops once that device may no longer give it
@@ -282,7 +308,10 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
       const box = on(question)?.options.find(option => option.number === index + 1)
       if (!box || box.checked === null) return 'changed'
       if (box.checked === want) continue
-      const flipped = await press(question, String(index + 1), now => now.options.find(option => option.number === index + 1)?.checked === want)
+      const isSet = now => now.options.find(option => option.number === index + 1)?.checked === want
+      // A busy Claude can lose the key pressed right after it moved to this question (seen once with the real
+      // CLI): pressed once more while the box still shows the old mark
+      const flipped = await press(question, String(index + 1), isSet) ?? await press(question, String(index + 1), isSet)
       if (!flipped) return 'stuck'
     }
     if (answer.other) {
@@ -290,11 +319,27 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
       if (!(await typeOther(question, answer.other))) return 'stuck'
     }
     if (!(await moveDownTo(question, 'move'))) return 'stuck'
+    // The only question may be sent without a review: the boxes on screen must be the picks (a low pane may
+    // have scrolled some off; each was read when it was set)
+    await settle()
+    const boxes = on(question)?.options ?? []
+    if (boxes.some(box => box.number <= question.options.length && box.checked !== answer.picks.includes(box.number - 1))) return 'mismatch'
     if (!writeFor(question, '\r')) return 'changed'
     return (await leaves(question)) ? null : 'stuck'
   }
 
+  /**
+   * The only question, a checklist: its Submit row sends the answer at once (Claude Code 2.1.358; older
+   * versions showed the review). True once no dialog has been on screen for a while.
+   */
+  async function sentWithoutReview() {
+    const open = () => { const rows = lines(); return Boolean(readReview(rows) || readQuestionScreen(rows) || findHint(rows.map(bare))) }
+    if (!(await until(() => readReview(lines()) || !open())) || open()) return false
+    return !(await until(open, goneMs))
+  }
+
   async function submitReview(questions, answers) {
+    if (questions.length === 1 && await sentWithoutReview()) return null
     const review = await until(() => readReview(lines()))
     if (!review) return 'stuck'
     await settle()
@@ -340,4 +385,4 @@ function createClaudeQuestionAnswerer({ lines, write, hold = () => {}, appCursor
   return { answer, isAnswering: () => activeQuestions !== null }
 }
 
-module.exports = { createClaudeQuestionAnswerer, readQuestionScreen, readReview, reviewText, ASK_STRIP, HINT }
+module.exports = { createClaudeQuestionAnswerer, readQuestionScreen, readReview, reviewText, findHint, ASK_STRIP }

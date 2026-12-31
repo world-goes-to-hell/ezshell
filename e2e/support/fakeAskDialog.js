@@ -3,11 +3,13 @@
 // test of src/ipc/claudeQuestions.js and by the fake agent of local-agent-chat (localAgentApp.js).
 //   lines(): the screen rows; write(keys): one key as the pty gets it; state.submitted: the answers once sent
 // reviewAs: answers the review shows instead of the real ones (a CLI that differs)
+// modern: the "Ask" layout of Claude Code 2.1.35x (its only checklist sends at once, without the review);
+// below: a row of other text under its key hint
 // A single choice question whose options have `preview` is drawn as the CLI draws it: the selected choice's
 // preview in a box right of the choices, a long label going on in the next row, no "Type something"; a
 // number only moves the selection and Enter picks it.
 
-function createFakeAskDialog(questions, { reviewAs = null, modern = false } = {}) {
+function createFakeAskDialog(questions, { reviewAs = null, modern = false, below = null } = {}) {
   const state = { tab: 0, submitted: null, keys: [] }
   const tabs = questions.map(() => ({ pointer: 1, checks: new Set(), typed: '', answer: null, typing: false }))
   const rule = '─'.repeat(40)
@@ -33,9 +35,10 @@ function createFakeAskDialog(questions, { reviewAs = null, modern = false } = {}
     const rows = Array.from({ length: Math.max(left.length, right.length) }, (_, i) => ((left[i] ?? '').padEnd(34) + (right[i] ?? '')).trimEnd())
     return [...rows, '', ' '.repeat(34) + 'Notes: press n to add notes', '', rule, '  Chat about this', '', 'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel']
   }
-  function lines() {
+  const lines = () => { const rows = dialogLines(); return below && rows.length ? [...rows, below] : rows }
+  function dialogLines() {
     const head = ['● 아래에서 고르세요', '  1. 대화 속 번호 목록', '  2. 이것도 선택지가 아님', rule,
-      modern ? '  Ask  ' + questions.map(q => q.header).join('   ') + '   Submit' : strip()]
+      modern && questions.length === 1 ? '  Ask · ' + questions[0].header : modern ? '  Ask  ' + questions.map(q => q.header).join('   ') + '   Submit' : strip()]
     const hint = '↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel'
     if (state.tab === 'done') return []
     if (state.tab === 'review') {
@@ -59,7 +62,7 @@ function createFakeAskDialog(questions, { reviewAs = null, modern = false } = {}
     return [...head, '', q.question, '', ...rows, rule, `  ${n + 2}. Chat about this`, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel']
   }
   function advance() {
-    if (questions.length === 1 && !questions[0].multiSelect) { state.tab = 'done'; state.submitted = [answerText(0)]; return }
+    if (questions.length === 1 && (modern || !questions[0].multiSelect)) { state.tab = 'done'; state.submitted = [answerText(0)]; return }
     state.tab = state.tab + 1 < questions.length ? state.tab + 1 : 'review'
   }
   function write(data) {

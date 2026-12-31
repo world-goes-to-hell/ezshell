@@ -1,6 +1,6 @@
 // A linked PC's local work, drawn as this PC's: a card per work (its colour and branch), its worktrees,
 // and the agents running in each. Pressing an agent continues its chat here.
-import { useRef, useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiChat1Line, RiComputerLine, RiFolder3Line, RiGitBranchLine, RiGitRepositoryLine, RiRefreshLine } from 'react-icons/ri'
 import { SiGit } from 'react-icons/si'
 import type { PcLinkPeer, PcLinkRemoteList, PcLinkWork } from '../../lib/pcLink'
@@ -37,7 +37,6 @@ export function PeerWorkList({ peer, list, isFull, onRefresh }: {
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
   /** Where the choice of a new agent is open: a worktree id, '' for every folder, null for none */
   const [startingIn, setStartingIn] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
 
   const toggle = (key: string) => setFolded(current => {
     const next = new Set(current)
@@ -184,11 +183,6 @@ export function PeerWorkList({ peer, list, isFull, onRefresh }: {
     return parent ? [...found.slice(0, -1), { ...parent, nested: [...parent.nested, work] }] : [...found, { work, nested: [] }]
   }, [])
 
-  const reveal = (shellId: string) => {
-    const target = scrollRef.current?.querySelector<HTMLElement>(`[data-peer-shell-id="${CSS.escape(shellId)}"] button`)
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'nearest' })
-  }
   const waiting = list.agents.filter(agent => statusOf(agent) === 'blocked')
   const nameOfWork = (agent: PeerAgent) => list.works.find(work => work.worktrees.some(tree => tree.id === agent.work))?.name ?? agent.folder ?? '다른 로컬 터미널'
 
@@ -204,7 +198,7 @@ export function PeerWorkList({ peer, list, isFull, onRefresh }: {
           <RiAddLine size={16} />
         </button>
       </div>
-      <div className="local-terms-scroll" ref={scrollRef}>
+      <div className="local-terms-scroll">
         {startingIn === '' && <NewAgent peer={peer} onStarted={started} />}
         {list.agents.length === 0 && list.works.length === 0 && (
           <div className="session-list-empty"><p>그 PC 에 열린 작업이 없습니다</p></div>
@@ -221,7 +215,7 @@ export function PeerWorkList({ peer, list, isFull, onRefresh }: {
               <ul className="local-open-sessions-list">
                 {list.agents.map(agent => (
                   <li key={agent.shellId}>
-                    <button type="button" className="local-open-sessions-jump" onClick={() => reveal(agent.shellId)} title={`${nameOfWork(agent)} · ${agent.name}`}>
+                    <button type="button" className="local-open-sessions-jump" onClick={() => open(agent)} title={`${nameOfWork(agent)} · ${agent.name}`}>
                       <RiFolder3Line size={14} aria-hidden="true" />
                       <span className="local-open-sessions-name">{nameOfWork(agent)}</span>
                       <span className="local-open-sessions-count">{agent.name}</span>
